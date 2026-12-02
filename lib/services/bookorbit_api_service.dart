@@ -1508,7 +1508,7 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
   Map<String, dynamic> _cardItem(Map<String, dynamic> card, {String? libraryId}) {
     final id = '${card['id']}';
     final cv = card['coverVersion'] as String?;
-    if (cv != null) _coverVersions[_key(id)] = cv;
+    if (cv != null) _keepCoverVersion(_key(id), id, cv);
     if (libraryId != null) _bookLibrary[_key(id)] = libraryId;
     final manifest = _manifests[_key(id)];
     return BookOrbitMapper.item(
@@ -1529,11 +1529,35 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
     return d;
   }
 
+  static final _coverVersionDate = RegExp(r'\d{4}-\d{2}-\d{2}T[0-9:.]+Z?');
+
+  /// Remembers a book's cover version, and tells the notification, the car
+  /// and the watch when the cover last changed: they keep their own copy of
+  /// it, which otherwise stayed the old picture after a cover was replaced.
+  void _keepCoverVersion(String k, String bookId, String version) {
+    if (_coverVersions[k] == version) return;
+    _coverVersions[k] = version;
+    if (AppPlatform.lacksPhonePlugins) return;
+    var newest = 0;
+    for (final m in _coverVersionDate.allMatches(version)) {
+      final at = DateTime.tryParse(m.group(0)!)?.millisecondsSinceEpoch ?? 0;
+      if (at > newest) newest = at;
+    }
+    if (newest > 0) AndroidAutoService.noteCoverChangedAt(bookId, newest);
+  }
+
   void _keepDetail(String k, Map<String, dynamic> d) {
     _details[k] = d;
     _detailAt[k] = DateTime.now();
     final cv = d['coverVersion'] as String?;
-    if (cv != null) _coverVersions[k] = cv;
+    final id = d['id'];
+    if (cv != null) {
+      if (id == null) {
+        _coverVersions[k] = cv;
+      } else {
+        _keepCoverVersion(k, '$id', cv);
+      }
+    }
     final lib = d['libraryId'];
     if (lib != null) _bookLibrary[k] = '$lib';
   }
@@ -1572,11 +1596,40 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
     final detail = await _detail(bookId, fresh: true);
     final manifest = _detailHasAudio(detail) ? await _manifest(bookId) : null;
     final item = BookOrbitMapper.item(detail: detail, manifest: manifest);
+    if (manifest == null) await _addNarrationChapters(bookId, detail, item);
     if (withProgress) {
       final p = await _itemProgress(bookId, detail: detail, manifest: manifest);
       if (p != null) item['userMediaProgress'] = p;
     }
     return item;
+  }
+
+  /// A book read aloud from its EPUB keeps no chapters of its own: they are
+  /// the narration's sections, which until now only a play worked out, so
+  /// the book showed none until it was playing.
+  Future<void> _addNarrationChapters(String bookId, Map<String, dynamic> detail, Map<String, dynamic> item) async {
+    final media = item['media'] as Map<String, dynamic>;
+    if (media['narration'] == null) return;
+    try {
+      final n = await _narration(bookId, detail: detail);
+      if (n == null) return;
+      final picked = _narrationChapters(detail, n.overlay);
+      media['chapters'] = picked.chapters;
+      if (((media['duration'] as num?) ?? 0) <= 0) media['duration'] = n.overlay.duration;
+    } catch (e) {
+      debugPrint('[BookOrbit] narration chapters for $bookId not read: $e');
+    }
+  }
+
+  /// Chapters saved with the chapter editor win over the narration's own
+  /// sections, when they fit its length.
+  ({List<Map<String, dynamic>> chapters, bool edited}) _narrationChapters(
+    Map<String, dynamic> detail,
+    MediaOverlay overlay,
+  ) {
+    final edited = BookOrbitMapper.savedChapters(detail, overlay.duration);
+    final useEdited = edited.isNotEmpty && (edited.last['start'] as double) < overlay.duration;
+    return (chapters: useEdited ? edited : overlay.chapters(), edited: useEdited);
   }
 
   Future<List<Map<String, dynamic>>> _itemsBatch(List<String> ids) async {
@@ -2974,6 +3027,8 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
       itemId.substring(BookOrbitMapper.dockItemPrefix.length);
 
   Future<Map<String, dynamic>?> _dockLibrary() async {
+    // Sorting incoming files is phone work; a TV only plays.
+    if (AppPlatform.isTv) return null;
     if (!await _can('book_dock_access')) return null;
     return {
       'id': ApiService.bookDockLibraryId,
@@ -3255,7 +3310,47 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
   }
 
   @override
-  Future<BookDockFileResult> fileBookDockItem(String itemId, BookDockDestination destination) async {
+  Future<BookDockJoinOptions> bookDockJoinOptions(String itemId, BookDockDestination destination) async {
+    final fileId = int.tryParse(_dockFileId(itemId));
+    final libraryId = int.tryParse(destination.libraryId);
+    final folderId = int.tryParse(destination.folderId);
+    if (fileId == null || libraryId == null || folderId == null) return const BookDockJoinOptions();
+    try {
+      final res = await _boPost('/book-dock/finalize/preview', {
+        'fileIds': [fileId],
+        'overrides': [
+          {'fileId': fileId, 'libraryId': libraryId, 'folderId': folderId},
+        ],
+      }, const Duration(seconds: 30));
+      if (res is! Map) return const BookDockJoinOptions();
+      for (final item in (res['items'] as List<dynamic>? ?? const []).whereType<Map>()) {
+        if (item['fileId'] != fileId) continue;
+        // Absent on a server from before joining, which then never gets
+        // asked for one.
+        if (item['canJoinBook'] != true) return const BookDockJoinOptions();
+        final s = item['suggestedJoinBook'];
+        final bookId = s is Map ? (s['bookId'] as num?)?.toInt() : null;
+        return BookDockJoinOptions(
+          canJoin: true,
+          suggested: s is! Map || bookId == null
+              ? null
+              : BookDockJoinBook(
+                  bookId: bookId,
+                  title: '${s['title'] ?? ''}',
+                  authors: [for (final a in (s['authors'] as List<dynamic>? ?? const [])) '$a'],
+                  reason: s['reason'] as String?,
+                ),
+        );
+      }
+    } catch (e) {
+      debugPrint('[BookOrbit] Book Dock join options $fileId: $e');
+    }
+    return const BookDockJoinOptions();
+  }
+
+  @override
+  Future<BookDockFileResult> fileBookDockItem(String itemId, BookDockDestination destination,
+      {int? joinBookId}) async {
     final fileId = int.tryParse(_dockFileId(itemId));
     final libraryId = int.tryParse(destination.libraryId);
     final folderId = int.tryParse(destination.folderId);
@@ -3267,7 +3362,12 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
       final res = await _boPost('/book-dock/finalize', {
         'fileIds': [fileId],
         'overrides': [
-          {'fileId': fileId, 'libraryId': libraryId, 'folderId': folderId},
+          {
+            'fileId': fileId,
+            'libraryId': libraryId,
+            'folderId': folderId,
+            if (joinBookId != null) 'joinBook': {'bookId': joinBookId},
+          },
         ],
       }, const Duration(minutes: 2)) as Map<String, dynamic>;
       Map? result;
@@ -3275,8 +3375,9 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
         if (r['fileId'] == fileId) result = r;
       }
       final ok = result?['success'] == true;
-      debugPrint('[BookOrbit] Book Dock file $fileId -> library $libraryId: '
-          '${ok ? 'filed as book ${result?['bookId']}' : 'not filed (${result?['message']})'}');
+      debugPrint('[BookOrbit] Book Dock file $fileId -> library $libraryId'
+          '${joinBookId != null ? ' joining book $joinBookId' : ''}: '
+          '${ok ? 'filed as book ${result?['bookId']}' : 'not filed (${result?['errorCode'] ?? ''} ${result?['message']})'}');
       if (ok) {
         _afterDockGone(itemId);
         _recent.clear();
@@ -4050,12 +4151,26 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
   }
 
   @override
-  Future<({BookRequest? request, String? error})> grabBookRequestRelease(int id, int indexerId, String guid) async {
+  Future<bool> canHoldBookRequestForReview() async {
+    try {
+      return (await _features()).contains('book-request-review-hold');
+    } catch (e) {
+      debugPrint('[BookOrbit] hold for review support: $e');
+      return false;
+    }
+  }
+
+  @override
+  Future<({BookRequest? request, String? error})> grabBookRequestRelease(int id, int indexerId, String guid,
+      {bool holdForReview = false}) async {
     final base = await _fulfilBase();
     try {
+      // An older server refuses the field, so it only goes to one that has it.
+      final hold = holdForReview && await canHoldBookRequestForReview();
       final res = await _boPost('$base/$id/grab', {
         'indexerId': indexerId,
         'releaseGuid': guid,
+        if (hold) 'holdForReview': true,
       }, const Duration(minutes: 2));
       if (res is! Map || res['id'] is! num) return (request: null, error: null);
       return (request: BookRequest(Map<String, dynamic>.from(res)), error: null);
@@ -4316,9 +4431,28 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
   /// The chapter editor's view of [bookId]: the stored list, its revision and
   /// where else chapters can come from. Null on a server before 3.6.0, which
   /// keeps none of that, or when it couldn't be asked.
-  Future<BoChapterState?> chapterState(String bookId) async {
-    final res = await _chapterCall('state of $bookId', () => _boGet('/books/$bookId/chapters'), BoChapterState.fromJson);
-    return res.value;
+  Future<BoChapterState?> chapterState(String bookId) async => (await chapterStateOrWhy(bookId)).state;
+
+  /// [chapterState], and when there is none, why: only a server before 3.6.0
+  /// still takes chapters the old way. On a newer one the old way answers
+  /// that it saved and keeps nothing.
+  Future<({BoChapterState? state, BoChapterGap? gap})> chapterStateOrWhy(String bookId) async {
+    final Object? raw;
+    try {
+      raw = await _boGet('/books/$bookId/chapters');
+    } on _BoHttpError catch (e) {
+      debugPrint('[BookOrbit] chapters: state of $bookId failed: $e');
+      return (state: null, gap: e.status == 404 ? BoChapterGap.oldServer : BoChapterGap.failed);
+    } catch (e) {
+      debugPrint('[BookOrbit] chapters: state of $bookId failed: $e');
+      return (state: null, gap: BoChapterGap.failed);
+    }
+    final state = BoChapterState.fromJson(raw);
+    if (state != null) return (state: state, gap: null);
+    final readAlong = raw is Map && raw['readAlong'] == true;
+    debugPrint('[BookOrbit] chapters: state of $bookId has no revision '
+        '(readAlong=$readAlong, keys=${raw is Map ? raw.keys.join(',') : raw.runtimeType})');
+    return (state: null, gap: readAlong ? BoChapterGap.readAlongOnly : BoChapterGap.failed);
   }
 
   /// Saves the list over [baseRevision], kept in the history. [lock] keeps
@@ -5795,11 +5929,9 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
     final item = BookOrbitMapper.item(detail: detail);
     final media = item['media'] as Map<String, dynamic>;
     final metadata = media['metadata'] as Map<String, dynamic>;
-    // Chapters saved with the chapter editor win over the narration's own
-    // sections, when they fit its length.
-    final edited = BookOrbitMapper.savedChapters(detail, overlay.duration);
-    final useEdited = edited.isNotEmpty && (edited.last['start'] as double) < overlay.duration;
-    final chapters = useEdited ? edited : overlay.chapters();
+    final picked = _narrationChapters(detail, overlay);
+    final chapters = picked.chapters;
+    final useEdited = picked.edited;
     final saved = await _narrationPosition(bookId, n.fileId);
     final current = (saved?.seconds ?? 0).clamp(0.0, overlay.duration).toDouble();
     var tracks = overlay.audioTracks((t) => _narrationTrackPath(bookId, n.fileId, t));

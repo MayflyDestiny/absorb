@@ -26,6 +26,7 @@ import 'services/narration_service.dart';
 import 'services/download_service.dart';
 import 'services/progress_sync_service.dart';
 import 'services/local_session_service.dart';
+import 'services/notification_cover.dart';
 import 'services/equalizer_service.dart';
 import 'services/sleep_timer_service.dart';
 import 'services/settings_sync_service.dart';
@@ -620,7 +621,15 @@ class AbsorbApp extends StatelessWidget {
                                 : Colors.black,
                           ),
                         )
-                      : null,
+                      // The selected tab wears the app's color.
+                      : WidgetStateProperty.resolveWith(
+                          (states) => IconThemeData(
+                            size: 24,
+                            color: states.contains(WidgetState.selected)
+                                ? lightScheme.primary
+                                : lightScheme.onSurfaceVariant,
+                          ),
+                        ),
                   labelTextStyle: WidgetStatePropertyAll(
                     TextStyle(
                       fontSize: 11,
@@ -680,6 +689,14 @@ class AbsorbApp extends StatelessWidget {
                 navigationBarTheme: NavigationBarThemeData(
                   backgroundColor: isFlat ? Colors.black : const Color(0xFF0E0E0E),
                   indicatorColor: darkScheme.primary.withValues(alpha: 0.15),
+                  iconTheme: WidgetStateProperty.resolveWith(
+                    (states) => IconThemeData(
+                      size: 24,
+                      color: states.contains(WidgetState.selected)
+                          ? darkScheme.primary
+                          : darkScheme.onSurfaceVariant,
+                    ),
+                  ),
                   labelTextStyle: WidgetStatePropertyAll(
                     TextStyle(
                       fontSize: 11,
@@ -984,6 +1001,7 @@ class _AuthGateState extends State<AuthGate> {
       // fold it into the offline ledger so the normal flush ships it.
       await ProgressSyncService().migrateOrphanStreamingTime();
       await LocalSessionService().init();
+      unawaited(NotificationCover.init());
       if (!AppPlatform.lacksPhonePlugins) await EqualizerService().init();
       await SleepTimerService().loadAutoSleepSettings();
       // Watch for settings changes and pull the synced copy on the way in.

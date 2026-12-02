@@ -500,6 +500,7 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
+
     final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final lib = context.watch<LibraryProvider>();
     final allLibraries = lib.libraries;

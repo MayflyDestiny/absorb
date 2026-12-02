@@ -465,7 +465,7 @@ class _StatsScreenState extends State<StatsScreen>
         if (!flatNotifier.value) const Positioned.fill(child: CoverGlow()),
         SafeArea(
           // Under the glass tab bar the stats scroll beneath it.
-          bottom: !NativeTabBar.active.value,
+          bottom: !NativeTabBar.overPage,
           child: _isLoading
               ? Center(
                   child: CircularProgressIndicator(
@@ -699,7 +699,14 @@ class _StatsScreenState extends State<StatsScreen>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(
-              horizontalPadding, 0, horizontalPadding, 32),
+            horizontalPadding,
+            0,
+            horizontalPadding,
+            32 +
+                (NativeTabBar.overPage
+                    ? MediaQuery.paddingOf(context).bottom
+                    : 0),
+          ),
           children: [
             Align(
               alignment: Alignment.topCenter,

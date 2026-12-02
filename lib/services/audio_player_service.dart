@@ -24,6 +24,7 @@ import 'sleep_timer_service.dart';
 import 'equalizer_service.dart';
 import 'external_audio_output_types.dart';
 import 'android_auto_service.dart';
+import 'notification_cover.dart';
 import 'chromecast_service.dart';
 import 'chapter_cache.dart';
 import 'chapter_lookup.dart';
@@ -1109,8 +1110,18 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
         'aaDisconnectSuspect=$aaDisconnect';
   }
 
+  // The key and arrival time of the last press counted toward a multi-press.
+  int? _countedKeyCode;
+  DateTime? _countedKeyAt;
+
+  /// Two pause keys closer together than this are one pause said twice, not
+  /// a double press. Earbuds that pause when taken out send one per bud, and
+  /// taking both out at once read as a double press and skipped forward.
+  static const _repeatedPauseGap = Duration(milliseconds: 300);
+
   @override
   Future<void> click([MediaButton button = MediaButton.media]) async {
+    final arrivedAt = DateTime.now();
     debugPrint(
       '[Handler] click(button=$button) count=${_clickCount + 1} playing=${_player.playing}',
     );
@@ -1210,15 +1221,34 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     // skip the stash so they can't poison the keycode of a click that does
     // make it to the resolver. 500ms cap is a safety margin; typical
     // keyAgeMs from the Java side is 0-2ms.
+    int? thisKeyCode;
     if (diagSnap != null) {
       final age = diagSnap['lastKeyAgeMs'];
       final kc = diagSnap['lastKeyCode'];
       if (age is int && age >= 0 && age < 500 && kc is int && kc != 0) {
+        thisKeyCode = kc;
         _lastClickKeyCode = kc;
         final pkg = diagSnap['lastKeyPkg'];
         _lastClickKeyPkg = pkg is String ? pkg : null;
       }
     }
+
+    // A press that follows another inside the multi-press window: how far
+    // apart they came says whether it is a second press or the same key sent
+    // twice.
+    final countedAt = _countedKeyAt;
+    if (_clickCount > 0 && (_clickTimer?.isActive ?? false) && countedAt != null) {
+      final gap = arrivedAt.difference(countedAt);
+      debugPrint(
+        '[Handler] key $thisKeyCode came ${gap.inMilliseconds}ms after key $_countedKeyCode',
+      );
+      if (thisKeyCode == 127 && _countedKeyCode == 127 && gap < _repeatedPauseGap) {
+        debugPrint('[Handler] -> the same pause sent twice, counted once');
+        return;
+      }
+    }
+    _countedKeyCode = thisKeyCode;
+    _countedKeyAt = arrivedAt;
 
     // Second half of the fast path below: a press landing right after an
     // instant resume is the double-press the debounce would normally have
@@ -5704,7 +5734,7 @@ class AudioPlayerService extends ChangeNotifier {
 
     // Don't start local playback while casting
     final cast = ChromecastService();
-    if (cast.isCasting) {
+    if (cast.holdsCast) {
       debugPrint('[Player] Cast active - skipping local playback');
       return null;
     }
@@ -9632,6 +9662,20 @@ class AudioPlayerService extends ChangeNotifier {
         _coverRepushItem = coverId;
         _scheduleStreamedCoverRepush(itemId);
       }
+      // A BookOrbit cover the notification doesn't have saved yet is saved
+      // from here first, and the notification goes without art until it is.
+      // Sent to fetch it itself, it froze the app (see NotificationCover).
+      final api = _api;
+      if (streamed &&
+          api != null &&
+          api.isBookOrbit &&
+          !NotificationCover.ready(
+              coverId, AndroidAutoService.coverTsFor(coverId))) {
+        effectiveCoverUrl = null;
+        unawaited(NotificationCover.save(api, coverId).then((saved) {
+          if (saved) _scheduleStreamedCoverRepush(itemId, after: Duration.zero);
+        }));
+      }
     }
     _updateNotificationMediaItem(
       itemId,
@@ -9775,11 +9819,53 @@ class AudioPlayerService extends ChangeNotifier {
     );
   }
 
+  /// Both lines of the media controls, in the layout the user picked, for a
+  /// book that isn't loaded in this player: one playing on a cast device.
+  ({String title, String subtitle}) nowPlayingLinesFor({
+    required String title,
+    required String author,
+    required List<dynamic> chapters,
+    required double posSec,
+    required double totalDuration,
+    String? narrator,
+    String? series,
+  }) {
+    final chapterIndex = _chapterIndexAt(chapters, posSec);
+    return _nowPlayingLines(
+      title: title,
+      author: author,
+      chapter: chapterIndex >= 0 ? (chapters[chapterIndex] as Map)['title'] as String? : null,
+      chapterIndex: chapterIndex,
+      chapterCount: chapters.length,
+      posSec: posSec,
+      totalDuration: totalDuration,
+      narrator: narrator,
+      series: series,
+    );
+  }
+
   /// Narrator and series for the media controls, from a playback session's
   /// book details. Re-sends the text when they arrive after it went out.
   void _captureNowPlayingCredits(Map<String, dynamic>? session) {
+    final credits = creditsFrom(session);
+    if (credits == null) return;
+    final narrator = credits.narrator;
+    final series = credits.series;
+    if (narrator == _currentNarrator && series == _currentSeries) return;
+    _currentNarrator = narrator;
+    _currentSeries = series;
+    if (_currentItemId != null &&
+        (_nowPlayingLayout.uses(NowPlayingPiece.narrator) ||
+            _nowPlayingLayout.uses(NowPlayingPiece.series))) {
+      _repushNotifiedMediaItem();
+    }
+  }
+
+  /// The narrator and series in a playback session's book details; null when
+  /// the session carries none.
+  static ({String? narrator, String? series})? creditsFrom(Map<String, dynamic>? session) {
     final meta = session?['mediaMetadata'];
-    if (meta is! Map) return;
+    if (meta is! Map) return null;
     String? joined(Object? names) {
       if (names is! List) return null;
       final parts = names
@@ -9807,14 +9893,7 @@ class AudioPlayerService extends ChangeNotifier {
     } else if (meta['seriesName'] is String) {
       series = meta['seriesName'] as String;
     }
-    if (narrator == _currentNarrator && series == _currentSeries) return;
-    _currentNarrator = narrator;
-    _currentSeries = series;
-    if (_currentItemId != null &&
-        (_nowPlayingLayout.uses(NowPlayingPiece.narrator) ||
-            _nowPlayingLayout.uses(NowPlayingPiece.series))) {
-      _repushNotifiedMediaItem();
-    }
+    return (narrator: narrator, series: series);
   }
 
   /// The cover file for [itemId] was replaced: hand the playback notification,
@@ -9837,12 +9916,15 @@ class AudioPlayerService extends ChangeNotifier {
     );
   }
 
-  void _scheduleStreamedCoverRepush(String itemId) {
+  /// [after] overrides the first delay: a cover that just became available
+  /// (the BookOrbit save below) is worth asking for straight away instead of
+  /// waiting out the usual 3s.
+  void _scheduleStreamedCoverRepush(String itemId, {Duration? after}) {
     _coverRepushAttempt = 0;
-    _scheduleNextStreamedCoverRepush(itemId);
+    _scheduleNextStreamedCoverRepush(itemId, firstDelay: after);
   }
 
-  void _scheduleNextStreamedCoverRepush(String itemId) {
+  void _scheduleNextStreamedCoverRepush(String itemId, {Duration? firstDelay}) {
     _coverRepushTimer?.cancel();
     _coverRepushTimer = null;
     if (_coverRepushAttempt >= _coverRepushDelays.length) {
@@ -9851,7 +9933,10 @@ class AudioPlayerService extends ChangeNotifier {
       // playing the book again tries afresh.
       return;
     }
-    final delay = _coverRepushDelays[_coverRepushAttempt++];
+    final delay = _coverRepushAttempt == 0 && firstDelay != null
+        ? firstDelay.inSeconds
+        : _coverRepushDelays[_coverRepushAttempt];
+    _coverRepushAttempt++;
     _coverRepushTimer = Timer(Duration(seconds: delay), () {
       // Only re-push if we're still on the same item.
       if (_currentItemId == null) return;

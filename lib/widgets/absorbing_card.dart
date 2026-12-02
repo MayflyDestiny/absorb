@@ -600,6 +600,9 @@ class AbsorbingCardState extends State<AbsorbingCard>
     DownloadService().addListener(_onDownloadChanged);
     PlayerSettings.settingsChanged.addListener(_reloadButtonOrder);
     expressiveNotifier.addListener(_onExpressiveChanged);
+    // The card reads the color-source settings as it draws (and keeps itself
+    // alive), so a change to any of them has to repaint it right away.
+    _colorSettings.addListener(_onColorSettings);
     _reloadButtonOrder();
     // AbsorbingScreen prewarms the first two cards' blurs before building them;
     // take a synchronous lease here so the very first frame is that blurred
@@ -711,6 +714,19 @@ class AbsorbingCardState extends State<AbsorbingCard>
   }
 
   void _onExpressiveChanged() {
+    if (mounted) setState(() {});
+  }
+
+  // The color settings the card reads while drawing, merged so one listener
+  // covers them all.
+  static final Listenable _colorSettings = Listenable.merge([
+    colorSourceNotifier,
+    useColorEverywhereNotifier,
+    manualSeedNotifier,
+    trueCoverColorsNotifier,
+  ]);
+
+  void _onColorSettings() {
     if (mounted) setState(() {});
   }
 
@@ -1366,6 +1382,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     widget.player.removeListener(_onPlaybackMoved);
     PlayerSettings.settingsChanged.removeListener(_reloadButtonOrder);
     expressiveNotifier.removeListener(_onExpressiveChanged);
+    _colorSettings.removeListener(_onColorSettings);
     ChromecastService().removeListener(_onCastChanged);
     DownloadService().removeListener(_onDownloadChanged);
     widget.player.removeListener(_onSpeedMaybeChanged);

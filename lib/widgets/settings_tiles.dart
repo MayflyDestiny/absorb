@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'expressive.dart';
 import '../utils/icon_colors.dart';
+import 'tints.dart';
 
 /// A settings section's row on the main settings list: the section's icon on
 /// a tinted tile, its name, and a line of what it's set to now. Opens the
@@ -179,7 +180,7 @@ class SettingsGroup extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               child: Text(
                 label!,
-                style: tt.labelLarge?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w700),
+                style: tt.labelLarge?.copyWith(color: cs.primary, fontWeight: FontWeight.w700),
               ),
             ),
           for (var i = 0; i < n; i++)
@@ -348,10 +349,10 @@ class SettingsSliderTile extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: cs.surfaceContainerHighest,
+                  color: cs.primary.withValues(alpha: Tints.faint),
                   borderRadius: BorderRadius.circular(999),
                 ),
-                child: Text(value, style: tt.labelLarge?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w700)),
+                child: Text(value, style: tt.labelLarge?.copyWith(color: cs.primary, fontWeight: FontWeight.w700)),
               ),
             ],
           ),

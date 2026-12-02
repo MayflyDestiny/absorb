@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../main.dart' show flatNotifier;
+import '../main.dart' show einkModeNotifier, flatNotifier;
 import '../providers/library_provider.dart';
 import '../services/audio_player_service.dart';
 import '../services/chromecast_service.dart';
@@ -13,10 +13,10 @@ import 'absorbing_card.dart';
 import 'cover_glow.dart';
 
 /// The real card of the book playing (or the first one on the Absorbing
-/// page), shrunk to sit at the top of its settings. It is the card itself,
-/// so every setting under it shows as it will really look; it just can't be
-/// touched. Two cards move together, and changing the swipe or dismiss style
-/// plays that motion once.
+/// page), shrunk to sit at the top of the Appearance and Absorbing Cards
+/// settings. It is the card itself, so every setting under it shows as it
+/// will really look; it just can't be touched. Two cards move together, and
+/// changing the swipe or dismiss style plays that motion once.
 class AbsorbingCardPreview extends StatefulWidget {
   static const double height = 300;
 
@@ -324,9 +324,9 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            ValueListenableBuilder<bool>(
-              valueListenable: flatNotifier,
-              builder: (_, flat, __) => flat
+            ListenableBuilder(
+              listenable: Listenable.merge([flatNotifier, einkModeNotifier]),
+              builder: (_, __) => flatNotifier.value || einkModeNotifier.value
                   ? const SizedBox.shrink()
                   : const CoverGlow(height: AbsorbingCardPreview.height - 18),
             ),
