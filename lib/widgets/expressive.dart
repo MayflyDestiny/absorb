@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+import 'glass_look.dart';
+
 /// Material 3 Expressive look (Android): shapes that squash, stretch and
 /// morph. Off by default; driven by the setting of the same name.
 ///

@@ -1,11 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'glass_look.dart';
 import '../services/audio_player_service.dart';
 import '../services/chromecast_service.dart';
 import 'card_buttons.dart';
 import 'expressive.dart';
-import 'glass_look.dart';
 
 // ─── PLAYBACK CONTROLS (card version) ───────────────────────
 
@@ -28,8 +28,8 @@ class CardPlaybackControls extends StatefulWidget {
 }
 
 class _CardPlaybackControlsState extends State<CardPlaybackControls> {
-  int _backSkip = 15;
-  int _forwardSkip = 15;
+  int _backSkip = 10;
+  int _forwardSkip = 30;
   bool _longSkip = false;
   int _longBackSkip = 60;
   int _longForwardSkip = 60;
@@ -95,7 +95,7 @@ class _CardPlaybackControlsState extends State<CardPlaybackControls> {
     final cast = ChromecastService();
 
     return ListenableBuilder(
-      listenable: Listenable.merge([cast, widget.player]),
+      listenable: Listenable.merge([cast, widget.player, expressiveNotifier]),
       builder: (context, _) {
         // Check if we're casting this specific book
         final castItemId = widget.itemId ?? widget.player.currentItemId;
@@ -129,48 +129,33 @@ class _CardPlaybackControlsState extends State<CardPlaybackControls> {
     });
   }
 
-  Widget _playPauseButton(ColorScheme cs, {required bool playing, required bool loading, required VoidCallback? onTap}) {
+  Widget _playPauseButton(ColorScheme cs, {required bool playing, required bool loading, required VoidCallback? onTap}
+) {
     final s = _sevenControls ? 56.0 : widget.playButtonSize;
     final iconSize = s * 0.49;
     final spinnerSize = s * 0.4;
     // The same soft cover color as the played part of the chapter bar,
     // made solid, with the icon in whichever of black or white reads on it.
-    final fill =
-        Color.alphaBlend(widget.accent.withValues(alpha: 0.38), cs.surface);
-    final onFill =
-        ThemeData.estimateBrightnessForColor(fill) == Brightness.dark
-            ? Colors.white
-            : Colors.black;
+    final fill = Color.alphaBlend(widget.accent.withValues(alpha: 0.38), cs.surface);
+    final onFill = ThemeData.estimateBrightnessForColor(fill) == Brightness.dark
+        ? Colors.white
+        : Colors.black;
     // The play button keeps this look whether the Expressive setting is on or
     // off: that setting is scoped to the card's action buttons.
-    return Pressable(
+    return Pressable(focusCircle: true, 
       onTap: onTap,
-      expressive: false,
+      focusNode: widget.playFocusNode,
       child: Container(
-        width: s,
-        height: s,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: fill),
+        width: s, height: s,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: fill,
+        ),
         child: loading
-            ? Center(
-                child: SizedBox(
-                  width: spinnerSize,
-                  height: spinnerSize,
-                  child: AdaptiveSpinner(strokeWidth: 2, color: onFill),
-                ),
-              )
+            ? Center(child: SizedBox(width: spinnerSize, height: spinnerSize, child: AdaptiveSpinner(strokeWidth: 2, color: onFill)))
             : glassLook
-                ? Center(
-                    child: MorphingPlayIcon(
-                      playing: playing,
-                      size: iconSize,
-                      color: onFill,
-                    ),
-                  )
-                : Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    size: iconSize,
-                    color: onFill,
-                  ),
+            ? Center(child: MorphingPlayIcon(playing: playing, size: iconSize, color: onFill))
+            : Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: iconSize, color: onFill),
       ),
     );
   }
@@ -188,7 +173,7 @@ class _CardPlaybackControlsState extends State<CardPlaybackControls> {
       children: [
         Flexible(child: Pressable(focusCircle: true, 
           onTap: cast.skipToPreviousChapter,
-          child: SizedBox(width: chBox, height: chBox, child: Center(
+          child: ExpressiveControlBox(soft: false, width: chBox, height: chBox, child: Center(
             child: Icon(Icons.skip_previous_rounded, size: chIcon, color: cs.onSurfaceVariant),
           )),
         )),
@@ -199,13 +184,13 @@ class _CardPlaybackControlsState extends State<CardPlaybackControls> {
           )),
         Flexible(child: Pressable(focusCircle: true, 
           onTap: () => cast.skipBackward(_backSkip),
-          child: SizedBox(width: skBox, height: skBox, child: Center(child: _skipIcon(_backSkip, false, size: skIcon))),
+          child: ExpressiveControlBox(soft: true, width: skBox, height: skBox, child: Center(child: _skipIcon(_backSkip, false, size: skIcon))),
         )),
         if (widget.showPlayButton)
           Flexible(child: _playPauseButton(cs, playing: cast.isReceiverActive, loading: false, onTap: cast.togglePlayPause)),
         Flexible(child: Pressable(focusCircle: true, 
           onTap: () => cast.skipForward(_forwardSkip),
-          child: SizedBox(width: skBox, height: skBox, child: Center(child: _skipIcon(_forwardSkip, true, size: skIcon))),
+          child: ExpressiveControlBox(soft: true, width: skBox, height: skBox, child: Center(child: _skipIcon(_forwardSkip, true, size: skIcon))),
         )),
         if (_longSkip)
           Flexible(child: Pressable(focusCircle: true, 
@@ -214,7 +199,7 @@ class _CardPlaybackControlsState extends State<CardPlaybackControls> {
           )),
         Flexible(child: Pressable(focusCircle: true, 
           onTap: cast.skipToNextChapter,
-          child: SizedBox(width: chBox, height: chBox, child: Center(
+          child: ExpressiveControlBox(soft: false, width: chBox, height: chBox, child: Center(
             child: Icon(Icons.skip_next_rounded, size: chIcon, color: cs.onSurfaceVariant),
           )),
         )),

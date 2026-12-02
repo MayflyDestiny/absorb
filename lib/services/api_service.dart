@@ -1807,6 +1807,33 @@ class ApiService {
     return serverVersionAtLeast(_serverVersions[origin], 2, 22);
   }
 
+  /// Public view of [_hasPublicSessionTracks] for the player: a start that can
+  /// use `/public/session/<id>/track/<n>` carries no credential at all, so no
+  /// hourly re-sign and no rebuild in the middle of a chapter. Callers that
+  /// already hold this [ApiService] check it before promising a tokenless
+  /// source (the URL builder falls back to `?token=` when this is false).
+  bool get supportsPublicSessionTracks => _hasPublicSessionTracks;
+
+  /// Make [supportsPublicSessionTracks] able to answer truthfully, with one
+  /// unauthenticated `/status` call per app run while this server's version is
+  /// still unknown. A tokened start costs a full source rebuild on every hourly
+  /// token rotation (0.18-0.72s of silence each, from the field log), so one
+  /// ~200-byte request is the cheap side of that trade. Returns immediately
+  /// once the version is known or has already been asked for.
+  Future<void> ensureServerVersionKnown() async {
+    final origin = _originOf(_cleanBaseUrl);
+    if (origin == null) return;
+    if (_serverVersions[origin] != null) return;
+    // One attempt per run: a server that answered nothing shouldn't be asked
+    // again on every playback start. Login/status refresh it when it can.
+    if (!_serverVersionLoads.add('probe:$origin')) return;
+    await getServerVersion(
+      _cleanBaseUrl,
+      customHeaders: customHeaders,
+      backend: backend,
+    );
+  }
+
   /// The server version as reported by `/status`, or null while it's unknown.
   /// Callers that cache per-server behaviour key on this so a server upgrade
   /// makes them re-check instead of trusting a stale verdict forever.

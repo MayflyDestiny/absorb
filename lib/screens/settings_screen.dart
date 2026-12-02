@@ -3156,8 +3156,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           SafeArea(
-        // Under the glass tab bar the settings scroll beneath it.
-        bottom: !NativeTabBar.active.value,
+        // 原生玻璃栏和浮动胶囊都悬在页面之上：底边距不再吃掉 Scaffold 注入
+        // 的底栏高度，否则整页会被顶起一个底栏的高度，胶囊下面留出一条空带
+        //（与 stats/library 同一套开关）。
+        bottom: !NativeTabBar.overPage,
         child: _SettingsAdaptiveFrame(
         desktopMode: isDesktopSettings,
         selectedSection: _expandedSection,

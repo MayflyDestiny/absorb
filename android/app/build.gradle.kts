@@ -133,14 +133,46 @@ android {
                     variant.versionCode
                 }
             }
-            // "all-universal" rather than "universal" so the every-ABI APK sorts
-            // above arm64-v8a/armeabi-v7a in the release asset list. Updaters
-            // built before 1.9.3+228 just take the first .apk they find, so the
-            // one that installs anywhere has to be the one they land on. The
-            // word "universal" stays in the name because newer updaters match it
-            // as a token when no per-ABI build fits.
+            // Release assets are named so the GitHub page reads as two clearly
+            // labelled families, and so the in-app updater can never hand a
+            // device the wrong flavor. GitHub lists assets alphabetically, so
+            // the names decide everything.
+            //
+            // This (github) flavor ships with the Google-services bits and
+            // carries "-gms": absorb-<version>-<build>-gms-<abi>.apk. The
+            // Android ABI tokens (universal / arm64-v8a / armeabi-v7a /
+            // x86_64) stay in the name because updaters match them when
+            // picking the download for the device.
+            //
+            // The GMS-free (fdroid) flavor ships the same release with
+            // "-fdroid-" and ELF architecture names instead - aarch64 /
+            // armv7 / amd64, and "all" rather than "universal" for the
+            // every-ABI APK. The deliberately different tokens are the
+            // safety: an updater picks its download by those tokens, so a
+            // Google-services install can never be offered a GMS-free APK or
+            // the other way round, however old the updater is. (Installing
+            // the wrong flavor would put Google Play Services back on a
+            // device that asked not to have them, or break one that needs
+            // them.) The release workflow's fdroid staging step appends
+            // these names; this flavor's gradle name is what lands on the
+            // release directly.
+            //
+            // Ordering: f sorts above g, so the GMS-free family sits on top
+            // of the page and this one below - on purpose. Within THIS family
+            // the every-ABI APK sorts first ("all-universal" rather than
+            // "universal" so it beats arm64-v8a/armeabi-v7a; the fdroid
+            // family's own order is the workflow's business). A prerelease
+            // "-pre" goes last on both families so the grouping survives beta
+            // lists. Updaters select by token and the fdroid marker, never by
+            // order, so the grouping costs them nothing. "-gms" is an
+            // addition only: the name still carries no fdroid tokens, so both
+            // current and shipped updaters classify these exactly as before.
             val packageKind = abi ?: "all-universal"
-            val flavorTag = if (variant.flavorName == "dev") "-dev" else ""
+            val flavorTag = when (variant.flavorName) {
+                "dev" -> "-dev"
+                "github" -> "-gms"
+                else -> ""
+            }
             output.outputFileName =
                 "absorb-${variant.versionName}-${variant.versionCode}$flavorTag-$packageKind.apk"
         }

@@ -11,6 +11,7 @@ import '../services/player_settings.dart';
 import '../services/rmab_service.dart';
 import '../services/scoped_prefs.dart';
 import '../services/upcoming_releases_service.dart';
+import 'expressive.dart';
 import '../utils/app_platform.dart';
 import '../utils/series_number_match.dart';
 import 'adaptive_modal.dart';

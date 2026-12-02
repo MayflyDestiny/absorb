@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../services/api_service.dart';
+import '../services/native_tab_bar.dart';
 import '../services/book_search_index.dart';
 import '../services/socket_service.dart';
 import '../services/download_service.dart';
@@ -68,7 +69,11 @@ int responsiveGridCount(BuildContext context) => coverGridCount(context);
 /// Room under the grid for the playing pill and the nav bar, which the
 /// desktop workspace does not have.
 double libraryGridBottomPadding(BuildContext context) =>
-    isDesktopWorkspace(context) ? 80 : 180;
+    isDesktopWorkspace(context)
+        ? 80
+        // The bar floats over the grid when it is the pill (or the iOS glass
+        // bar), so the last row needs extra room to clear it.
+        : (NativeTabBar.overPage ? 230 : 180);
 
 const double kDesktopLibraryTileMaxExtent = 220;
 
@@ -3867,6 +3872,13 @@ lib.registerHasCoverFromItem(id, r);
         _loadPage();
       });
     }
+    // A bar floating over the page (the Material 3 pill, or the iOS glass
+    // bar) hands its slot height down as the body's bottom padding through
+    // Scaffold.extendBody; the page runs under it, so anything the page pins
+    // to its own bottom edge has to be lifted by that much or it ends up
+    // behind the bar. This is the offset upstream's library page uses.
+    final barRoom =
+        NativeTabBar.overPage ? MediaQuery.paddingOf(context).bottom : 0.0;
     final hasTabs = _tabController != null && !_isInSearchMode;
     final auth = context.watch<AuthProvider>();
     final selectingAuthors = hasTabs && _currentTab == 2;
@@ -3986,6 +3998,14 @@ lib.registerHasCoverFromItem(id, r);
               ),
             ),
           SafeArea(
+            // Lists run on underneath the tabs, the same switch the stats page
+            // uses. With the floating pill the Scaffold's extendBody hands the
+            // page a bottom padding equal to the pill's whole slot (76dp); a
+            // SafeArea that consumed it would lift the whole grid by that much
+            // and leave an empty band under the covers that reads as a bar
+            // sitting behind the pill. The grid's own bottom padding keeps the
+            // last row clear of it instead.
+            bottom: !NativeTabBar.overPage,
             // Per-tab CustomScrollView with its own SliverAppBar(floating, snap)
             // for the header. No NestedScrollView coordinator in the scroll
             // path, which makes scrolling noticeably smoother. The reveal
@@ -4054,9 +4074,13 @@ lib.registerHasCoverFromItem(id, r);
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 12,
+                    bottom: 12 + barRoom,
                     child: ValueListenableBuilder<double>(
-                      valueListenable: _revealDriver.notifier,
+                      // With the floating pill this row comes and goes with
+                      // it, so the two never sit at odds.
+                      valueListenable: NativeTabBar.floatingPill
+                          ? NativeTabBar.pillReveal
+                          : _revealDriver.notifier,
                       // Translate only; skip the Opacity saveLayer that was
                       // forcing a per-frame re-raster of the BackdropFilter
                       // pill. Skip painting entirely once basically hidden.
@@ -4077,9 +4101,11 @@ lib.registerHasCoverFromItem(id, r);
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: 12,
+                    bottom: 12 + barRoom,
                     child: ValueListenableBuilder<double>(
-                      valueListenable: _revealDriver.notifier,
+                      valueListenable: NativeTabBar.floatingPill
+                          ? NativeTabBar.pillReveal
+                          : _revealDriver.notifier,
                       builder: (_, reveal, child) {
                         if (reveal < 0.02) return const SizedBox.shrink();
                         return IgnorePointer(

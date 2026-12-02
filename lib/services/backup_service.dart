@@ -146,7 +146,6 @@ class BackupService {
       'liquidGlassNav': await PlayerSettings.getLiquidGlassNav(),
       'einkMode': await PlayerSettings.getEinkMode(),
       'cardSwipeStyle': await PlayerSettings.getCardSwipeStyle(),
-      'bookshelfCoverSize': await PlayerSettings.getBookshelfCoverSize(),
       'showAudibleRating': await PlayerSettings.getShowAudibleRating(),
       'showSubtitles': await PlayerSettings.getShowSubtitles(),
       'keepPlayingWithOtherApps': await PlayerSettings.getKeepPlayingWithOtherApps(),
@@ -722,7 +721,6 @@ class BackupService {
     if (s['liquidGlassNav'] is bool) await PlayerSettings.setLiquidGlassNav(s['liquidGlassNav'] as bool);
     if (s['einkMode'] is bool) await PlayerSettings.setEinkMode(s['einkMode'] as bool);
     if (s['cardSwipeStyle'] is String) await PlayerSettings.setCardSwipeStyle(s['cardSwipeStyle'] as String);
-    if (s['bookshelfCoverSize'] is int) await PlayerSettings.setBookshelfCoverSize(s['bookshelfCoverSize'] as int);
     if (s['showAudibleRating'] is bool) await PlayerSettings.setShowAudibleRating(s['showAudibleRating'] as bool);
     if (s['showSubtitles'] is bool) await PlayerSettings.setShowSubtitles(s['showSubtitles'] as bool);
     if (s['keepPlayingWithOtherApps'] is bool) await PlayerSettings.setKeepPlayingWithOtherApps(s['keepPlayingWithOtherApps'] as bool);

@@ -140,20 +140,29 @@ jobs:
       - name: Stage fdroid APKs
         env:
           FNAME: ${{ steps.version.outputs.fname }}
+          PRE: ${{ steps.version.outputs.pre }}
         run: |
           mkdir -p "$RUNNER_TEMP/fdroid"
           # ELF architecture names instead of the Android ones on purpose: the
           # in-app updater picks a release asset by `universal` / `arm64-v8a` /
           # `armeabi-v7a` / `x86_64` filename tokens, and it must never offer
           # this build to someone on the Google-services flavor.
+          #
+          # GitHub lists release assets alphabetically, so the names decide the
+          # order: `fdroid-` sorts above `-gms-` (the maintainer wants the
+          # GMS-free family on top), and `-pre` goes last on BOTH families so
+          # prereleases keep that same grouping instead of
+          # `462-gms-...-pre` sorting above `462-pre-fdroid-...`.
+          D="${FNAME%-pre}"
+          SUFFIX=""; [ "$PRE" = "true" ] && SUFFIX="-pre"
           mv build/app/outputs/flutter-apk/app-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${FNAME}-fdroid-all.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-all${SUFFIX}.apk"
           mv build/app/outputs/flutter-apk/app-arm64-v8a-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${FNAME}-fdroid-aarch64.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-aarch64${SUFFIX}.apk"
           mv build/app/outputs/flutter-apk/app-armeabi-v7a-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${FNAME}-fdroid-armv7.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-armv7${SUFFIX}.apk"
           mv build/app/outputs/flutter-apk/app-x86_64-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${FNAME}-fdroid-amd64.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-amd64${SUFFIX}.apk"
           ls -l "$RUNNER_TEMP/fdroid"
 
       - name: Upload APK to GitHub draft release
@@ -177,8 +186,10 @@ jobs:
             [ "$apk" = "${UNIVERSAL[0]}" ] && continue
             gh release upload "$VERSION_TAG" "$apk" --clobber
           done
-          # Last, so a release reader that takes the first .apk it finds still
-          # lands on a Google-services build.
+          # Last, so a reader that walks upload order still lands on a
+          # Google-services build. The release page itself lists assets
+          # alphabetically - there the fdroid family sorts above -gms- by
+          # design (see the staging step above).
           gh release upload "$VERSION_TAG" "$RUNNER_TEMP"/fdroid/*.apk --clobber
 
       - name: Notify Discord (build finished)

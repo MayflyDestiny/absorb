@@ -1,21 +1,21 @@
 import 'dart:async';
+import 'glass_look.dart';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import '../services/cover_blur_cache.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image_platform_interface/cached_network_image_platform_interface.dart'
+    show ImageRenderMethodForWeb;
 import '../l10n/app_localizations.dart';
 import '../utils/cover_accent.dart';
-import '../utils/series_id.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../screens/app_shell.dart';
 import '../services/audio_player_service.dart';
-import '../services/chapter_cache.dart';
-import '../services/chapter_lookup.dart';
-import '../services/cover_blur_cache.dart';
-import '../services/cover_palette_cache.dart';
 import '../services/download_service.dart';
 import 'absorbing_shared.dart';
 import 'ebook_router.dart';
@@ -23,36 +23,49 @@ import 'overlay_toast.dart';
 import '../services/ebook_cache.dart';
 import '../services/find_in_ebook.dart';
 import '../services/lyrics_service.dart';
-import '../services/scoped_prefs.dart';
 import 'lyrics_overlay.dart';
 import 'card_edge_progress_bar.dart';
 import 'card_progress_bar.dart';
 import 'card_playback_controls.dart';
 import 'card_buttons.dart';
 import 'expressive.dart';
-import 'glass_look.dart';
 import '../services/chromecast_service.dart';
-import '../main.dart'
-    show
-        colorSourceNotifier,
-        useColorEverywhereNotifier,
-        manualSeedNotifier,
-        manualColorScheme,
-        snappyTransitionsNotifier,
-        trueCoverColorsNotifier;
+import '../main.dart' show colorSourceNotifier, useColorEverywhereNotifier, manualSeedNotifier, manualColorScheme, trueCoverColorsNotifier;
 import '../utils/app_platform.dart';
+import '../utils/desktop_workspace.dart';
 import 'stable_cached_network_image.dart';
 
-/// Backstop for a play request: the engine's own deadline is 45s, so anything
-/// still pending after this is stuck, not slow.
-const Duration _startBackstop = Duration(seconds: 60);
+/// [fullScreen] is a card shown as the full player on its own, for a book
+/// with no card on the Absorbing page to grow out of.
+enum AbsorbingCardPresentation { card, desktop, fullScreen }
 
-/// Where this card is being shown: in the row on the Absorbing page, or as
-/// the full player on a route of its own (then it simply lays out at g = 1).
-enum AbsorbingCardPresentation { card, fullScreen }
-
-/// At or above this width the card lays its player out as a wide row.
 const double kAbsorbingDesktopRowLayoutWidth = 760;
+const double kAbsorbingSpaciousDesktopLayoutWidth = 1280;
+
+@immutable
+class AbsorbingChapterData {
+  final String itemKey;
+  final String itemId;
+  final String? episodeId;
+  final List<dynamic> chapters;
+  final double totalDuration;
+  final double currentPosition;
+  final bool isPlaybackActive;
+  final bool isCastingThis;
+  final double displaySpeed;
+
+  const AbsorbingChapterData({
+    required this.itemKey,
+    required this.itemId,
+    required this.episodeId,
+    required this.chapters,
+    required this.totalDuration,
+    required this.currentPosition,
+    required this.isPlaybackActive,
+    required this.isCastingThis,
+    required this.displaySpeed,
+  });
+}
 
 class AbsorbingCard extends StatefulWidget {
   final Map<String, dynamic> item;
@@ -64,6 +77,9 @@ class AbsorbingCard extends StatefulWidget {
   /// the PageView actually swaps in the next card.
   final void Function(ui.Image image, Rect rect)? onRemovalSnapshot;
   final AbsorbingCardPresentation presentation;
+  final bool? spaciousDesktopLayout;
+  final ValueChanged<AbsorbingChapterData>? onChapterDataChanged;
+
   /// A copy shown in Settings to look at, not the book's card on the
   /// Absorbing page: it never stands in for that one.
   final bool preview;
@@ -74,28 +90,27 @@ class AbsorbingCard extends StatefulWidget {
     this.snapshotKey,
     this.onRemovalSnapshot,
     this.presentation = AbsorbingCardPresentation.card,
+    this.spaciousDesktopLayout,
+    this.onChapterDataChanged,
     this.preview = false,
   });
 
-  /// Cards currently shown in the row, so the shell can grow one into the full
-  /// player instead of opening a second copy of it.
-  static final Map<String, AbsorbingCardState> _shown =
-      <String, AbsorbingCardState>{};
+  @override
+  State<AbsorbingCard> createState() => AbsorbingCardState();
 
-  /// Grow this book's card into the full player when the card is on screen.
-  /// Null otherwise; then [fullScreenRoute] slides a full-screen card up.
+  static final Map<String, AbsorbingCardState> _shown = {};
+
+  /// This book's card grown into the full player, when the card is on
+  /// screen. Null otherwise; then [fullScreenRoute] slides it up instead.
   static PageRoute<void>? routeFromCard(String itemId, String? episodeId) {
     final card = _shown[episodeId == null ? itemId : '$itemId-$episodeId'];
-    if (card == null) return null;
+    if (card == null || card._visibleRect() == null) return null;
     return card._openLiftRoute();
   }
 
   /// The card as the full player on its own, sliding up, for a book with no
   /// card on the Absorbing page to grow out of.
-  static PageRoute<void> fullScreenRoute(
-    Map<String, dynamic> item,
-    AudioPlayerService player,
-  ) =>
+  static PageRoute<void> fullScreenRoute(Map<String, dynamic> item, AudioPlayerService player) =>
       PageRouteBuilder<void>(
         opaque: true,
         transitionDuration: const Duration(milliseconds: 350),
@@ -109,101 +124,77 @@ class AbsorbingCard extends StatefulWidget {
           ),
         ),
         transitionsBuilder: (_, animation, __, child) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          );
+          final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
           return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 1),
-              end: Offset.zero,
-            ).animate(curved),
+            position: Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero).animate(curved),
             child: child,
           );
         },
       );
-
-  @override
-  State<AbsorbingCard> createState() => AbsorbingCardState();
 }
 
-class AbsorbingCardState extends State<AbsorbingCard>
-    with AutomaticKeepAliveClientMixin {
+class AbsorbingCardState extends State<AbsorbingCard> with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
   ColorScheme? _rawCoverScheme;
   Brightness? _coverBrightness; // brightness used to generate _coverScheme
   bool? _coverTrue; // the True cover colors setting it was made with
 
+  // How big the full player's buttons may be drawn, 1 to 1.25, worked out
+  // from the heights the last layout measured.
+  double _growCap = 1.0;
+  bool _growCapPending = false;
+
+  /// Called by the layout with what it measured: the card's [height], the
+  /// height of everything that doesn't grow ([others]), and of the two rows
+  /// of buttons as drawn [grownBy] times their normal size. Most of the
+  /// spare height goes to making them bigger, the rest stays as breathing
+  /// room between the rows.
+  void _noteGrowRoom(double height, double others, double buttons, double grownBy) {
+    final normal = buttons / grownBy;
+    if (normal <= 0) return;
+    final spare = height - others - normal;
+    final cap = (1 + 0.7 * spare / normal).clamp(1.0, 1.25);
+    if (_growCapPending || (cap - _growCap).abs() < 0.004) return;
+    _growCapPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _growCapPending = false;
+      if (mounted) setState(() => _growCap = cap);
+    });
+  }
+
+  // The card reads these as it draws, so it has to redraw when one changes.
+  static final Listenable _colorSettings = Listenable.merge(
+      [colorSourceNotifier, useColorEverywhereNotifier, manualSeedNotifier, trueCoverColorsNotifier]);
+
+  void _onColorSettings() {
+    if (mounted) setState(() {});
+  }
+
   /// Cover-derived scheme, unless a manual app color is set to apply everywhere.
   ColorScheme? get _coverScheme {
-    if (colorSourceNotifier.value == 'manual' &&
-        useColorEverywhereNotifier.value) {
-      return manualColorScheme(
-        manualSeedNotifier.value,
-        Theme.of(context).brightness,
-      );
+    if (colorSourceNotifier.value == 'manual' && useColorEverywhereNotifier.value) {
+      return manualColorScheme(manualSeedNotifier.value, Theme.of(context).brightness);
     }
     return _rawCoverScheme;
   }
-
   ImageProvider? _coverProvider; // cached for re-deriving on theme change
   String? _coverProviderIdentity;
   bool _isStarting = false;
   List<dynamic>? _fetchedChapters;
   Map<String, dynamic>? _fetchedEbookFile;
-  /// Full item payload once fetched. Handed to playItem as its snapshot so a
-  /// first play can start from per-file URLs without a /play round-trip.
-  Map<String, dynamic>? _fullItem;
-  bool _refetchRetryScheduled = false;
-  int _refetchIdleRetries = 0;
   // Server-change tick last acted on, so a same-id item_updated (e.g. an ebook
   // file added to this book) re-runs the full-item fetch. The card is kept
   // alive with a stable key, so without this it never picks up a server change.
   int? _lastSeenUpdatedAt;
-  // The shelf item's updatedAt is usually present before the library registers
-  // it. If both are absent at mount, the first later registration is a baseline,
-  // not a server change; treating it as one used to reset the cover colours on
-  // cold start.
-  bool _updatedAtBaselineKnown = false;
   bool _refetchingItem = false;
-  // Set when a server change lands mid-fetch, so the in-flight pass is followed
-  // by one more instead of swallowing the update.
-  bool _refetchQueued = false;
-  // When this card last paid for a cache-bypassing full-item read. That read is
-  // several MB on a thousand-file book, and the server's tick also moves on the
-  // progress writes this app pushes itself (one real capture: the same 2.87 MB
-  // item fetched twice back to back, then again on every tap). The floor keeps
-  // a progress bump from buying a whole new copy; a genuine chapter edit is
-  // still picked up by the next pass once it expires.
-  DateTime? _lastForcedRefetchAt;
-  static const _forcedRefetchCooldown = Duration(minutes: 3);
-  // Automatic full-item refreshes are a fallback, not a startup cost: the
-  // first pass is deferred this long so a cold start / unlock never pulls the
-  // multi-MB item just because the server tick moved. While this book is the
-  // one playing, the fallback comes sooner (the listener is actively using
-  // it), but the persisted interval below still caps how often it is paid.
-  Timer? _deferredItemRefresh;
-  DateTime? _deferredRefreshAt;
-  bool _deferredRefreshIntervalLimited = false;
-  int _deferredRefreshGeneration = 0;
-  bool _deferredRefreshScheduling = false;
-  // Ten minutes is a freshness/payload balance: a chapter edit on the server
-  // reaches the card without opening the detail sheet, while the persisted
-  // interval keeps a tick that moves on every progress write from paying the
-  // multi-MB item more than once per ten minutes.
-  static const _deferredRefreshIdle = Duration(minutes: 10);
-  static const _deferredRefreshPlaying = Duration(minutes: 1);
-  static const _autoRefreshMinInterval = Duration(minutes: 10);
-  String get _autoRefreshKey => 'bg_item_refresh_$_itemId';
-  // How long a scheduled multi-MB read waits for a tap to claim the pipe. A
-  // start fired mid-download has to share the tunnel with the item, which is
-  // how one start ended up taking 4.3s the moment the item finished.
-  static const _startQuietWindow = Duration(milliseconds: 1200);
   StreamSubscription<Duration>? _chapterTrackSub;
   int _lastChapterIdx = -1;
-  CoverBlurLease? _blurLease; // Cached blurred background (owned by the cache)
-  // 上一次落盘的模糊封面：当前 identity 还没稳定/模糊图还没好时先当首帧底图，
-  // 让首帧直接是模糊封面，而不是主题色或提取色。
+  ui.Image? _blurredCover; // Precached blurred background
+  // The blur bitmap itself lives in CoverBlurCache (with a disk cache); when
+  // this card draws one of its bitmaps it holds the lease here, and releasing
+  // it - not disposing the image - is how the bitmap goes back to the cache.
+  CoverBlurLease? _blurLease;
+  // 上一次会话落盘的模糊图：封面还在加载时铺在占位层，等待期不再显示
+  // 标题占位（fork 的冷启动观感修复）。
   CoverBlurLease? _placeholderBlurLease;
   String? _blurredCoverIdentity;
   String? _pendingBlurIdentity;
@@ -211,12 +202,6 @@ class AbsorbingCardState extends State<AbsorbingCard>
   // progress row is drawn on. Null until the blur is ready, or when the card
   // isn't using the blurred background at all.
   double? _coverTopLuminance;
-  // 封面平均色（落盘的 palette 缓存）。现在主要用于 gradient 背景模式；
-  // 首帧占位色只在捕获时参考它，之后不再跟着它更新。
-  Color? _coverAverageColor;
-  /// 加载占位的固定底色。首帧捕获后不再随封面平均色/scheme 更新，
-  /// 避免“淡黄占位 → 平均色变深/变棕 → 封面”这种中途换色。
-  Color? _placeholderColor;
   List<String> _buttonOrder = PlayerSettings.defaultButtonOrder;
   int _buttonVisibleCount = PlayerSettings.defaultButtonVisibleCount;
   bool _iconsOnly = false;
@@ -226,59 +211,45 @@ class AbsorbingCardState extends State<AbsorbingCard>
   // TVs get the plain cover color: the blurred cover is too much for their
   // graphics to move smoothly.
   String _cardBackground = AppPlatform.isTv ? 'solid' : 'blurred';
-  // 背景模式是异步读取的；读出之前先按默认的 blurred 预热模糊图，保证冷启动
-  // 第一帧的封面占位/背景尽快拿到落盘的模糊图。
-  bool _cardBackgroundReady = false;
-  bool _speedAdjustedTime = false;
-  double _progressTextScale =
-      1.0; // elapsed/remaining/percent text size (GH #230)
+  bool _speedAdjustedTime = true;
+  double _progressTextScale = 1.0; // elapsed/remaining/percent text size (GH #230)
   double _savedSpeed = 1.0; // per-book or default speed for inactive display
   final ValueNotifier<bool> _edgeBarExpanded = ValueNotifier(false);
   final FocusNode _tvPlayFocus = FocusNode(debugLabel: 'card play');
+  String? _lastRenderLogSig;
+  int? _lastChapterDataSignature;
 
   @override
   bool get wantKeepAlive => true;
 
   String get _itemId => widget.item['id'] as String? ?? '';
-  Map<String, dynamic> get _media =>
-      widget.item['media'] as Map<String, dynamic>? ?? {};
-  Map<String, dynamic> get _metadata =>
-      _media['metadata'] as Map<String, dynamic>? ?? {};
+  Map<String, dynamic> get _media => widget.item['media'] as Map<String, dynamic>? ?? {};
+  Map<String, dynamic> get _metadata => _media['metadata'] as Map<String, dynamic>? ?? {};
   String get _title {
     final t = _metadata['title'] as String?;
     if (t != null && t.isNotEmpty) return t;
     return mounted ? AppLocalizations.of(context)!.unknown : 'Unknown';
   }
-
   String get _author => _metadata['authorName'] as String? ?? '';
   double get _duration => (_media['duration'] as num?)?.toDouble() ?? 0;
-  // The freshest resolved version wins: the minified shelf item's inline
-  // media.ebookFile is stale after a server-side default change (or an ebook
-  // added/removed while the app is open), but _fetchedEbookFile was re-resolved
-  // from the full item by the socket-triggered refetch. Preferring the inline
-  // copy here is what kept Read/Read-along on the previous default.
   Map<String, dynamic>? get _ebookFile =>
-      _fetchedEbookFile ?? (_media['ebookFile'] as Map<String, dynamic>?);
+      (_media['ebookFile'] as Map<String, dynamic>?) ?? _fetchedEbookFile;
   String? get _ebookExt {
     final ext = ebookExt(_ebookFile);
     return ext.isEmpty ? null : ext;
   }
-
   List<dynamic> get _chapters {
     // Prefer fetched chapters (from full item or episode), fall back to inline data
-    if (_fetchedChapters != null && _fetchedChapters!.isNotEmpty)
-      return _fetchedChapters!;
+    if (_fetchedChapters != null && _fetchedChapters!.isNotEmpty) return _fetchedChapters!;
     final inline = _media['chapters'] as List<dynamic>? ?? [];
     if (inline.isNotEmpty) return inline;
     // For podcast episodes, chapters live on the episode object
     final epChapters = _recentEpisode?['chapters'] as List<dynamic>? ?? [];
     if (epChapters.isNotEmpty) return epChapters;
     // For active podcast episodes, chapters come from the playback session
-    if (_isActive && widget.player.chapters.isNotEmpty)
-      return widget.player.chapters;
+    if (_isActive && widget.player.chapters.isNotEmpty) return widget.player.chapters;
     return [];
   }
-
   bool get _isActive {
     if (widget.player.currentItemId != _itemId) return false;
     // For podcast episode cards, only active if the same episode is playing
@@ -287,19 +258,80 @@ class AbsorbingCardState extends State<AbsorbingCard>
     }
     return true;
   }
-
   bool get _isCastingThis {
     final cast = ChromecastService();
-    return cast.isCasting && cast.castingItemId == _itemId;
+    return cast.holdsCast && cast.castingItemId == _itemId;
+  }
+  bool get _isPlaybackActive => _isActive || _isCastingThis;
+  bool get _isPodcastEpisode => _isActive && widget.player.currentEpisodeId != null;
+
+  String get _itemKey => _episodeId == null ? _itemId : '$_itemId-${_episodeId!}';
+
+  void _publishChapterData() {
+    final callback = widget.onChapterDataChanged;
+    if (callback == null) return;
+
+    final cast = ChromecastService();
+    final chapters = _isCastingThis && cast.castingChapters.isNotEmpty
+        ? cast.castingChapters
+        : _isActive && widget.player.chapters.isNotEmpty
+            ? widget.player.chapters
+            : _chapters;
+    final totalDuration = _isCastingThis && cast.castingDuration > 0
+        ? cast.castingDuration
+        : _isActive && widget.player.totalDuration > 0
+            ? widget.player.totalDuration
+            : _effectiveDuration;
+    final displaySpeed = _isCastingThis
+        ? cast.castSpeed
+        : _isActive
+            ? widget.player.speed
+            : _savedSpeed;
+    final double currentPosition;
+    if (_isCastingThis) {
+      currentPosition = cast.castPosition.inMilliseconds / 1000.0;
+    } else if (_isActive) {
+      currentPosition = widget.player.position.inMilliseconds / 1000.0;
+    } else {
+      final lib = context.read<LibraryProvider>();
+      final progress = _episodeId == null
+          ? lib.getProgress(_itemId)
+          : lib.getEpisodeProgress(_itemId, _episodeId!);
+      currentPosition = progress * totalDuration;
+    }
+    final chapterHash = Object.hashAll(chapters.map((chapter) {
+      if (chapter is! Map) return chapter.hashCode;
+      return Object.hash(chapter['title'], chapter['start'], chapter['end']);
+    }));
+    final signature = Object.hash(
+      _itemKey,
+      chapterHash,
+      totalDuration,
+      _isPlaybackActive,
+      _isCastingThis,
+      displaySpeed,
+    );
+    if (signature == _lastChapterDataSignature) return;
+    _lastChapterDataSignature = signature;
+
+    final data = AbsorbingChapterData(
+      itemKey: _itemKey,
+      itemId: _itemId,
+      episodeId: _episodeId,
+      chapters: List<dynamic>.unmodifiable(chapters),
+      totalDuration: totalDuration,
+      currentPosition: currentPosition,
+      isPlaybackActive: _isPlaybackActive,
+      isCastingThis: _isCastingThis,
+      displaySpeed: displaySpeed,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _itemKey == data.itemKey) callback(data);
+    });
   }
 
-  bool get _isPlaybackActive => _isActive || _isCastingThis;
-  bool get _isPodcastEpisode =>
-      _isActive && widget.player.currentEpisodeId != null;
-
   // For inactive podcast show cards: recentEpisode is embedded in the continue-listening entity
-  Map<String, dynamic>? get _recentEpisode =>
-      widget.item['recentEpisode'] as Map<String, dynamic>?;
+  Map<String, dynamic>? get _recentEpisode => widget.item['recentEpisode'] as Map<String, dynamic>?;
 
   /// Resolve full episode data for the current episode.
   // Episode ID: prefer recentEpisode, fall back to compound absorbing key
@@ -311,7 +343,6 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (absKey != null && absKey.length > 36) return absKey.substring(37);
     return null;
   }
-
   // Use episode duration for inactive podcast show cards (show duration is aggregate/incorrect)
   double get _effectiveDuration {
     if (!_isActive && _recentEpisode != null) {
@@ -325,129 +356,377 @@ class AbsorbingCardState extends State<AbsorbingCard>
     return _duration;
   }
 
-  String? get _coverUrl => _resolveCoverUrl();
-
-  String? _resolveCoverUrl() {
+  String? get _coverUrl {
     final lib = context.read<LibraryProvider>();
-
-    // Podcast episodes carry their own artwork - honour the player's resolved
-    // URL so the cover matches the episode actually playing.
-    if (_isPodcastEpisode) {
-      final playingCover = widget.player.currentCoverUrl;
-      if (playingCover != null && playingCover.isNotEmpty) {
-        return playingCover;
-      }
-      final episodeLocal = _usableLocalCover(
-        DownloadService().getInfo('$_itemId-$_episodeId').localCoverPath,
-      );
-      if (episodeLocal != null) return episodeLocal;
-    }
-
-    // A downloaded book's cover.jpg is rendered by the homescreen widget /
-    // lockscreen, so it is guaranteed present and bytes if the record is marked
-    // downloaded. However, DownloadService restores its records after the first
-    // frame; preferring the local file made the card start on the shelf URL and
-    // then switch to the local path, resetting the blur/palette and visibly
-    // reloading the cover. While online, keep the shelf URL (it is prewarmed and
-    // cached); use the local copy only when offline.
-    final dl = DownloadService().getInfo(_itemId);
-    final itemUpdatedAt = (widget.item['updatedAt'] as num?)?.toInt();
-    final mapUpdatedAt = lib.itemUpdatedAt(_itemId);
-    // Use the shelf item's ts from the first frame when possible: the library's
-    // map can register it a frame later, and that URL/ts flip was resetting the
-    // cover blur/palette on every cold start.
-    final coverUpdatedAt =
-        itemUpdatedAt != null &&
-            (mapUpdatedAt == null || itemUpdatedAt >= mapUpdatedAt)
-        ? itemUpdatedAt
-        : mapUpdatedAt;
-    final shelfUrl = lib.getCoverUrl(
-      _itemId,
-      width: 1200,
-      updatedAt: coverUpdatedAt,
-    );
-    if (!lib.isOffline && shelfUrl != null && shelfUrl.isNotEmpty) {
-      return shelfUrl;
-    }
-    if (dl.status == DownloadStatus.downloaded) {
-      final local =
-          _usableLocalCover(dl.localCoverPath) ??
-          DownloadService().syncLocalCoverProbe(_itemId);
-      if (local != null) return local;
-    }
-    if (shelfUrl != null && shelfUrl.isNotEmpty) return shelfUrl;
-
-    final bookLocal = _usableLocalCover(
-      DownloadService().getInfo(_itemId).localCoverPath,
-    );
-    if (bookLocal != null) return bookLocal;
-
-    final playingCover = widget.player.currentCoverUrl;
-    return (playingCover != null && playingCover.isNotEmpty)
-        ? playingCover
-        : null;
+    return lib.getCoverUrl(_itemId, width: 1200);
   }
 
-  String? _usableLocalCover(String? path) {
-    if (path == null || path.isEmpty) return null;
-    final file = File(path);
-    if (!file.existsSync()) return null;
-    if (file.lengthSync() == 0) return null;
-    return path;
+  int? _coverUpdatedAt(LibraryProvider lib) {
+    final key = widget.item['_absorbingKey'] as String? ?? _itemId;
+    final cached = lib.absorbingItemCache[key];
+    final candidates = <Object?>[
+      widget.item['updatedAt'],
+      cached?['updatedAt'],
+      lib.itemUpdatedAt(_itemId),
+    ];
+
+    int? newest;
+    for (final candidate in candidates) {
+      final timestamp = switch (candidate) {
+        num value => value.toInt(),
+        String value => int.tryParse(value),
+        _ => null,
+      };
+      if (timestamp != null && (newest == null || timestamp > newest)) {
+        newest = timestamp;
+      }
+    }
+    return newest;
   }
 
   String? _coverIdentity(String? coverUrl, LibraryProvider lib) {
     if (coverUrl == null) return null;
-    // 本地封面原地覆盖时路径不变，identity 里带上 mtime/size 才能让模糊背景
-    // 和配色缓存跟着封面一起更新。
-    return coverCacheIdentity(coverUrl);
+    // 本地封面是原地覆盖的，路径不变；identity 带上 mtime/size 后模糊图和配色
+    // 缓存才会跟着封面更新，也与 AbsorbingScreen 预热用的是同一套键。
+    if (coverUrl.startsWith('/')) return coverCacheIdentity(coverUrl);
+    return stableCoverCacheKey(coverUrl, updatedAt: _coverUpdatedAt(lib));
   }
 
   String? _currentCoverIdentity() {
     final lib = context.read<LibraryProvider>();
-    final coverUrl = _resolveCoverUrl();
+    // ts 显式传进去：与预热的取值（item updatedAt 与本地映射里较新的那个）
+    // 对齐，卡片和预热算出的 identity 才是同一个，租约才能命中。
+    final coverUrl =
+        lib.getCoverUrl(_itemId, width: 1200, updatedAt: _coverUpdatedAt(lib));
     return _coverIdentity(coverUrl, lib);
   }
 
-  /// 背景/封面占位共用的淡入时长：冷启动读盘时用 220ms 的交叉淡入，
-  /// 避免纯色占位瞬间跳成图片。电子墨水/快速模式不做动画。
-  Duration get _bgFadeDuration =>
-      (PlayerSettings.einkMode || snappyTransitionsNotifier.value)
-      ? Duration.zero
-      : const Duration(milliseconds: 220);
-
-  /// 封面从模糊/渐变占位淡入的时长；电子墨水/快速模式直接切换，避免残影。
-  Duration get _coverFadeDuration =>
-      (PlayerSettings.einkMode || snappyTransitionsNotifier.value)
-      ? Duration.zero
-      : const Duration(milliseconds: 180);
-
-  /// Keep the outgoing blurred bitmap as the crossfade base when the cover
-  /// identity changes, instead of releasing it before the new blur is ready.
-  void _parkCurrentBlurForCrossfade() {
-    final old = _blurLease;
-    if (old == null) return;
-    _placeholderBlurLease?.release();
-    _placeholderBlurLease = old;
-    _blurLease = null;
-    _blurredCoverIdentity = null;
+  @override
+  void initState() {
+    super.initState();
+    // Baseline the server-change tick so only a CHANGE after mount re-fetches
+    // (the initial fill is handled by _fetchChaptersIfNeeded below).
+    _lastSeenUpdatedAt = context.read<LibraryProvider>().itemUpdatedAt(_itemId);
+    _fetchChaptersIfNeeded();
+    _startChapterTracking();
+    ChromecastService().addListener(_onCastChanged);
+    DownloadService().addListener(_onDownloadChanged);
+    PlayerSettings.settingsChanged.addListener(_reloadButtonOrder);
+    _colorSettings.addListener(_onColorSettings);
+    _reloadButtonOrder();
+    if (AppPlatform.isTv && _fullScreen) {
+      // Opened as the player on its own: the remote starts on play.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tvPlayFocus.requestFocus();
+      });
+    }
+    // AbsorbingScreen 已经把邻近卡片的模糊图预热进 CoverBlurCache（上一次
+    // 会话的由 app_shell 记录并预加载）。initState 里同步取一次租约，首帧
+    // 就是模糊背景，而不是先占位再等一次异步渲染。
+    final initialIdentity = _currentCoverIdentity();
+    if (initialIdentity != null) {
+      final cached = CoverBlurCache.instance.lease(initialIdentity);
+      if (cached != null) {
+        _blurLease = cached;
+        _blurredCover = cached.image;
+        _blurredCoverIdentity = initialIdentity;
+      }
+    }
+    // 占位层：app_shell 已把上次会话的模糊封面记到本 item 名下并预加载进
+    // 内存；同步取租约让占位层第一帧就是模糊封面，没有才异步读盘。
+    final latestPlaceholder =
+        CoverBlurCache.instance.cachedLatestLeaseFor(_lyricsKey);
+    if (latestPlaceholder != null) {
+      _placeholderBlurLease = latestPlaceholder;
+    } else {
+      unawaited(_loadPlaceholderBlur());
+    }
+    _registerShown();
+    if (_fullScreen) {
+      // Shown as the full player on its own, it follows playback the same
+      // way a grown card does.
+      _wasPlayingHere = _playingHere;
+      widget.player.addListener(_onPlaybackMoved);
+    }
   }
 
-  /// 缺图/错误时的占位：固定占位色 + 缺图图标；如果这张封面还留着模糊图，
-  /// 则把模糊图一起铺上（错误时也不至于变成空块）。
+  void _onSpeedMaybeChanged() => _loadSavedSpeed();
+
+  /// Which library this card's item belongs to, for the per-library cover
+  /// shape. The absorbing shelf item can be a lean/synthetic map without a
+  /// libraryId (especially with merge on, where podcast items are pulled from
+  /// other libraries), so fall back to the cached absorbing entry and then to
+  /// the player when this is the item currently playing.
+  String? _resolveLibraryId() {
+    final direct = widget.item['libraryId'] as String?;
+    if (direct != null && direct.isNotEmpty) return direct;
+    final lib = context.read<LibraryProvider>();
+    final epId = _episodeId;
+    final key = epId != null ? '$_itemId-$epId' : _itemId;
+    final cached = lib.absorbingItemCache[key]?['libraryId'] as String?;
+    if (cached != null && cached.isNotEmpty) return cached;
+    if (_itemId == widget.player.currentItemId) return widget.player.currentLibraryId;
+    return null;
+  }
+
+  void _reloadCoverShape() {
+    PlayerSettings.getRectangleCoversFor(_resolveLibraryId()).then((v) {
+      if (mounted && v != _rectangleCovers) setState(() => _rectangleCovers = v);
+    });
+  }
+
+  Future<void> _loadSavedSpeed() async {
+    final bookSpeed = await PlayerSettings.getBookSpeed(_itemId);
+    final speed = bookSpeed ?? await PlayerSettings.defaultSpeedFor(libraryId: _resolveLibraryId());
+    if (mounted && speed != _savedSpeed) setState(() => _savedSpeed = speed);
+  }
+
+  String _buttonFill = PlayerSettings.cardButtonFill;
+
+  void _reloadButtonOrder() {
+    // The buttons read the fill themselves; the card only has to redraw them.
+    if (mounted && PlayerSettings.cardButtonFill != _buttonFill) {
+      setState(() => _buttonFill = PlayerSettings.cardButtonFill);
+    }
+    PlayerSettings.getCardButtonOrder().then((o) {
+      if (mounted && o.join(',') != _buttonOrder.join(',')) setState(() => _buttonOrder = o);
+    });
+    PlayerSettings.getCardButtonVisibleCount().then((c) {
+      if (mounted && c != _buttonVisibleCount) setState(() => _buttonVisibleCount = c);
+    });
+    PlayerSettings.getCardIconsOnly().then((v) {
+      if (mounted && v != _iconsOnly) setState(() => _iconsOnly = v);
+    });
+    PlayerSettings.getCardMoreInline().then((v) {
+      if (mounted && v != _moreInline) {
+        setState(() {
+          _moreInline = v;
+          if (v && !_buttonOrder.contains('_more')) {
+            final insertAt = (_buttonVisibleCount >= 9 ? 8 : _buttonVisibleCount).clamp(0, _buttonOrder.length);
+            _buttonOrder.insert(insertAt, '_more');
+            _buttonVisibleCount = (_buttonVisibleCount < 9 ? _buttonVisibleCount + 1 : 9);
+            PlayerSettings.setCardButtonOrder(_buttonOrder);
+            PlayerSettings.setCardButtonVisibleCount(_buttonVisibleCount);
+          }
+        });
+      }
+    });
+    _reloadCoverShape();
+    PlayerSettings.getCoverPlayButton().then((v) {
+      if (mounted && v != _coverPlayButton) setState(() => _coverPlayButton = v);
+    });
+    PlayerSettings.getSpeedAdjustedTime().then((v) {
+      if (mounted && v != _speedAdjustedTime) setState(() => _speedAdjustedTime = v);
+    });
+    PlayerSettings.getProgressTextScale().then((v) {
+      if (mounted && v != _progressTextScale) setState(() => _progressTextScale = v);
+    });
+    PlayerSettings.getCardBackground().then((v) {
+      if (AppPlatform.isTv) return;
+      if (mounted && v != _cardBackground) setState(() => _cardBackground = v);
+    });
+    _loadSavedSpeed();
+  }
+
+  void _onDownloadChanged() { if (mounted) setState(() {}); }
+
+  void _onCastChanged() {
+    _startChapterTracking();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _fetchChaptersIfNeeded() async {
+    // Skip when the inline item already has both chapters and ebookFile
+    final inlineEbook = _media['ebookFile'] as Map<String, dynamic>?;
+    if (_chapters.isNotEmpty && inlineEbook != null) return;
+    // Fetch full item to fill in whatever's missing
+    final auth = context.read<AuthProvider>();
+    final api = auth.apiService;
+    if (api == null) return;
+    try {
+      final fullItem = await api.getLibraryItem(_itemId);
+      if (fullItem != null && mounted) {
+        final media = fullItem['media'] as Map<String, dynamic>? ?? {};
+        // Cache ebookFile if the inline item didn't have it. resolveEbookFile
+        // also covers supplementary-only books (audiobooks-only libraries
+        // never set media.ebookFile).
+        if (inlineEbook == null) {
+          final ef = resolveEbookFile(fullItem);
+          if (ef != null) setState(() => _fetchedEbookFile = ef);
+        }
+        // Books: chapters at media level
+        var chapters = media['chapters'] as List<dynamic>? ?? [];
+        // Podcasts: chapters on the specific episode
+        if (chapters.isEmpty && _episodeId != null) {
+          final episodes = media['episodes'] as List<dynamic>? ?? [];
+          for (final ep in episodes) {
+            if (ep is Map<String, dynamic> && ep['id'] == _episodeId) {
+              chapters = ep['chapters'] as List<dynamic>? ?? [];
+              break;
+            }
+          }
+        }
+        if (chapters.isNotEmpty) {
+          setState(() => _fetchedChapters = chapters);
+          // If this is the active item and player has no chapters, update them
+          if (_isActive && widget.player.chapters.isEmpty) {
+            widget.player.updateChapters(chapters);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Re-fetch the full item when the server reports this book changed (socket
+  /// item_updated bumps the provider's per-item tick). Targets the case where
+  /// an ebook file is added while the app is open: the card's minified entity
+  /// never carries ebookFile and the one-time initState fetch found none, so
+  /// the "Read" action would stay disabled until a restart. Only fires while
+  /// the ebook is still missing, so ordinary cover/metadata updates don't
+  /// trigger needless fetches.
+  void _maybeRefetchOnServerChange(LibraryProvider lib) {
+    final ts = lib.itemUpdatedAt(_itemId);
+    if (ts == _lastSeenUpdatedAt) return;
+    _lastSeenUpdatedAt = ts;
+    // The cover may have changed server-side. Drop the cached provider and
+    // accent scheme so they re-derive from the new cache-busted URL (the
+    // blurred background already re-derives itself on URL change in build).
+    _coverProvider = null;
+    _rawCoverScheme = null;
+    if (_ebookFile != null || _refetchingItem) return;
+    _refetchingItem = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        await _fetchChaptersIfNeeded();
+      } finally {
+        _refetchingItem = false;
+      }
+    });
+  }
+
+  void _startChapterTracking() {
+    _chapterTrackSub?.cancel();
+
+    if (_isCastingThis) {
+      final stream = ChromecastService().castPositionStream;
+      if (stream == null) return;
+      _chapterTrackSub = stream.listen((_) {
+        if (!_isCastingThis) return;
+        // Use translated book-level position from ChromecastService, not the raw
+        // stream value (which is track-local in multi-track fallback mode).
+        final cast = ChromecastService();
+        final posS = cast.castPosition.inMilliseconds / 1000.0;
+        final chapters = cast.castingChapters;
+        if (chapters.isEmpty) {
+          final sec = cast.castPosition.inSeconds;
+          if (sec != _lastChapterIdx) {
+            _lastChapterIdx = sec;
+            if (mounted) setState(() {});
+          }
+          return;
+        }
+        int idx = 0;
+        for (int i = 0; i < chapters.length; i++) {
+          final ch = chapters[i] as Map<String, dynamic>;
+          final start = (ch['start'] as num?)?.toDouble() ?? 0;
+          final end = (ch['end'] as num?)?.toDouble() ?? 0;
+          if (posS >= start && posS < end) { idx = i; break; }
+        }
+        if (idx != _lastChapterIdx) {
+          _lastChapterIdx = idx;
+          if (mounted) setState(() {});
+        }
+      });
+      return;
+    }
+
+    _chapterTrackSub = widget.player.absolutePositionStream.listen((pos) {
+      if (!_isActive) return;
+      final posS = pos.inMilliseconds / 1000.0;
+      final chapters = widget.player.chapters.isNotEmpty ? widget.player.chapters : _chapters;
+      if (chapters.isEmpty) {
+        final sec = pos.inSeconds;
+        if (sec != _lastChapterIdx) {
+          _lastChapterIdx = sec;
+          if (mounted) setState(() {});
+        }
+        return;
+      }
+      int idx = 0;
+      for (int i = 0; i < chapters.length; i++) {
+        final ch = chapters[i] as Map<String, dynamic>;
+        final start = (ch['start'] as num?)?.toDouble() ?? 0;
+        final end = (ch['end'] as num?)?.toDouble() ?? 0;
+        if (posS >= start && posS < end) { idx = i; break; }
+      }
+      if (idx != _lastChapterIdx) {
+        _lastChapterIdx = idx;
+        if (mounted) setState(() {});
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Re-derive cover color scheme when theme brightness changes
+    _rederiveCoverScheme();
+  }
+
+  @override
+  void didUpdateWidget(AbsorbingCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldId = oldWidget.item['id'] as String? ?? '';
+    if (oldId != _itemId) {
+      // Item changed — reset all stale state
+      _rawCoverScheme = null;
+      _coverBrightness = null;
+      _coverProvider = null;
+      _coverProviderIdentity = null;
+      _discardBlurredCover();
+      _fetchedChapters = null;
+      _fetchedEbookFile = null;
+      _coverPaletteColor = null;
+      _paletteFor = null;
+      _lastChapterIdx = -1;
+      _lastChapterDataSignature = null;
+      _lastSeenUpdatedAt = context.read<LibraryProvider>().itemUpdatedAt(_itemId);
+      _fetchChaptersIfNeeded();
+      // The per-show speed is item state too - without this, a card recycled
+      // for a different item shows times computed at the old item's speed.
+      _loadSavedSpeed();
+    }
+    // Re-resolve the cover shape: the item (or its libraryId) may have changed,
+    // or the player may now know the library for the item that just started.
+    _reloadCoverShape();
+    if (oldWidget.player != widget.player) _startChapterTracking();
+    _registerShown();
+  }
+
+  /// 占位模糊图不在内存里时从磁盘读（上次会话落盘的那张）。
+  Future<void> _loadPlaceholderBlur() async {
+    final lease = await CoverBlurCache.instance.latestLeaseFor(_lyricsKey);
+    if (!mounted || _blurLease != null || _placeholderBlurLease != null) {
+      lease?.release();
+      return;
+    }
+    setState(() => _placeholderBlurLease = lease);
+  }
+
+  /// 缺图/加载中的占位：色调渐变 + 标题首字 + 缺图图标；这张封面还留着模糊图
+  /// （上次会话的占位租约或本卡的模糊背景）时铺模糊图，等待期与完成后的
+  /// 观感一致（fork 的冷启动占位修复）。
   Widget _coverMissingPlaceholder(ColorScheme cs) {
     final current = _blurLease;
     final placeholder = _placeholderBlurLease;
-    // 无封面书的占位：标题色渐变 + 标题首字（头像风格），一眼能认出是哪本书。
-    final initial = _title.isNotEmpty
-        ? _title.characters.first.toUpperCase()
-        : '';
+    final initial =
+        _title.isNotEmpty ? _title.characters.first.toUpperCase() : '';
     final soft = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [_placeholderStart, _placeholderEnd],
+          colors: [cs.primaryContainer, cs.surfaceContainerHighest],
         ),
       ),
       child: Center(
@@ -488,11 +767,9 @@ class AbsorbingCardState extends State<AbsorbingCard>
           ),
         if (current != null)
           TweenAnimationBuilder<double>(
-            key: ValueKey(
-              'blur-ph-${_blurredCoverIdentity ?? current.hashCode}',
-            ),
+            key: ValueKey('blur-ph-${_blurredCoverIdentity ?? current.hashCode}'),
             tween: Tween<double>(begin: 0, end: 1),
-            duration: _bgFadeDuration,
+            duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             builder: (context, t, child) => Opacity(opacity: t, child: child),
             child: RawImage(
@@ -506,930 +783,85 @@ class AbsorbingCardState extends State<AbsorbingCard>
     );
   }
 
-  /// Upstream's placeholder pair: Material tonal container over the raised
-  /// surface tone. On a card whose cover palette is known this follows that
-  /// cover's own scheme, so the placeholder reads as the book's colour instead
-  /// of an unrelated hue.
-  List<Color> _tonalPlaceholderPair() {
-    final cs = (PlayerSettings.einkMode ? null : _coverScheme) ??
-        Theme.of(context).colorScheme;
-    return [cs.primaryContainer, cs.surfaceContainerHighest];
-  }
-
-  /// A book with genuinely no cover (no blur lease, no cached blur, no URL):
-  /// both the card background and the cover placeholder then show the tonal
-  /// container pair instead of near-black grey.
-  bool get _placeholderIsCoverless {
-    return _blurLease == null &&
-        _placeholderBlurLease == null &&
-        _resolveCoverUrl() == null;
-  }
-
-  Color get _placeholderStart {
-    if (_placeholderIsCoverless) return _tonalPlaceholderPair()[0];
-    // With no cached average colour (a card beyond the prewarm window) use
-    // the cover-derived tonal container, which stays lighter than the scrim.
-    return _placeholderColor ?? _tonalPlaceholderPair()[0];
-  }
-
-  Color get _placeholderEnd {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    if (_placeholderIsCoverless || _placeholderColor == null) {
-      return _tonalPlaceholderPair()[1];
-    }
-    return Color.lerp(
-      _placeholderStart,
-      dark ? Colors.black : Colors.white,
-      0.06,
-    )!;
-  }
-
-  /// 封面区域的模糊底图：直接复用背景那张模糊封面，再慢慢淡入清晰封面。
-  /// 没有模糊图时保持透明，让卡片背景占位透出来。
-  Widget _buildCoverBlurBase() {
-    final blur = _blurLease ?? _placeholderBlurLease;
-    if (blur == null) return const SizedBox.expand();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        RawImage(
-          image: blur.image,
-          fit: BoxFit.cover,
-          width: double.infinity,
-          height: double.infinity,
-        ),
-        // 和背景模糊图一样压暗一点，清晰封面浮上来时不会显得突兀。
-        ColoredBox(
-          color: Colors.black.withValues(alpha: dark ? 0.16 : 0.06),
-        ),
-      ],
-    );
-  }
-
-  /// 封面图片自身淡入：缓存命中/本地文件也能渐显，避免在某些情况下直接
-  /// 弹出来（网络缓存命中时 CachedNetworkImage 的 fadeInDuration 不一定会生效，
-  /// 本地 Image.file 则完全没有淡入）。
-  Widget _fadeInCover(Widget child, String identity) {
-    final duration = _coverFadeDuration;
-    if (duration == Duration.zero) return child;
-    return TweenAnimationBuilder<double>(
-      key: ValueKey('cover-fade-$identity'),
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: duration,
-      curve: Curves.easeOutCubic,
-      builder: (context, t, child) => Opacity(opacity: t, child: child),
-      child: child,
-    );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    // Baseline the server-change tick so only a CHANGE after mount re-fetches
-    // (the initial fill is handled by _fetchChaptersIfNeeded below). Prefer the
-    // shelf item's own updatedAt: the library may register it only a frame
-    // later, and that first write must not look like a server cover change.
-    final lib = context.read<LibraryProvider>();
-    _lastSeenUpdatedAt = lib.itemUpdatedAt(_itemId) ??
-        (widget.item['updatedAt'] as num?)?.toInt();
-    _updatedAtBaselineKnown = _lastSeenUpdatedAt != null;
-    _fetchChaptersIfNeeded();
-    _startChapterTracking();
-    ChromecastService().addListener(_onCastChanged);
-    DownloadService().addListener(_onDownloadChanged);
-    PlayerSettings.settingsChanged.addListener(_reloadButtonOrder);
-    expressiveNotifier.addListener(_onExpressiveChanged);
-    // The card reads the color-source settings as it draws (and keeps itself
-    // alive), so a change to any of them has to repaint it right away.
-    _colorSettings.addListener(_onColorSettings);
-    _reloadButtonOrder();
-    // AbsorbingScreen prewarms the first two cards' blurs before building them;
-    // take a synchronous lease here so the very first frame is that blurred
-    // cover instead of waiting for an async acquire.
-    final coverUrl = _resolveCoverUrl();
-    final identity = _coverIdentity(coverUrl, lib);
-    if (identity != null) {
-      final cached = CoverBlurCache.instance.lease(identity);
-      if (cached != null) {
-        _blurLease = cached;
-        _blurredCoverIdentity = identity;
-      }
-    }
-    // Cards beyond the prewarm window (±1/2) usually have no lease and are
-    // already evicted from the 6-entry LRU, so they would paint with no
-    // background at all. Generate this card's own copy instead of waiting for
-    // a prewarm that will never come; acquire() de-duplicates against one.
-    if (identity != null &&
-        _blurLease == null &&
-        coverUrl != null &&
-        coverUrl.isNotEmpty) {
-      unawaited(_loadBlurOnDemand(identity, coverUrl));
-    }
-    // 首帧底图：main() 已把上一次的模糊封面预加载到内存，这里同步取 lease，
-    // 卡片第一帧就是模糊封面/背景；只有冷启动首次安装等没有缓存时才走异步。
-    final cachedLatest = CoverBlurCache.instance.cachedLatestLeaseFor(
-      _lyricsKey,
-    );
-    if (cachedLatest != null) {
-      _placeholderBlurLease = cachedLatest;
+  /// 释放当前的模糊底图。租约在手时图归缓存所有，只能 release 租约；
+  /// 自己离屏渲染的那张才归卡片 dispose。
+  void _discardBlurredCover() {
+    final lease = _blurLease;
+    _blurLease = null;
+    final image = _blurredCover;
+    _blurredCover = null;
+    _blurredCoverIdentity = null;
+    _pendingBlurIdentity = null;
+    _coverTopLuminance = null;
+    if (lease != null) {
+      lease.release();
     } else {
-      unawaited(_loadPlaceholderBlur());
-
-    if (AppPlatform.isTv && _fullScreen) {
-      // Opened as the player on its own: the remote starts on play.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _tvPlayFocus.requestFocus();
-      });
+      image?.dispose();
     }
-    }
-    _registerShown();
-    if (_fullScreen) {
-      _wasPlayingHere = _isActive && widget.player.hasBook;
-      widget.player.addListener(_onPlaybackMoved);
-    }
-  }
-
-  /// Generates this card's blurred background when no prewarm reached it.
-  Future<void> _loadBlurOnDemand(String identity, String coverUrl) async {
-    final lib = context.read<LibraryProvider>();
-    final ImageProvider provider = coverUrl.startsWith('/')
-        ? FileImage(File(coverUrl))
-        : CachedNetworkImageProvider(
-            coverUrl,
-            headers: lib.mediaHeaders,
-            cacheKey: identity,
-          );
-    final lease = await CoverBlurCache.instance.acquire(provider, identity);
-    if (!mounted || _blurLease != null) {
-      lease?.release();
-      return;
-    }
-    setState(() {
-      _blurLease = lease;
-      _blurredCoverIdentity = identity;
-    });
-  }
-
-  Future<void> _loadPlaceholderBlur() async {
-    final lease = await CoverBlurCache.instance.latestLeaseFor(_lyricsKey);
-    if (!mounted || _blurLease != null) {
-      lease?.release();
-      return;
-    }
-    setState(() => _placeholderBlurLease = lease);
-  }
-
-  void _onSpeedMaybeChanged() => _loadSavedSpeed();
-
-  /// Which library this card's item belongs to, for the per-library cover
-  /// shape. The absorbing shelf item can be a lean/synthetic map without a
-  /// libraryId (especially with merge on, where podcast items are pulled from
-  /// other libraries), so fall back to the cached absorbing entry and then to
-  /// the player when this is the item currently playing.
-  String? _resolveLibraryId() {
-    final direct = widget.item['libraryId'] as String?;
-    if (direct != null && direct.isNotEmpty) return direct;
-    final lib = context.read<LibraryProvider>();
-    final epId = _episodeId;
-    final key = epId != null ? '$_itemId-$epId' : _itemId;
-    final cached = lib.absorbingItemCache[key]?['libraryId'] as String?;
-    if (cached != null && cached.isNotEmpty) return cached;
-    if (_itemId == widget.player.currentItemId)
-      return widget.player.currentLibraryId;
-    return null;
-  }
-
-  void _reloadCoverShape() {
-    PlayerSettings.getRectangleCoversFor(_resolveLibraryId()).then((v) {
-      if (mounted && v != _rectangleCovers)
-        setState(() => _rectangleCovers = v);
-    });
-  }
-
-  Future<void> _loadSavedSpeed() async {
-    final bookSpeed = await PlayerSettings.getBookSpeed(_itemId);
-    final speed = bookSpeed ?? await PlayerSettings.getDefaultSpeed();
-    if (mounted && speed != _savedSpeed) setState(() => _savedSpeed = speed);
-  }
-
-  void _onExpressiveChanged() {
-    if (mounted) setState(() {});
-  }
-
-  // The color settings the card reads while drawing, merged so one listener
-  // covers them all.
-  static final Listenable _colorSettings = Listenable.merge([
-    colorSourceNotifier,
-    useColorEverywhereNotifier,
-    manualSeedNotifier,
-    trueCoverColorsNotifier,
-  ]);
-
-  void _onColorSettings() {
-    if (mounted) setState(() {});
-  }
-
-  String _buttonFill = PlayerSettings.cardButtonFill;
-
-  void _reloadButtonOrder() {
-    // The buttons read the fill themselves; the card only has to redraw them.
-    if (mounted && PlayerSettings.cardButtonFill != _buttonFill) {
-      setState(() => _buttonFill = PlayerSettings.cardButtonFill);
-    }
-    PlayerSettings.getCardButtonOrder().then((o) {
-      if (mounted && o.join(',') != _buttonOrder.join(','))
-        setState(() => _buttonOrder = o);
-    });
-    PlayerSettings.getCardButtonVisibleCount().then((c) {
-      if (mounted && c != _buttonVisibleCount)
-        setState(() => _buttonVisibleCount = c);
-    });
-    PlayerSettings.getCardIconsOnly().then((v) {
-      if (mounted && v != _iconsOnly) setState(() => _iconsOnly = v);
-    });
-    PlayerSettings.getCardMoreInline().then((v) {
-      if (mounted && v != _moreInline) {
-        setState(() {
-          _moreInline = v;
-          if (v && !_buttonOrder.contains('_more')) {
-            final insertAt =
-                (_buttonVisibleCount >= 9 ? 8 : _buttonVisibleCount).clamp(
-                  0,
-                  _buttonOrder.length,
-                );
-            _buttonOrder.insert(insertAt, '_more');
-            _buttonVisibleCount = (_buttonVisibleCount < 9
-                ? _buttonVisibleCount + 1
-                : 9);
-            PlayerSettings.setCardButtonOrder(_buttonOrder);
-            PlayerSettings.setCardButtonVisibleCount(_buttonVisibleCount);
-          }
-        });
-      }
-    });
-    _reloadCoverShape();
-    PlayerSettings.getCoverPlayButton().then((v) {
-      if (mounted && v != _coverPlayButton)
-        setState(() => _coverPlayButton = v);
-    });
-    PlayerSettings.getSpeedAdjustedTime().then((v) {
-      if (mounted && v != _speedAdjustedTime)
-        setState(() => _speedAdjustedTime = v);
-    });
-    PlayerSettings.getProgressTextScale().then((v) {
-      if (mounted && v != _progressTextScale)
-        setState(() => _progressTextScale = v);
-    });
-    PlayerSettings.getCardBackground().then((v) {
-      if (AppPlatform.isTv) return;
-      if (!mounted) return;
-      if (v != _cardBackground) setState(() => _cardBackground = v);
-      _cardBackgroundReady = true;
-      if (v == 'blurred') _primeBlurFromCache();
-    });
-    _loadSavedSpeed();
-  }
-
-  void _onDownloadChanged() {
-    if (!mounted) return;
-    // 已下载封面的文件可能被原地替换（重新下载/清晰度升级）：路径不变，
-    // 只有带 mtime/size 的 identity 会变。身份一变就丢掉旧的 blur/scheme，
-    // 让 build 里的 fallback 重新走 _onCoverLoaded，按新身份重建背景。
-    final lib = context.read<LibraryProvider>();
-    final identity = _coverIdentity(_resolveCoverUrl(), lib);
-    final previous = _blurredCoverIdentity ?? _coverProviderIdentity;
-    if (identity != null && previous != null && identity != previous) {
-      final brightness = Theme.of(context).brightness;
-      final cachedScheme = CoverPaletteCache.instance.schemeFor(
-        identity,
-        brightness,
-      );
-      _parkCurrentBlurForCrossfade();
-      _pendingBlurIdentity = null;
-      _rawCoverScheme = cachedScheme;
-      _coverBrightness = cachedScheme != null ? brightness : null;
-      _coverTopLuminance = CoverPaletteCache.instance.luminanceFor(identity);
-      _coverAverageColor = CoverPaletteCache.instance.averageColorFor(identity);
-      _coverProvider = null;
-      _coverProviderIdentity = null;
-      // 新封面的模糊图可能已经在磁盘缓存里，立即起加载，不用等封面解码。
-      _primeBlurFromCache();
-    }
-    setState(() {});
-  }
-
-  void _onCastChanged() {
-    _startChapterTracking();
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _fetchChaptersIfNeeded() async {
-    // Skip when the inline item already has both chapters and ebookFile
-    final inlineEbook = _media['ebookFile'] as Map<String, dynamic>?;
-    if (_chapters.isNotEmpty && inlineEbook != null) return;
-    await _refetchItem();
-  }
-
-  /// Re-fetches the full item and applies whatever the card was missing.
-  ///
-  /// Split out of [_fetchChaptersIfNeeded] so a server-side change can force a
-  /// re-read even when the card already has chapters: that "only fill the gaps"
-  /// early-out is what kept a chapter list edited on the ABS web UI stale until
-  /// the next cold start.
-  Future<void> _refetchItem({
-    bool forceChapters = false,
-    int? serverUpdatedAt,
-    bool allowBackgroundFetch = false,
-  }) async {
-    final auth = context.read<AuthProvider>();
-    final api = auth.apiService;
-    if (api == null) return;
-    final refetchKey = _episodeId != null ? '$_itemId-$_episodeId' : _itemId;
-    if (!context.read<LibraryProvider>().isInAbsorbing(refetchKey)) {
-      debugPrint(
-        '[BgTrace] card refetch skip (not in absorbing) $refetchKey',
-      );
-      return;
-    }
-    // No entry log: this runs on every card rebuild for every absorbing item,
-    // and only the outcome (cache hit / deferred / fetched) is worth a line.
-    try {
-      // Freshness gate for a forced read: when the copy we already hold is not
-      // older than the server's change tick, there is nothing to fetch.
-      // Checked in memory first - the tick also advances on progress writes,
-      // and decoding the multi-MB disk copy on every such tick would jank the
-      // card for nothing.
-      if (forceChapters) {
-        if (serverUpdatedAt != null) {
-          final memoryTs = (_fullItem?['updatedAt'] as num?)?.toInt();
-          if (memoryTs != null && memoryTs >= serverUpdatedAt) {
-            debugPrint(
-              '[BgTrace] card refetch skip (item current) item=$_itemId',
-            );
-            return;
-          }
-          // Another screen (the detail sheet) may have just fetched a newer
-          // copy; its payload is still in memory, so adopting it is free.
-          final recent = api.recentLibraryItem(_itemId);
-          final recentTs = (recent?['updatedAt'] as num?)?.toInt();
-          if (recent != null &&
-              recentTs != null &&
-              recentTs >= serverUpdatedAt) {
-            debugPrint(
-              '[BgTrace] card refetch adopted (recent item) item=$_itemId',
-            );
-            _applyFullItem(recent, forceEbook: true);
-            return;
-          }
-          if (memoryTs == null) {
-            final cached = await api.getCachedLibraryItem(_itemId);
-            final diskTs = (cached?['updatedAt'] as num?)?.toInt();
-            if (cached != null && diskTs != null && diskTs >= serverUpdatedAt) {
-              debugPrint(
-                '[BgTrace] card refetch skip (disk item current) '
-                'item=$_itemId',
-              );
-              _applyFullItem(cached, forceEbook: true);
-              return;
-            }
-          }
-        }
-        // Automatic refresh is a fallback, not a startup cost: defer it - a
-        // tick that is not even known yet (the shelf data registers a moment
-        // after mount) is no reason to pull the multi-MB copy either. The
-        // detail sheet (immediate fetch) and the playing shortcut cover the
-        // moments a listener actually needs fresh chapters.
-        if (!allowBackgroundFetch) {
-          _scheduleDeferredItemRefresh();
-          debugPrint(
-            '[BgTrace] card refetch deferred (low-frequency) item=$_itemId',
-          );
-          return;
-        }
-        // A background pass pays for the multi-MB copy at most this often, so
-        // the server tick moving on progress writes can't re-download it.
-        final lastAuto = await ScopedPrefs.getInt(_autoRefreshKey) ?? 0;
-        final autoAgeMs =
-            DateTime.now().millisecondsSinceEpoch - lastAuto;
-        if (lastAuto > 0 &&
-            autoAgeMs >= 0 &&
-            autoAgeMs < _autoRefreshMinInterval.inMilliseconds) {
-          debugPrint(
-            '[BgTrace] card refetch skip (auto refresh recent) item=$_itemId',
-          );
-          // Keep a pass on the calendar for when the interval expires; the
-          // tick that brought us here may be the only one for this change.
-          _scheduleDeferredItemRefresh();
-          return;
-        }
-      }
-      // Disk copy first: it unlocks chapters immediately and is also where a
-      // just-finished playback start wrote its item.
-      if (!forceChapters) {
-        final cached = await api.getCachedLibraryItem(_itemId);
-        if (cached != null) {
-          debugPrint('[BgTrace] card refetch cache hit item=$_itemId');
-          _applyFullItem(cached, forceEbook: false);
-          return;
-        }
-      }
-      // Never start a multi-MB network read while playback owns the pipe
-      // (start, buffer, seek, or the short settle window after them); retry
-      // once audio is stable or paused.
-      if (!widget.player.backgroundItemFetchAllowed) {
-        debugPrint('[BgTrace] card refetch wait (audio busy) item=$_itemId');
-        _scheduleRefetchWhenIdle(
-          forceChapters: forceChapters,
-          serverUpdatedAt: serverUpdatedAt,
-          allowBackgroundFetch: allowBackgroundFetch,
-        );
-        return;
-      }
-      if (forceChapters) {
-        // The server clock (updatedAt) advances on progress writes too, so a
-        // bare tick comparison would buy a fresh multi-MB copy every few
-        // seconds while listening. Cap how often that copy is paid for. The
-        // window is stamped only after a successful read, so a canceled or
-        // failed attempt can retry instead of sitting out ten minutes.
-        final last = _lastForcedRefetchAt;
-        if (last != null &&
-            DateTime.now().difference(last) < _forcedRefetchCooldown) {
-          debugPrint(
-            '[BgTrace] card refetch skip (forced read '
-            '${DateTime.now().difference(last).inSeconds}s ago) item=$_itemId',
-          );
-          return;
-        }
-      }
-      // This refetch is scheduled by the same foreground (and by the progress
-      // bumps of the previous tap) that puts a finger back on the play button,
-      // so a tap often lands while the item is still downloading. On a
-      // thousand-file book that download owns the tunnel and the first audio
-      // bytes queue behind it. Give the tap the first claim; if a start does
-      // begin, hand the pipe over and retry when it goes idle.
-      await Future<void>.delayed(_startQuietWindow);
-      if (!mounted) return;
-      if (!widget.player.backgroundItemFetchAllowed) {
-        debugPrint('[BgTrace] card refetch defer (audio busy) item=$_itemId');
-        _scheduleRefetchWhenIdle(
-          forceChapters: forceChapters,
-          serverUpdatedAt: serverUpdatedAt,
-          allowBackgroundFetch: allowBackgroundFetch,
-        );
-        return;
-      }
-      final fullItem = await api.fetchLibraryItemBackground(_itemId);
-      if (fullItem == null) {
-        // Another background transfer was in flight, or a playback start/stop
-        // canceled this one. Try again when the pipe is free.
-        debugPrint('[BgTrace] card refetch null/retry item=$_itemId');
-        _scheduleRefetchWhenIdle(
-          forceChapters: forceChapters,
-          serverUpdatedAt: serverUpdatedAt,
-          allowBackgroundFetch: allowBackgroundFetch,
-        );
-        return;
-      }
-      if (forceChapters) {
-        _lastForcedRefetchAt = DateTime.now();
-        if (allowBackgroundFetch) {
-          await ScopedPrefs.setInt(
-            _autoRefreshKey,
-            DateTime.now().millisecondsSinceEpoch,
-          );
-        }
-      }
-      debugPrint('[BgTrace] card refetch applied item=$_itemId');
-      _applyFullItem(fullItem, forceEbook: forceChapters);
-    } catch (_) {}
-  }
-
-  /// Defers an automatic full-item refresh. A cold start, unlock or ordinary
-  /// server tick only schedules this; the multi-MB body is paid for later, and
-  /// only while the book is still on screen. While this book is playing the
-  /// wait is short (the listener is actively using it), otherwise long.
-  void _scheduleDeferredItemRefresh() {
-    if (_deferredItemRefresh != null || _deferredRefreshScheduling) return;
-    _deferredRefreshScheduling = true;
-    unawaited(_scheduleDeferredItemRefreshAsync());
-  }
-
-  /// If an idle card begins playing after its deferred pass was already
-  /// parked, shorten that wait to the playing interval so a chapter edit does
-  /// not sit out the ten-minute idle window.
-  void _shortenDeferredRefreshForPlaying() {
-    if (!widget.player.isPlaying || widget.player.currentItemId != _itemId) {
-      return;
-    }
-    final timer = _deferredItemRefresh;
-    final at = _deferredRefreshAt;
-    if (timer == null || at == null) return;
-    // The wait is already capped by the automatic-refresh interval; shortening
-    // to the playing delay would just be skipped and rescheduled on the next
-    // build, churning a timer and a prefs read every position tick.
-    if (_deferredRefreshIntervalLimited) return;
-    if (!at.isAfter(DateTime.now().add(_deferredRefreshPlaying))) return;
-    timer.cancel();
-    _deferredItemRefresh = null;
-    _deferredRefreshAt = null;
-    _scheduleDeferredItemRefresh();
-  }
-
-  Future<void> _scheduleDeferredItemRefreshAsync() async {
-    final generation = _deferredRefreshGeneration;
-    try {
-      var wait = (widget.player.currentItemId == _itemId &&
-              widget.player.isPlaying)
-          ? _deferredRefreshPlaying
-          : _deferredRefreshIdle;
-      // If an automatic pass already ran recently, wait out the remainder of
-      // its interval. A skipped pass is not a dropped pass: without this a
-      // one-off chapter edit arriving just after a pass could wait for the
-      // next unrelated server tick.
-      final lastAuto = await ScopedPrefs.getInt(_autoRefreshKey) ?? 0;
-      var intervalLimited = false;
-      if (lastAuto > 0) {
-        final elapsedMs =
-            DateTime.now().millisecondsSinceEpoch - lastAuto;
-        // A clock moved backwards must not park the retry hours in the
-        // future; in that case fall back to the normal deferral.
-        if (elapsedMs >= 0) {
-          final remaining = _autoRefreshMinInterval -
-              Duration(milliseconds: elapsedMs);
-          if (remaining > wait) {
-            wait = remaining;
-            intervalLimited = true;
-          }
-        }
-      }
-      if (!mounted ||
-          generation != _deferredRefreshGeneration ||
-          _deferredItemRefresh != null) {
-        return;
-      }
-      _deferredItemRefresh = Timer(
-        wait,
-        () {
-          _deferredItemRefresh = null;
-          _deferredRefreshAt = null;
-          _deferredRefreshIntervalLimited = false;
-          if (!mounted) return;
-          // A timer parked through a background stay must not fire the moment
-          // the app comes back - that is exactly the foreground burst this
-          // deferral exists to avoid. Wait another interval in the foreground.
-          if (widget.player.isBackgrounded) {
-            _scheduleDeferredItemRefresh();
-            return;
-          }
-          final lib = context.read<LibraryProvider>();
-          final key = _episodeId != null ? '$_itemId-$_episodeId' : _itemId;
-          if (!lib.isInAbsorbing(key)) return;
-          final ts = lib.itemUpdatedAt(_itemId) ??
-              (_fullItem?['updatedAt'] as num?)?.toInt();
-          unawaited(
-            _refetchItem(
-              forceChapters: true,
-              serverUpdatedAt: ts,
-              allowBackgroundFetch: true,
-            ),
-          );
-        },
-      );
-      _deferredRefreshAt = DateTime.now().add(wait);
-      _deferredRefreshIntervalLimited = intervalLimited;
-    } finally {
-      if (generation == _deferredRefreshGeneration) {
-        _deferredRefreshScheduling = false;
-      }
-    }
-  }
-
-  void _applyFullItem(
-    Map<String, dynamic> fullItem, {
-    required bool forceEbook,
-  }) {
-    if (!mounted) return;
-    _fullItem = fullItem;
-    final media = fullItem['media'] as Map<String, dynamic>? ?? {};
-    // Cache ebookFile if the inline item didn't have it. resolveEbookFile
-    // also covers supplementary-only books (audiobooks-only libraries
-    // never set media.ebookFile).
-    if (forceEbook || _fetchedEbookFile == null) {
-      final ef = resolveEbookFile(fullItem);
-      if (ef != null) setState(() => _fetchedEbookFile = ef);
-    }
-    // Books: chapters at media level
-    var chapters = media['chapters'] as List<dynamic>? ?? [];
-    // Podcasts: chapters on the specific episode
-    if (chapters.isEmpty && _episodeId != null) {
-      final episodes = media['episodes'] as List<dynamic>? ?? [];
-      for (final ep in episodes) {
-        if (ep is Map<String, dynamic> && ep['id'] == _episodeId) {
-          chapters = ep['chapters'] as List<dynamic>? ?? [];
-          break;
-        }
-      }
-    }
-    if (chapters.isNotEmpty) {
-      unawaited(ChapterCache.write(
-        _itemId,
-        (fullItem['updatedAt'] as num?)?.toInt(),
-        chapters,
-      ));
-      // Adopt only a genuine change. Most server updates are cover or
-      // progress metadata; rebuilding the list (and re-deriving the player's
-      // current-chapter latch) for those would be needless churn.
-      if (ChapterLookup.equivalent(_chapters, chapters)) return;
-      setState(() => _fetchedChapters = chapters);
-      // Keep the live player in step so the chapter list the sheet reads
-      // from player.chapters matches what the server now reports.
-      if (_isActive) widget.player.adoptServerChapters(chapters);
-    }
-  }
-
-  void _scheduleRefetchWhenIdle({
-    bool forceChapters = false,
-    int? serverUpdatedAt,
-    bool allowBackgroundFetch = false,
-  }) {
-    // A chapter seek restarts the settle window, so keep retrying well past
-    // the old one-minute cap; the card may stay audio-busy for a while.
-    if (_refetchRetryScheduled || _refetchIdleRetries >= 60) return;
-    _refetchRetryScheduled = true;
-    Future<void>.delayed(const Duration(seconds: 5), () {
-      _refetchRetryScheduled = false;
-      if (!mounted) return;
-      if (!widget.player.backgroundItemFetchAllowed) {
-        _refetchIdleRetries++;
-        _scheduleRefetchWhenIdle(
-          forceChapters: forceChapters,
-          serverUpdatedAt: serverUpdatedAt,
-          allowBackgroundFetch: allowBackgroundFetch,
-        );
-        return;
-      }
-      _refetchIdleRetries = 0;
-      unawaited(
-        _refetchItem(
-          forceChapters: forceChapters,
-          serverUpdatedAt: serverUpdatedAt,
-          allowBackgroundFetch: allowBackgroundFetch,
-        ),
-      );
-    });
-  }
-
-  /// Re-fetch the full item when the server reports this book changed (socket
-  /// item_updated bumps the provider's per-item tick). Targets two cases where
-  /// the card's minified entity is stale for the whole app session:
-  ///
-  ///  - an ebook file is added while the app is open, so the "Read" action would
-  ///    otherwise stay disabled until a restart;
-  ///  - chapters are edited on the ABS web UI (the usual way for a Docker
-  ///    deployment), which the inline entity never picks up.
-  ///
-  /// Gated on the timestamp so ordinary cover/metadata updates are seen once
-  /// and the re-read decides for itself whether anything the card cares about
-  /// actually moved. [_refetchingItem] keeps a burst of updates from stacking
-  /// duplicate requests.
-  void _maybeRefetchOnServerChange(LibraryProvider lib) {
-    // The provider tick is the freshest signal; until the shelf data registers
-    // it, the card's own shelf entity still carries one. A null tick means
-    // "not known yet", NOT "changed" - acting on it forced a multi-MB read on
-    // every cold start (the gate then deferred the fetch, but only after the
-    // old code had already started it).
-    final ts = lib.itemUpdatedAt(_itemId) ??
-        (widget.item['updatedAt'] as num?)?.toInt();
-    if (ts == null) return;
-    // The first ts registration after a cold start is the baseline, not an
-    // item_updated event; resetting here made the cover colours flip on every
-    // start before the ts was known.
-    if (!_updatedAtBaselineKnown) {
-      _lastSeenUpdatedAt = ts;
-      _updatedAtBaselineKnown = true;
-      return;
-    }
-    if (ts == _lastSeenUpdatedAt) return;
-    _lastSeenUpdatedAt = ts;
-    // The cover may have changed server-side. Drop the cached provider and
-    // accent scheme so they re-derive from the new cache-busted URL (the
-    // blurred background already re-derives itself on URL change in build).
-    _coverProvider = null;
-    _rawCoverScheme = null;
-    _coverAverageColor = null;
-    if (_refetchingItem) {
-      // A request is already in flight. It was issued for an older item state,
-      // so arrange one more pass rather than letting this update be dropped -
-      // otherwise the change that arrived mid-flight never gets picked up.
-      _refetchQueued = true;
-      return;
-    }
-    _refetchingItem = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        // A forced read is a fallback, not a startup cost: it adopts a copy we
-        // already hold (memory / the detail sheet's fresh payload) and
-        // otherwise defers the multi-MB refresh to a low-frequency timer. A
-        // cold start or unlock must not pay for it (see _refetchItem /
-        // _scheduleDeferredItemRefresh).
-        do {
-          _refetchQueued = false;
-          await _refetchItem(forceChapters: true, serverUpdatedAt: ts);
-        } while (_refetchQueued && mounted);
-      } finally {
-        _refetchingItem = false;
-      }
-    });
-  }
-
-  void _startChapterTracking() {
-    _chapterTrackSub?.cancel();
-
-    if (_isCastingThis) {
-      final stream = ChromecastService().castPositionStream;
-      if (stream == null) return;
-      _chapterTrackSub = stream.listen((_) {
-        if (!_isCastingThis) return;
-        // Use translated book-level position from ChromecastService, not the raw
-        // stream value (which is track-local in multi-track fallback mode).
-        final cast = ChromecastService();
-        final posS = cast.castPosition.inMilliseconds / 1000.0;
-        final chapters = cast.castingChapters;
-        if (chapters.isEmpty) {
-          final sec = cast.castPosition.inSeconds;
-          if (sec != _lastChapterIdx) {
-            _lastChapterIdx = sec;
-            if (mounted) setState(() {});
-          }
-          return;
-        }
-        int idx = 0;
-        for (int i = 0; i < chapters.length; i++) {
-          final ch = chapters[i] as Map<String, dynamic>;
-          final start = (ch['start'] as num?)?.toDouble() ?? 0;
-          final end = (ch['end'] as num?)?.toDouble() ?? 0;
-          if (posS >= start && posS < end) {
-            idx = i;
-            break;
-          }
-        }
-        if (idx != _lastChapterIdx) {
-          _lastChapterIdx = idx;
-          if (mounted) setState(() {});
-        }
-      });
-      return;
-    }
-
-    _chapterTrackSub = widget.player.absolutePositionStream.listen((pos) {
-      if (!_isActive) return;
-      final posS = pos.inMilliseconds / 1000.0;
-      final chapters = widget.player.chapters.isNotEmpty
-          ? widget.player.chapters
-          : _chapters;
-      if (chapters.isEmpty) {
-        final sec = pos.inSeconds;
-        if (sec != _lastChapterIdx) {
-          _lastChapterIdx = sec;
-          if (mounted) setState(() {});
-        }
-        return;
-      }
-      int idx = 0;
-      for (int i = 0; i < chapters.length; i++) {
-        final ch = chapters[i] as Map<String, dynamic>;
-        final start = (ch['start'] as num?)?.toDouble() ?? 0;
-        final end = (ch['end'] as num?)?.toDouble() ?? 0;
-        if (posS >= start && posS < end) {
-          idx = i;
-          break;
-        }
-      }
-      if (idx != _lastChapterIdx) {
-        _lastChapterIdx = idx;
-        if (mounted) setState(() {});
-      }
-    });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // 冷启动先用落盘的封面配色，避免第一帧主题色再跳成封面色调。
-    _adoptCachedCoverPalette();
-    // 占位优先用 palette 里已缓存的封面平均色；没有（首次使用、封面
-    // 缺失、缓存失效、尚未预热到的后段卡片）就用按书名生成的柔和双色，避免
-    // 深色主题下出现近黑色占位。这里固定一次，后续模糊图重算平均色不会再改
-    // 占位色，避免“淡黄占位 → 棕色平均色 → 封面”的二次闪动。
-    _placeholderColor ??= _coverAverageColor;
-    // 封面 URL 一确定就先起模糊图加载；磁盘缓存通常已有，不必等 1200px
-    // 封面解码完成，冷启动时背景/占位能更早从模糊图开始。
-    _primeBlurFromCache();
-    // Re-derive cover color scheme when theme brightness changes
-    _rederiveCoverScheme();
-  }
-
-  @override
-  void didUpdateWidget(AbsorbingCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final oldId = oldWidget.item['id'] as String? ?? '';
-    if (oldId != _itemId) {
-      _unregisterShown();
-      // Item changed — reset all stale state
-      _rawCoverScheme = null;
-      _coverBrightness = null;
-      _coverProvider = null;
-      _coverProviderIdentity = null;
-      _blurLease?.release();
-      _blurLease = null;
-      _blurredCoverIdentity = null;
-      _pendingBlurIdentity = null;
-      _coverTopLuminance = null;
-      _coverAverageColor = null;
-      _placeholderColor = null;
-      _fetchedChapters = null;
-      _fetchedEbookFile = null;
-      _fullItem = null;
-      _refetchIdleRetries = 0;
-      // A recycled card must not keep the previous item's deferred refresh.
-      _deferredRefreshGeneration++;
-      _deferredItemRefresh?.cancel();
-      _deferredItemRefresh = null;
-      _deferredRefreshAt = null;
-      _deferredRefreshIntervalLimited = false;
-      _deferredRefreshScheduling = false;
-      _lastChapterIdx = -1;
-      _lastSeenUpdatedAt =
-          context.read<LibraryProvider>().itemUpdatedAt(_itemId) ??
-          (widget.item['updatedAt'] as num?)?.toInt();
-      _updatedAtBaselineKnown = _lastSeenUpdatedAt != null;
-      _fetchChaptersIfNeeded();
-      // The per-show speed is item state too - without this, a card recycled
-      // for a different item shows times computed at the old item's speed.
-      _loadSavedSpeed();
-    }
-    // Re-resolve the cover shape: the item (or its libraryId) may have changed,
-    // or the player may now know the library for the item that just started.
-    _reloadCoverShape();
-    if (oldWidget.player != widget.player) _startChapterTracking();
   }
 
   @override
   void dispose() {
     _unregisterShown();
+    _removeGrowEntry();
     _tvPlayFocus.dispose();
+    _grow.dispose();
+    _liftTick.dispose();
     widget.player.removeListener(_onPlaybackMoved);
     PlayerSettings.settingsChanged.removeListener(_reloadButtonOrder);
-    expressiveNotifier.removeListener(_onExpressiveChanged);
     _colorSettings.removeListener(_onColorSettings);
     ChromecastService().removeListener(_onCastChanged);
     DownloadService().removeListener(_onDownloadChanged);
     widget.player.removeListener(_onSpeedMaybeChanged);
     _chapterTrackSub?.cancel();
-    _deferredRefreshGeneration++;
-    _deferredItemRefresh?.cancel();
-    _deferredItemRefresh = null;
-    _deferredRefreshAt = null;
-    _deferredRefreshIntervalLimited = false;
-    _blurLease?.release();
+    _discardBlurredCover();
     _placeholderBlurLease?.release();
     _edgeBarExpanded.dispose();
-    _liftTick.dispose();
-    _warmShot?.dispose();
-    _warmShot = null;
     super.dispose();
+  }
+
+  /// The cover's own most striking colour, picked the way the home screen
+  /// picks it, for the solid and gradient backgrounds. The Material scheme
+  /// smooths every cover toward the same soft tones, so dark covers all came
+  /// out a similar pink.
+  Color? _coverPaletteColor;
+  String? _paletteFor;
+
+  Color? get _backgroundCoverColor {
+    if (PlayerSettings.einkMode) return null;
+    if (colorSourceNotifier.value == 'manual' && useColorEverywhereNotifier.value) return null;
+    final c = _coverPaletteColor;
+    return c == null ? null : shownCoverColor(c);
+  }
+
+  void _pickCoverPaletteColor(ImageProvider provider, String coverIdentity) {
+    if (_paletteFor == coverIdentity) return;
+    _paletteFor = coverIdentity;
+    _coverPaletteColor = CoverAccents.known(coverIdentity);
+    if (_coverPaletteColor != null) return;
+    CoverAccents.seed(coverIdentity, provider).then((color) {
+      if (!mounted || _paletteFor != coverIdentity || color == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _paletteFor == coverIdentity) setState(() => _coverPaletteColor = color);
+      });
+    }).catchError((_) {});
   }
 
   void _onCoverLoaded(ImageProvider provider, String coverIdentity) {
     if (_currentCoverIdentity() != coverIdentity) return;
+    debugPrint('[Card] cover resolved $coverIdentity');
+    _pickCoverPaletteColor(provider, coverIdentity);
     if (_coverProviderIdentity != coverIdentity) {
-      final brightness = Theme.of(context).brightness;
-      final cachedScheme = CoverPaletteCache.instance.schemeFor(
-        coverIdentity,
-        brightness,
-      );
-      // Only a real replacement (we had a previous provider) needs the
-      // outgoing blur parked for the crossfade; the first cover assignment is
-      // not a change.
-      if (_coverProviderIdentity != null) {
-        _parkCurrentBlurForCrossfade();
-      }
-      _rawCoverScheme = cachedScheme;
-      _coverBrightness = cachedScheme != null ? brightness : null;
-      _coverAverageColor = CoverPaletteCache.instance.averageColorFor(
-        coverIdentity,
-      );
-      _coverTopLuminance ??= CoverPaletteCache.instance.luminanceFor(
-        coverIdentity,
-      );
+      _rawCoverScheme = null;
+      _coverBrightness = null;
     }
     _coverProvider = provider;
     _coverProviderIdentity = coverIdentity;
     _rederiveCoverScheme();
     // Precache the blurred version of the cover, but only when the blurred
     // background is actually in use (skip the work for gradient / off modes).
-    if (_cardBackground == 'blurred' &&
+    if (widget.presentation != AbsorbingCardPresentation.desktop &&
+        _cardBackground == 'blurred' &&
         _blurredCoverIdentity != coverIdentity &&
         _pendingBlurIdentity != coverIdentity) {
       _pendingBlurIdentity = coverIdentity;
@@ -1453,59 +885,13 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (coverUrl.startsWith('/')) {
       provider = FileImage(File(coverUrl));
     } else {
-      provider = CachedNetworkImageProvider(
+      provider = CachedNetworkImageProvider(imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet, 
         coverUrl,
         headers: headers,
         cacheKey: coverIdentity,
       );
     }
     _onCoverLoaded(provider, coverIdentity);
-  }
-
-  /// 冷启动时先把上次落盘的配色和顶部亮度铺上，卡片第一帧就是正确色调。
-  void _adoptCachedCoverPalette() {
-    final lib = context.read<LibraryProvider>();
-    final coverUrl = _resolveCoverUrl();
-    final identity = _coverIdentity(coverUrl, lib);
-    if (identity == null) return;
-    final brightness = Theme.of(context).brightness;
-    if (_rawCoverScheme == null) {
-      final scheme = CoverPaletteCache.instance.schemeFor(identity, brightness);
-      if (scheme != null) {
-        _rawCoverScheme = scheme;
-        _coverBrightness = brightness;
-      }
-    }
-    _coverTopLuminance ??= CoverPaletteCache.instance.luminanceFor(identity);
-    _coverAverageColor ??= CoverPaletteCache.instance.averageColorFor(identity);
-  }
-
-  /// 封面 URL 一确定就先起模糊图加载（磁盘缓存通常已有），不必等 1200px
-  /// 封面解码完成；冷启动时背景和封面占位能更早用上模糊图。
-  void _primeBlurFromCache() {
-    // 背景设置是异步读的；设置还没回来时先按默认的 blurred 起加载，别让
-    // 模糊图排在异步设置后面。如果最终是 gradient/off，模糊图仍会作为封面
-    // 占位使用；设置确认后不再继续生成新的。
-    if (_cardBackgroundReady && _cardBackground != 'blurred') return;
-    final lib = context.read<LibraryProvider>();
-    final coverUrl = _resolveCoverUrl();
-    final identity = _coverIdentity(coverUrl, lib);
-    if (coverUrl == null || identity == null) return;
-    if (_blurredCoverIdentity == identity ||
-        _pendingBlurIdentity == identity) {
-      return;
-    }
-    _pendingBlurIdentity = identity;
-    // 显式标注 ImageProvider：条件表达式的两个分支是不同实现类，直接让
-    // 编译器推断会退化成 Object，导致参数类型不匹配。
-    final ImageProvider provider = coverUrl.startsWith('/')
-        ? FileImage(File(coverUrl))
-        : CachedNetworkImageProvider(
-            coverUrl,
-            headers: lib.mediaHeaders,
-            cacheKey: identity,
-          );
-    _precacheBlur(provider, identity);
   }
 
   void _rederiveCoverScheme() {
@@ -1519,46 +905,13 @@ class AbsorbingCardState extends State<AbsorbingCard>
     _coverTrue = trueColors;
     // True cover colors builds from the cover's own accent; the softer default
     // keeps Material's read of the whole image.
-    if (trueColors) {
-      CoverAccents.seed(coverIdentity, provider)
-          .then((c) => c == null ? null : schemeFromCover(c, brightness))
-          .then((s) {
-            if (s == null) return;
-            if (mounted &&
-                _coverProviderIdentity == coverIdentity &&
-                _coverBrightness == brightness) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted &&
-                    _coverProviderIdentity == coverIdentity &&
-                    _coverBrightness == brightness) {
-                  setState(() => _rawCoverScheme = s);
-                }
-              });
-            }
-          })
-          .catchError((_) {});
-      return;
-    }
-    final cached = CoverPaletteCache.instance.schemeFor(
-      coverIdentity,
-      brightness,
-    );
-    if (cached != null) {
-      // 缓存命中：跳过 ColorScheme.fromImageProvider 的解码 + 量化。
-      _rawCoverScheme = cached;
-      _coverTopLuminance ??= CoverPaletteCache.instance.luminanceFor(
-        coverIdentity,
-      );
-      if (mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _coverProviderIdentity == coverIdentity) setState(() {});
-        });
-      }
-      return;
-    }
-    ColorScheme.fromImageProvider(provider: provider, brightness: brightness)
+    final Future<ColorScheme?> scheme = trueColors
+        ? CoverAccents.seed(coverIdentity, provider)
+            .then((c) => c == null ? null : schemeFromCover(c, brightness))
+        : ColorScheme.fromImageProvider(provider: provider, brightness: brightness);
+    scheme
         .then((s) {
-          CoverPaletteCache.instance.storeScheme(coverIdentity, brightness, s);
+          if (s == null) return;
           if (mounted &&
               _coverProviderIdentity == coverIdentity &&
               _coverBrightness == brightness) {
@@ -1574,76 +927,64 @@ class AbsorbingCardState extends State<AbsorbingCard>
         .catchError((_) {});
   }
 
-  /// Take the blurred background from the shared cache, generating it only if
-  /// nobody has built this cover's blur yet.
+  /// 把租约挂到卡片上。位图归缓存所有：换图/释放都走租约，不能像自己渲染
+  /// 的那样直接 dispose。调用点在 build 的 imageBuilder 里，所以这里只直接
+  /// 赋值，重绘与旧图释放推迟到帧末。
+  void _adoptBlurLease(CoverBlurLease lease, String coverIdentity) {
+    final oldLease = _blurLease;
+    final oldImage = _blurLease == null ? _blurredCover : null;
+    var luminance = CoverBlurCache.instance.luminanceOf(coverIdentity);
+    if (luminance == null) {
+      // 预热没算过亮度的，现算并记回缓存，下一个持有者直接用。
+      unawaited(topStripLuminance(lease.image).then((v) {
+        if (v != null) {
+          CoverBlurCache.instance.rememberLuminance(coverIdentity, v);
+        }
+        if (mounted &&
+            _blurredCoverIdentity == coverIdentity &&
+            identical(_blurLease, lease) &&
+            _coverTopLuminance != v) {
+          setState(() => _coverTopLuminance = v);
+        }
+      }).catchError((_) {}));
+    }
+    _blurLease = lease;
+    _blurredCover = lease.image;
+    _blurredCoverIdentity = coverIdentity;
+    _pendingBlurIdentity = null;
+    _coverTopLuminance = luminance;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      oldLease?.release();
+      oldImage?.dispose();
+      if (mounted && identical(_blurLease, lease)) setState(() {});
+    });
+  }
+
+  /// Resolve the image, render it blurred to an offscreen canvas, cache the result.
   Future<void> _precacheBlur(
     ImageProvider provider,
     String coverIdentity,
   ) async {
-    try {
-      final lease = await CoverBlurCache.instance.acquire(
-        provider,
-        coverIdentity,
-      );
-      if (lease == null) return;
-      if (!mounted || _currentCoverIdentity() != coverIdentity) {
-        lease.release();
-        return;
-      }
-
-      // The blurred bitmap is what the card paints, so put it up first. The
-      // top-strip brightness only tunes the scrim gradient, and reading it back
-      // is another image round-trip - it used to sit in front of the swap,
-      // which is what read as a beat of lag before the blur appeared.
-      final known = CoverBlurCache.instance.luminanceOf(coverIdentity) ??
-          CoverPaletteCache.instance.luminanceFor(coverIdentity);
-      final cachedAverage = CoverPaletteCache.instance.averageColorFor(
-        coverIdentity,
-      );
-      final previous = _blurLease;
-      setState(() {
-        _blurLease = lease;
-        _blurredCoverIdentity = coverIdentity;
-        _coverTopLuminance = known;
-        if (cachedAverage != null) _coverAverageColor = cachedAverage;
-      });
-      // Remember which item this blur belongs to, so the next cold start only
-      // uses it as the first-frame base for the same card.
-      unawaited(
-        CoverBlurCache.instance.rememberLatest(_lyricsKey, coverIdentity),
-      );
-      previous?.release();
-      // 平均色主要给 gradient 背景用，同时落盘作为下次首帧的占位参考；
-      // blurred 模式的占位色已经固定，不需要为了它重建整张卡。
-      if (cachedAverage == null) {
-        final average = await averageCoverColor(lease.image);
-        if (average != null) {
-          CoverPaletteCache.instance.storeAverageColor(coverIdentity, average);
-          if (mounted && _currentCoverIdentity() == coverIdentity) {
-            if (_cardBackground == 'gradient') {
-              setState(() => _coverAverageColor = average);
-            } else {
-              _coverAverageColor = average;
-            }
-          }
-        }
-      }
-      if (known != null) return;
-
-      final luminance = await topStripLuminance(lease.image);
-      if (luminance == null) return;
-      CoverBlurCache.instance.rememberLuminance(coverIdentity, luminance);
-      CoverPaletteCache.instance.storeLuminance(coverIdentity, luminance);
-      if (mounted && _currentCoverIdentity() == coverIdentity) {
-        setState(() => _coverTopLuminance = luminance);
-      }
-    } catch (_) {
-      // Fallback: card will show without blurred background, which is fine
-    } finally {
-      if (_pendingBlurIdentity == coverIdentity) {
-        _pendingBlurIdentity = null;
-      }
+    // 模糊图在 CoverBlurCache 里有落盘缓存：预热、邻近卡片或上一次会话已经
+    // 渲染过的，同步取租约（首帧就有背景）；未命中才渲染，acquire 会把结果
+    // 落盘供下次复用。渲染参数与上游一致（200px、sigma 30）。
+    final held = CoverBlurCache.instance.lease(coverIdentity);
+    if (held != null) {
+      _adoptBlurLease(held, coverIdentity);
+      return;
     }
+    final lease = await CoverBlurCache.instance.acquire(provider, coverIdentity);
+    if (!mounted || _currentCoverIdentity() != coverIdentity) {
+      lease?.release();
+      return;
+    }
+    if (lease == null) {
+      // 上游的兜底：没有模糊背景也能画。
+      if (_pendingBlurIdentity == coverIdentity) _pendingBlurIdentity = null;
+      return;
+    }
+    _adoptBlurLease(lease, coverIdentity);
   }
 
   /// The store key the live transcript runs under for this card.
@@ -1653,78 +994,52 @@ class AbsorbingCardState extends State<AbsorbingCard>
   @override
   Widget build(BuildContext context) {
     super.build(context); // required for AutomaticKeepAliveClientMixin
-    // While lifted, the body is being laid out in the overlay at the growing
-    // size; the slot keeps its place in the row, empty.
     if (_lifted) {
-      // Rebuild the body over there on our behalf, after this frame.
+      // The card's insides are up in the full-screen layer; this keeps its
+      // place in the row. That layer builds from this state too, so it hears
+      // about every change here.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _lifted) _liftTick.value++;
+        if (_lifted) _liftTick.value++;
       });
-      return const SizedBox.shrink();
+      return const SizedBox.expand();
     }
-    // Keyed with [_bodyKey] so the lift can move this element into the overlay
-    // rather than rebuild it there: its state, image streams and scroll
-    // positions all come along.
-    return KeyedSubtree(key: _bodyKey, child: Builder(builder: _buildBody));
+    return KeyedSubtree(key: _bodyKey, child: _CardBody(this));
   }
 
+  /// Everything the card shows, built against wherever it is right now: its
+  /// slot on the Absorbing page, or lifted up and growing into the full
+  /// player. It is one widget either way, which is what lets it grow and
+  /// shrink with nothing swapped in between.
   Widget _buildBody(BuildContext context) {
     // E-ink mode: the cover-derived palette renders as washed-out grey, so
     // the card sticks to the monochrome app theme.
-    final cs =
-        (PlayerSettings.einkMode ? null : _coverScheme) ??
+    final cs = (PlayerSettings.einkMode ? null : _coverScheme) ??
         Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    // 背景/占位用封面的平均色，而不是 Material tonal scheme 的
-    // primaryContainer（淡黄封面常被映射成偏棕的容器色）。终点只混入少量
-    // 主题 surface，避免渐变下半段又回到棕色。
-    final coverBg = _coverAverageColor ?? cs.primaryContainer;
-    final coverBgEnd = _coverAverageColor != null
-        ? Color.lerp(
-            _coverAverageColor!,
-            isDark ? Colors.black : Colors.white,
-            0.12,
-          )!
-        : cs.surface;
     final accent = cs.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final l = AppLocalizations.of(context)!;
-    // 0 in its slot, 1 grown to the whole screen (see _CardLift).
-    final g = _growth(context);
-    final liftInsets = _liftInsets(context, g);
 
     final lib = context.watch<LibraryProvider>();
-    final coverUrl = _resolveCoverUrl();
+    // ts must be stable from the first frame: without it the URL gains its ts
+    // only when the library's map registers the shelf (a beat later), and that
+    // flip re-resolves the cover - the 1-2s title placeholder on cold start.
+    // _coverUpdatedAt leads with widget.item's own updatedAt, present at once.
+    final coverUrl =
+        lib.getCoverUrl(_itemId, width: 1200, updatedAt: _coverUpdatedAt(lib));
     final coverIdentity = _coverIdentity(coverUrl, lib);
     final isLocalCover = coverUrl?.startsWith('/') ?? false;
-    // 有模糊图/封面时，完整 scrim、边线和封面阴影才出现；加载占位阶段
-    // 只保留一层基础压暗。
-    final hasCoverVisual = _blurLease != null ||
-        _placeholderBlurLease != null ||
-        _coverProvider != null;
-    // The heavy scrim belongs over a cover-derived photo. Until the blurred
-    // background exists, keep the lighter one so the tinted placeholder reads
-    // as a colour instead of near-black.
-    final hasBackgroundVisual = _cardBackground == 'blurred'
-        ? (_blurLease != null || _placeholderBlurLease != null)
-        : hasCoverVisual;
     _maybeRefetchOnServerChange(lib);
-    _shortenDeferredRefreshForPlaying();
     // For podcast episodes, look up progress by compound key (itemId-episodeId)
     final progress = (_episodeId != null)
         ? lib.getEpisodeProgress(_itemId, _episodeId!)
         : (_isPodcastEpisode
-              ? lib.getEpisodeProgress(_itemId, widget.player.currentEpisodeId!)
-              : lib.getProgress(_itemId));
+            ? lib.getEpisodeProgress(_itemId, widget.player.currentEpisodeId!)
+            : lib.getProgress(_itemId));
     final chapterIdx = _currentChapterIndex();
     final cast = ChromecastService();
-    final totalChapters = _isCastingThis
-        ? cast.castingChapters.length
-        : (_isActive ? widget.player.chapters.length : _chapters.length);
+    final totalChapters = _isCastingThis ? cast.castingChapters.length : (_isActive ? widget.player.chapters.length : _chapters.length);
     final double bookProgress;
-    if (widget.player.isParkedFinished) {
-      // Finished book held on the card: engine stopped, freeze the bar at 100%.
-      bookProgress = 1.0;
-    } else if (_isCastingThis && cast.castingDuration > 0) {
+    if (_isCastingThis && cast.castingDuration > 0) {
       final castPos = cast.castPosition.inMilliseconds / 1000.0;
       bookProgress = (castPos / cast.castingDuration).clamp(0.0, 1.0);
     } else if (_isActive && widget.player.totalDuration > 0) {
@@ -1732,13 +1047,22 @@ class AbsorbingCardState extends State<AbsorbingCard>
       if (playerPos < 1.0 && progress > 0.01) {
         bookProgress = progress;
       } else {
-        bookProgress = (playerPos / widget.player.totalDuration).clamp(
-          0.0,
-          1.0,
-        );
+        bookProgress = (playerPos / widget.player.totalDuration).clamp(0.0, 1.0);
       }
     } else {
       bookProgress = progress;
+    }
+
+    // Alpha diagnostic: fires only when a state-shape transition happens
+    // (not on every position tick), to confirm why a card's progress bar
+    // would render empty after an AA cold-start.
+    final durBucket = widget.player.totalDuration > 0 ? 'pos' : 'zero';
+    final progBucket = progress <= 0.001 ? '0' : (progress >= 0.999 ? '1' : 'mid');
+    final bookBucket = bookProgress <= 0.001 ? '0' : (bookProgress >= 0.999 ? '1' : 'mid');
+    final sig = 'item=$_itemId ep=$_episodeId active=$_isActive hasBook=${widget.player.hasBook} dur=$durBucket prog=$progBucket bar=$bookBucket playerItem=${widget.player.currentItemId} playerEp=${widget.player.currentEpisodeId}';
+    if (sig != _lastRenderLogSig) {
+      _lastRenderLogSig = sig;
+      debugPrint('[Card] $sig');
     }
 
     // In gradient/off mode the cover image isn't painted, so derive its scheme separately.
@@ -1751,1040 +1075,709 @@ class AbsorbingCardState extends State<AbsorbingCard>
     // A chapterless book gets the same single-bar look as a chapterless
     // podcast: no top book bar, just the scrubber bar carrying the title.
     final showBookBar = _chapters.isNotEmpty;
-    // 按钮/进度/文字是已知内容，直接显示；只让封面/背景做加载过渡，
-    // 不把整张卡片淡入，避免控件跟着“重新出现”。
+    final desktopPresentation = widget.presentation == AbsorbingCardPresentation.desktop;
+    // 0 as the card in its slot, rising to 1 as it grows into the full player.
+    final g = _growth(context);
+    final liftInsets = _liftInsets(context, g);
+    _publishChapterData();
     return GestureDetector(
-      onVerticalDragEnd: (details) {
-        final vy = details.primaryVelocity ?? 0;
-        if (_fullScreen) {
-          // The full player on its own: a drag down dismisses it.
-          if (vy > 300) _closeLift();
-          return;
-        }
-        // Grown, a drag down puts the card back in its slot.
-        if (_lifted) {
-          if (vy > 300) _closeLift();
-          return;
-        }
-        if (vy < -300) expandCard(); // swipe up to expand
-      },
-      child: AnimatedContainer(
-        // While lifting, the corners are driven by the growth itself, so the
-        // radius has to follow every frame instead of easing toward it.
-        duration: g > 0 ? Duration.zero : _coverFadeDuration,
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          // Grown, the card's corners square off until it is the page itself.
-          borderRadius: BorderRadius.circular(
-            (softCardCorners ? 34 : 24) * (1 - g),
-          ),
-          // 恢复原版：没有模糊图/封面时不画边线，避免占位阶段边线显得过亮；
-          // 有了图片再淡入这条强调色边线。
-          border: Border.all(
-            color: hasCoverVisual
-                ? accent.withValues(alpha: 0.15 * (1 - g))
-                : Colors.transparent,
-            width: 1,
-          ),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(
-            (softCardCorners ? 33 : 23) * (1 - g),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // 模糊背景读盘/生成期间先铺一层固定柔和底色；模糊图或清晰封面
-              // 到了再淡入，不会先淡黄再变棕，也不会出现纯透明/空白卡片。
-              if (_cardBackground == 'blurred')
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [_placeholderStart, _placeholderEnd],
-                    ),
-                  ),
+      onVerticalDragStart: desktopPresentation ? null : (_) => _dragUp = 0,
+      onVerticalDragUpdate: desktopPresentation ? null : (d) => _onDragUpdate(context, d),
+      onVerticalDragEnd: desktopPresentation ? null : (d) => _onDragEnd(context, d),
+      onVerticalDragCancel: desktopPresentation ? null : _onDragCancel,
+      child: Container(
+      key: ValueKey(desktopPresentation ? 'desktop-absorbing-player' : 'absorbing-card-shell'),
+      decoration: desktopPresentation ? null : BoxDecoration(
+        borderRadius: BorderRadius.circular((softCardCorners ? 34 : 24) * (1 - g)),
+        border: Border.all(color: accent.withValues(alpha: 0.15 * (1 - g)), width: 1),
+      ),
+      child: ClipRRect(
+        borderRadius: desktopPresentation ? BorderRadius.zero : BorderRadius.circular((softCardCorners ? 33 : 23) * (1 - g)),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+          // Layer 1: Card background — blurred cover, color gradient, or plain surface
+          if (!desktopPresentation && _cardBackground == 'off')
+            ColoredBox(color: Theme.of(context).colorScheme.surface)
+          else if (!desktopPresentation && _cardBackground == 'solid')
+            ColoredBox(color: solidCoverBackground(_backgroundCoverColor ?? cs.primary, dark: isDark))
+          else if (!desktopPresentation && _cardBackground == 'gradient')
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    _backgroundCoverColor == null
+                        ? cs.primaryContainer
+                        : gradientCoverStart(_backgroundCoverColor!, dark: isDark),
+                    cs.surface,
+                  ],
                 ),
-              // Layer 1: Card background — blurred cover, color gradient, or plain surface
-              if (_cardBackground == 'off')
-                ColoredBox(color: Theme.of(context).colorScheme.surface)
-              else if (_cardBackground == 'solid')
-                // 封面主色压暗/提亮后的单一表面色，不铺图。
-                ColoredBox(color: solidCoverBackground(accent, dark: isDark))
-              else if (_cardBackground == 'gradient')
-                AnimatedContainer(
-                  duration: _bgFadeDuration,
-                  curve: Curves.easeOutCubic,
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [coverBg, coverBgEnd],
-                    ),
-                  ),
-                )
-              else if (_cardBackground == 'blurred') ...[
-                // 上一次落盘的模糊封面先顶上；当前封面的模糊图就绪后淡入
-                // 覆盖它。首帧因此是模糊封面/背景，而不是纯色或提取色。
-                if (_placeholderBlurLease != null)
-                  RepaintBoundary(
-                    child: RawImage(
-                      image: _placeholderBlurLease!.image,
+              ),
+            )
+          // Pre-blurred cover background (cached bitmap — no per-frame blur)
+          else if (!desktopPresentation && _blurredCover != null)
+            RepaintBoundary(
+              child: RawImage(
+                image: _blurredCover,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+              ),
+            )
+          else if (!desktopPresentation && coverUrl != null && coverIdentity != null)
+            // Fallback while blur is being computed: show unblurred cover dimmed
+            RepaintBoundary(
+              child: isLocalCover
+                  ? Builder(builder: (_) {
+                      final provider = FileImage(File(coverUrl));
+                      _onCoverLoaded(provider, coverIdentity);
+                      return Opacity(
+                        opacity: 0.3,
+                        child: Image.file(File(coverUrl), fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, __, ___) => Container(color: isDark ? Colors.black : Colors.white)),
+                      );
+                    })
+                  : StableCachedNetworkImage(
+                      imageUrl: coverUrl,
+                      cacheKey: coverIdentity,
                       fit: BoxFit.cover,
-                      width: double.infinity,
-                      height: double.infinity,
+                      httpHeaders: mediaHeaders,
+                      imageBuilder: (_, provider) {
+                        _onCoverLoaded(provider, coverIdentity);
+                        return Opacity(
+                          opacity: 0.3,
+                          child: Image(image: provider, fit: BoxFit.cover),
+                        );
+                      },
+                      placeholder: (_, __) => Container(color: isDark ? Colors.black : Colors.white),
+                      errorWidget: (_, __, ___) => Container(color: isDark ? Colors.black : Colors.white),
                     ),
-                  ),
-                if (_blurLease != null)
-                  TweenAnimationBuilder<double>(
-                    key: ValueKey(
-                      'blur-bg-${_blurredCoverIdentity ?? _blurLease!.hashCode}',
-                    ),
-                    tween: Tween<double>(begin: 0, end: 1),
-                    duration: _bgFadeDuration,
-                    curve: Curves.easeOutCubic,
-                    builder: (context, t, child) =>
-                        Opacity(opacity: t, child: child),
-                    child: RepaintBoundary(
-                      child: RawImage(
-                        image: _blurLease!.image,
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        height: double.infinity,
-                      ),
-                    ),
-                  ),
-              ],
-              // Layer 2: Scrim。模糊底图出现前用更浅的一层，让占位色透出来；
-              // 模糊图就绪后再升到 100%，避免平均色在深色主题里偏亮。
-              Positioned.fill(
-                child: AnimatedOpacity(
-                  opacity: hasBackgroundVisual ? 1 : (isDark ? 0.40 : 0.25),
-                  duration: _bgFadeDuration,
-                  curve: Curves.easeOutCubic,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                      // Lighter scrim over the gradient/off backgrounds so the cover
-                      // tint reads through; the blurred photo still needs the heavier one.
-                      // The solid shade is already as dark as it should be.
-                      colors: _cardBackground == 'solid'
-                          ? const [
-                              Colors.transparent,
-                              Colors.transparent,
-                              Colors.transparent,
-                            ]
-                          : _cardBackground == 'blurred'
-                          ? (isDark
-                                ? [
-                                    Colors.black.withValues(alpha: 0.3),
-                                    Colors.black.withValues(alpha: 0.6),
-                                    Colors.black.withValues(alpha: 0.85),
-                                  ]
-                                : [
-                                    Colors.white.withValues(alpha: 0.4),
-                                    Colors.white.withValues(alpha: 0.7),
-                                    Colors.white.withValues(alpha: 0.9),
-                                  ])
-                          : (isDark
-                                ? [
-                                    Colors.black.withValues(alpha: 0.15),
-                                    Colors.black.withValues(alpha: 0.4),
-                                    Colors.black.withValues(alpha: 0.68),
-                                  ]
-                                : [
-                                    Colors.white.withValues(alpha: 0.25),
-                                    Colors.white.withValues(alpha: 0.55),
-                                    Colors.white.withValues(alpha: 0.8),
-                                  ]),
-                    ),
-                  ),
+            ),
+          // Layer 2: Scrim
+          if (!desktopPresentation)
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  // Lighter scrim over the gradient/off backgrounds so the cover
+                  // tint reads through; the blurred photo still needs the heavier one.
+                  colors: _cardBackground == 'blurred'
+                    ? (isDark
+                        ? [
+                            Colors.black.withValues(alpha: 0.3),
+                            Colors.black.withValues(alpha: 0.6),
+                            Colors.black.withValues(alpha: 0.85),
+                          ]
+                        : [
+                            Colors.white.withValues(alpha: 0.4),
+                            Colors.white.withValues(alpha: 0.7),
+                            Colors.white.withValues(alpha: 0.9),
+                          ])
+                    : _cardBackground == 'solid'
+                    // The solid shade is already as dark as it should be.
+                    ? const [Colors.transparent, Colors.transparent, Colors.transparent]
+                    : (isDark
+                        ? [
+                            Colors.black.withValues(alpha: 0.15),
+                            Colors.black.withValues(alpha: 0.4),
+                            Colors.black.withValues(alpha: 0.68),
+                          ]
+                        : [
+                            Colors.white.withValues(alpha: 0.25),
+                            Colors.white.withValues(alpha: 0.55),
+                            Colors.white.withValues(alpha: 0.8),
+                          ]),
                 ),
               ),
-              ),
-              // Layer 3: Content. Grown toward the whole screen it keeps clear
-              // of the status and navigation bars, easing in as it reaches the
-              // edges.
-              Padding(
-                padding: liftInsets,
-                child: LayoutBuilder(
-                builder: (context, cardConstraints) {
-                  final textScale = MediaQuery.textScalerOf(
-                    context,
-                  ).scale(1.0).clamp(1.0, 1.5);
-                  final compact = cardConstraints.maxHeight < 600 * textScale;
-                  // In landscape the card is wider than tall — switch to a two-pane
-                  // layout with the cover on the left and everything else on the right.
-                  final wide =
-                      cardConstraints.maxWidth > cardConstraints.maxHeight;
+            ),
+          ),
+          // Layer 3: Content. Grown toward full screen it keeps clear of the
+          // status and navigation bars, easing in as it reaches the edges.
+          Padding(
+          padding: liftInsets,
+          child: LayoutBuilder(
+          builder: (context, cardConstraints) {
+          final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+          // Lifted, it keeps the card's spacing all the way up: switching
+          // partway would be a step in the middle of the grow.
+          final compact = _liftCompact ?? cardConstraints.maxHeight < 600 * textScale;
+          final spaciousDesktop = desktopPresentation &&
+              (widget.spaciousDesktopLayout ??
+                  cardConstraints.maxWidth >=
+                      kAbsorbingSpaciousDesktopLayoutWidth);
+          // In landscape the card is wider than tall — switch to a two-pane
+          // layout with the cover on the left and everything else on the right.
+          final wide = cardConstraints.maxWidth > cardConstraints.maxHeight;
+          // The times and the chapter bar sit out at the cover's edges, on the
+          // card the same as in the full player.
+          final alignG = (wide || desktopPresentation || _rectangleCovers) ? 0.0 : g;
+          final edgeG = (wide || desktopPresentation || _rectangleCovers) ? 0.0 : 1.0;
+          final grownInset = 4 + (cardConstraints.maxWidth - 8) * 0.025;
+          final statsInset = 24 + (grownInset - 24) * edgeG;
+          // The playback buttons and the button grid get bigger in the full
+          // player, by as much as the spare height allows and no more than a
+          // quarter: on a short screen, or one with the display zoomed in,
+          // the cover would have to shrink to pay for anything more.
+          final growG = (wide || desktopPresentation) ? 0.0 : g * (_growCap - 1) / 0.25;
+          final gridScale = 1 + 0.25 * growG;
 
-                  final statsRow = ValueListenableBuilder<bool>(
-                    valueListenable: _edgeBarExpanded,
-                    builder: (_, expanded, child) => AnimatedOpacity(
-                      opacity: expanded ? 0.0 : 1.0,
-                      duration: const Duration(milliseconds: 200),
-                      child: child,
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(24, compact ? 6 : 10, 24, 0),
-                      child: StreamBuilder<Duration>(
-                        stream: _isCastingThis
-                            ? cast.castPositionStream
-                            : widget.player.absolutePositionStream,
-                        builder: (_, snap) {
-                          final double pos;
-                          final double dur;
-                          if (_isCastingThis) {
-                            pos = cast.castPosition.inMilliseconds / 1000.0;
-                            dur = cast.castingDuration;
-                          } else if (_isActive) {
-                            pos = (snap.data?.inMilliseconds ?? 0) / 1000.0;
-                            dur = _effectiveDuration;
-                          } else {
-                            // Use exact currentTime from server progress if available,
-                            // otherwise fall back to progress ratio * duration.
-                            final pd = _episodeId != null
-                                ? lib.getEpisodeProgressData(
-                                    _itemId,
-                                    _episodeId!,
-                                  )
-                                : lib.getProgressData(_itemId);
-                            final ct = (pd?['currentTime'] as num?)?.toDouble();
-                            pos = (ct != null && ct > 0)
-                                ? ct
-                                : bookProgress * _effectiveDuration;
-                            dur = _effectiveDuration;
-                          }
-                          final speed = _speedAdjustedTime
-                              ? (_isActive ? widget.player.speed : _savedSpeed)
-                              : 1.0;
-                          final liveBookProgress = dur > 0
-                              ? (pos / dur).clamp(0.0, 1.0)
-                              : bookProgress;
-                          final elapsed = pos / speed;
-                          final remaining = (dur - pos) / speed;
-                          // This row sits on the cover, not on the theme surface.
-                          // With a blurred background the scrim is at its thinnest
-                          // right here (0.3 / 0.4), so a pale cover in dark mode
-                          // used to leave white text on a near-white backdrop.
-                          // Pick the ink from what is actually behind it; the other
-                          // background modes follow the theme as before.
-                          final coverLuminance = _cardBackground == 'blurred'
-                              ? _coverTopLuminance
-                              : null;
-                          final ink = coverLuminance == null
-                              ? null
-                              : inkForLuminance(
-                                  scrimmedLuminance(
-                                    coverLuminance,
-                                    isDark ? Colors.black : Colors.white,
-                                    isDark ? 0.3 : 0.4,
-                                  ),
-                                );
-                          final timeStyle = tt.labelSmall?.copyWith(
-                            color:
-                                ink?.ink ??
-                                (isDark
-                                    ? Colors.white.withValues(alpha: 0.55)
-                                    : cs.onSurface),
-                            fontWeight: FontWeight.w500,
-                            fontSize: (compact ? 10 : 11) * _progressTextScale,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            shadows: [
-                              Shadow(
-                                color:
-                                    ink?.shadow ??
-                                    (isDark
-                                        ? Colors.black.withValues(alpha: 0.6)
-                                        : Colors.white.withValues(alpha: 0.6)),
-                                blurRadius: 4,
-                              ),
-                            ],
-                          );
-                          return Stack(
-                            alignment: Alignment.center,
+          final statsRow = ValueListenableBuilder<bool>(
+                valueListenable: _edgeBarExpanded,
+                builder: (_, expanded, child) => AnimatedOpacity(
+                  opacity: expanded ? 0.0 : 1.0,
+                  duration: const Duration(milliseconds: 200),
+                  child: child,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(statsInset, compact ? 6 : 10, statsInset, 0),
+                  child: StreamBuilder<Duration>(
+                    stream: _isCastingThis
+                        ? cast.castPositionStream
+                        : widget.player.absolutePositionStream,
+                    builder: (_, snap) {
+                      final double pos;
+                      final double dur;
+                      if (_isCastingThis) {
+                        pos = cast.castPosition.inMilliseconds / 1000.0;
+                        dur = cast.castingDuration;
+                      } else if (_isActive) {
+                        pos = (snap.data?.inMilliseconds ?? 0) / 1000.0;
+                        dur = _effectiveDuration;
+                      } else {
+                        // Use exact currentTime from server progress if available,
+                        // otherwise fall back to progress ratio * duration.
+                        final pd = _episodeId != null
+                            ? lib.getEpisodeProgressData(_itemId, _episodeId!)
+                            : lib.getProgressData(_itemId);
+                        final ct = (pd?['currentTime'] as num?)?.toDouble();
+                        pos = (ct != null && ct > 0) ? ct : bookProgress * _effectiveDuration;
+                        dur = _effectiveDuration;
+                      }
+                      final speed = _speedAdjustedTime ? (_isActive ? widget.player.speed : _savedSpeed) : 1.0;
+                      final liveBookProgress = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : bookProgress;
+                      final elapsed = pos / speed;
+                      final remaining = (dur - pos) / speed;
+                      // This row sits on the cover, not on the theme surface.
+                      // With a blurred background the scrim is at its thinnest
+                      // right here (0.3 / 0.4), so a pale cover in dark mode
+                      // used to leave white text on a near-white backdrop.
+                      // Pick the ink from what is actually behind it; the other
+                      // background modes follow the theme as before.
+                      final coverLuminance =
+                          _cardBackground == 'blurred' ? _coverTopLuminance : null;
+                      final ink = coverLuminance == null
+                          ? null
+                          : inkForLuminance(scrimmedLuminance(
+                              coverLuminance,
+                              isDark ? Colors.black : Colors.white,
+                              isDark ? 0.3 : 0.4,
+                            ));
+                      final timeStyle = tt.labelSmall?.copyWith(
+                        color: ink?.ink ??
+                            (isDark ? Colors.white.withValues(alpha: 0.55) : cs.onSurface),
+                        fontWeight: FontWeight.w500, fontSize: (compact ? 10 : 11) * _progressTextScale,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        shadows: [Shadow(color: ink?.shadow ?? (isDark ? Colors.black.withValues(alpha: 0.6) : Colors.white.withValues(alpha: 0.6)), blurRadius: 4)],
+                      );
+                      return Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Row(
                             children: [
-                              Row(
-                                children: [
-                                  if (_effectiveDuration > 0 && showBookBar)
-                                    Text(fmtTime(elapsed), style: timeStyle),
-                                  const Spacer(),
-                                  if (_effectiveDuration > 0 && showBookBar)
-                                    Text(
-                                      '-${fmtTime(remaining)}',
-                                      style: timeStyle,
-                                    ),
-                                ],
-                              ),
-                              Text(
-                                '${(liveBookProgress * 100).clamp(0, 100).toStringAsFixed(1)}%',
-                                style: timeStyle,
-                              ),
+                              if (_effectiveDuration > 0 && showBookBar)
+                                Text(fmtTime(elapsed), style: timeStyle),
+                              const Spacer(),
+                              if (_effectiveDuration > 0 && showBookBar)
+                                Text('-${fmtTime(remaining)}', style: timeStyle),
                             ],
-                          );
-                        },
-                      ),
-                    ),
-                  );
+                          ),
+                          Text('${(liveBookProgress * 100).clamp(0, 100).toStringAsFixed(1)}%',
+                            style: timeStyle),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              );
 
-                  final coverArea = Padding(
+          final coverArea = Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: ListenableBuilder(
-                      listenable: Listenable.merge([
-                        ChromecastService(),
-                        widget.player,
-                      ]),
-                      builder: (context, _) => LayoutBuilder(
-                        builder: (context, constraints) {
-                          final maxW = constraints.maxWidth * 0.85;
-                          final rawH = constraints.maxHeight.isFinite
-                              ? constraints.maxHeight
-                              : maxW;
-                          final maxH = rawH - 24;
-                          double coverW, coverH;
-                          if (_rectangleCovers) {
-                            coverW = maxW;
-                            coverH = coverW * 1.5;
-                            if (coverH > maxH) {
-                              coverH = maxH;
-                              coverW = coverH / 1.5;
-                            }
+                    listenable: Listenable.merge([ChromecastService(), widget.player]),
+                    builder: (context, _) => LayoutBuilder(
+                    builder: (context, constraints) {
+                      final maxW = spaciousDesktop
+                          ? (constraints.maxWidth * 0.9).clamp(0.0, 780.0).toDouble()
+                          : constraints.maxWidth * (wide ? 0.85 + 0.1 * g : 0.95);
+                      final rawH = constraints.maxHeight.isFinite ? constraints.maxHeight : maxW;
+                      final maxH = rawH - 24;
+                      double coverW, coverH;
+                      if (_rectangleCovers) {
+                        coverW = maxW;
+                        coverH = coverW * 1.5;
+                        if (coverH > maxH) { coverH = maxH; coverW = coverH / 1.5; }
+                      } else {
+                        final s = maxW < maxH ? maxW : maxH;
+                        coverW = s;
+                        coverH = s;
+                      }
+                      final dlKey = _episodeId != null ? '$_itemId-$_episodeId' : _itemId;
+                      final isDownloaded = DownloadService().isDownloaded(dlKey);
+                      final castService = ChromecastService();
+                      final isCastingThis = castService.isCasting && castService.castingItemId == _itemId;
+                      final coverPlaying = isCastingThis ? castService.isReceiverActive : (_isActive && widget.player.isPlaying);
+                      final coverLoading = _isStarting || (_isActive && widget.player.isLoadingOrBuffering && !widget.player.isPlaying);
+                      return Column(
+                        mainAxisSize: MainAxisSize.max,
+                        children: [
+                          const Spacer(flex: 2),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: () {
+                              final showStreaming = !isDownloaded && _isActive;
+                              final showSaved = isDownloaded;
+                              final visible = showSaved || showStreaming;
+                              final streamColor = isDark ? Colors.white.withValues(alpha: 0.5) : cs.onSurface.withValues(alpha: 0.6);
+                              final savedColor = isDark ? Colors.greenAccent.withValues(alpha: 0.7) : Colors.green.shade700.withValues(alpha: 0.7);
+                              return Opacity(
+                                opacity: visible ? 1.0 : 0.0,
+                                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(
+                                    showSaved ? Icons.download_done_rounded : Icons.cell_tower_rounded,
+                                    size: 11, color: showSaved ? savedColor : streamColor),
+                                  const SizedBox(width: 3),
+                                  Text(showSaved ? l.saved : l.expandedCardStreaming, style: TextStyle(
+                                    fontSize: 10, fontWeight: FontWeight.w500,
+                                    color: showSaved ? savedColor : streamColor,
+                                  )),
+                                ]),
+                              );
+                            }(),
+                          ),
+                          GestureDetector(
+                        onTap: _coverPlayButton ? () {
+                          if (isCastingThis) {
+                            castService.togglePlayPause();
+                          } else if (_isActive) {
+                            widget.player.togglePlayPause(fromUi: true);
                           } else {
-                            final s = maxW < maxH ? maxW : maxH;
-                            coverW = s;
-                            coverH = s;
+                            _startPlayback();
                           }
-                          final downloads = DownloadService();
-                          final isDownloaded = downloads.isCurrentChapterSaved(
-                            episodeId: _episodeId,
-                            itemId: _itemId,
-                            chapters: _chapters,
-                            chapterIndex: chapterIdx,
-                          );
-                          final castService = ChromecastService();
-                          final isCastingThis =
-                              castService.isCasting &&
-                              castService.castingItemId == _itemId;
-                          final coverPlaying = isCastingThis
-                              ? castService.isPlaying
-                              : (_isActive && widget.player.isPlaying);
-                          final coverLoading =
-                              _isStarting ||
-                              (_isActive &&
-                                  widget.player.isLoadingOrBuffering);
-                          return Column(
-                            mainAxisSize: MainAxisSize.max,
-                            children: [
-                              const Spacer(flex: 2),
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: () {
-                                  final showStreaming =
-                                      !isDownloaded && _isActive;
-                                  final showSaved = isDownloaded;
-                                  final visible = showSaved || showStreaming;
-                                  final streamColor = isDark
-                                      ? Colors.white.withValues(alpha: 0.5)
-                                      : cs.onSurface.withValues(alpha: 0.6);
-                                  final savedColor = isDark
-                                      ? Colors.greenAccent.withValues(
-                                          alpha: 0.7,
-                                        )
-                                      : Colors.green.shade700.withValues(
-                                          alpha: 0.7,
-                                        );
-                                  return Opacity(
-                                    opacity: visible ? 1.0 : 0.0,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
+                        } : null,
+                        child: Container(
+                          key: desktopPresentation
+                              ? const ValueKey('desktop-player-cover')
+                              : _coverBoxKey,
+                          width: coverW,
+                          height: coverH,
+                          decoration: OutsideShadowDecoration(
+                            borderRadius: BorderRadius.circular(softCardCorners ? 26 : 16),
+                            shadow: BoxShadow(color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.15), blurRadius: 20, spreadRadius: -2, offset: const Offset(0, 6)),
+                          ),
+                          child: RepaintBoundary(
+                            child: ClipRRect(
+                            borderRadius: BorderRadius.circular(softCardCorners ? 26 : 16),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                // Cover image - hidden while the transcript
+                                // has the cover.
+                                AnimatedBuilder(
+                                  animation: LyricsService.instance,
+                                  builder: (context, child) =>
+                                      LyricsService.instance
+                                              .coversArtFor(_lyricsKey)
+                                          ? Offstage(child: child)
+                                          : child!,
+                                  child: EinkCoverTone(child: coverUrl != null && coverIdentity != null
+                                    ? isLocalCover
+                                        ? BlurPaddedCover(blurChild: Image.file(File(coverUrl), fit: BoxFit.cover,
+                                            gaplessPlayback: true,
+                                            errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                                            enabled: !_rectangleCovers, child: Image.file(File(coverUrl), fit: _rectangleCovers ? BoxFit.cover : BoxFit.contain,
+                                            gaplessPlayback: true,
+                                            errorBuilder: (_, __, ___) => _coverMissingPlaceholder(Theme.of(context).colorScheme)))
+                                        : BlurPaddedCover(blurChild: StableCachedNetworkImage(imageUrl: coverUrl, cacheKey: coverIdentity, fit: BoxFit.cover,
+                                              httpHeaders: mediaHeaders,
+                                              errorWidget: (_, __, ___) => const SizedBox.shrink()),
+                                            enabled: !_rectangleCovers, child: StableCachedNetworkImage(imageUrl: coverUrl, cacheKey: coverIdentity,
+                                              fit: _rectangleCovers ? BoxFit.cover : BoxFit.contain,
+                                              httpHeaders: mediaHeaders,
+                                              imageBuilder: (_, provider) {
+                                                _onCoverLoaded(provider, coverIdentity);
+                                                return Image(image: provider, fit: _rectangleCovers ? BoxFit.cover : BoxFit.contain);
+                                              },
+                                              placeholder: (_, __) => _coverMissingPlaceholder(Theme.of(context).colorScheme),
+                                              errorWidget: (_, __, ___) => _coverMissingPlaceholder(Theme.of(context).colorScheme)))
+                                    : _coverMissingPlaceholder(Theme.of(context).colorScheme))),
+                                                // Casting overlay
+                                if (isCastingThis) ...[
+                                  Positioned.fill(
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(alpha: 0.45),
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned.fill(
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
-                                        Icon(
-                                          showSaved
-                                              ? Icons.download_done_rounded
-                                              : Icons.cell_tower_rounded,
-                                          size: 11,
-                                          color: showSaved
-                                              ? savedColor
-                                              : streamColor,
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          showSaved
-                                              ? l.saved
-                                              : l.expandedCardStreaming,
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w500,
-                                            color: showSaved
-                                                ? savedColor
-                                                : streamColor,
+                                        Icon(Icons.cast_connected_rounded, size: 36, color: accent.withValues(alpha: 0.9)),
+                                        const SizedBox(height: 8),
+                                        Text(l.castingTo, style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 11, fontWeight: FontWeight.w500)),
+                                        const SizedBox(height: 2),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                                          child: Text(
+                                            castService.connectedDeviceName ?? l.expandedCardDeviceFallback,
+                                            style: TextStyle(color: accent, fontSize: 14, fontWeight: FontWeight.w700),
+                                            textAlign: TextAlign.center,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
                                       ],
                                     ),
-                                  );
-                                }(),
-                              ),
-                              GestureDetector(
-                                onTap: _coverPlayButton
-                                    ? () {
-                                        if (isCastingThis) {
-                                          castService.togglePlayPause();
-                                        } else if (_isActive) {
-                                          widget.player.togglePlayPause(
-                                            fromUi: true,
-                                          );
-                                        } else {
-                                          _startPlayback();
-                                        }
-                                      }
-                                    : null,
-                                child: AnimatedContainer(
-                                  width: coverW,
-                                  height: coverH,
-                                  duration: _coverFadeDuration,
-                                  curve: Curves.easeOutCubic,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(16),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: hasCoverVisual
-                                            ? Colors.black.withValues(
-                                                alpha: isDark ? 0.5 : 0.15,
-                                              )
-                                            : Colors.transparent,
-                                        blurRadius: 20,
-                                        spreadRadius: -2,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                      BoxShadow(
-                                        color: hasCoverVisual
-                                            ? accent.withValues(alpha: 0.15)
-                                            : Colors.transparent,
-                                        blurRadius: 30,
-                                        spreadRadius: -5,
-                                      ),
-                                    ],
-                                  ),
-                                  child: RepaintBoundary(
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(16),
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          // Cover image - hidden while the transcript
-                                          // has the cover.
-                                          AnimatedBuilder(
-                                            animation: LyricsService.instance,
-                                            builder: (context, child) =>
-                                                LyricsService.instance
-                                                    .coversArtFor(_lyricsKey)
-                                                ? Offstage(child: child)
-                                                : child!,
-                                            child: EinkCoverTone(
-                                              // 本地封面文件被原地替换时路径没变，只有
-                                              // identity（含 mtime/size）会变；用 key 逼
-                                              // Image.file 重新解析，否则会继续显示旧图。
-                                              // 网络封面由 StableCachedNetworkImage 自己
-                                              // 处理 URL 变化，所以不重挂。
-                                              key:
-                                                  isLocalCover &&
-                                                      coverIdentity != null
-                                                  ? ValueKey(
-                                                      'local-cover-$coverIdentity',
-                                                    )
-                                                  : null,
-                                              child: Stack(
-                                                fit: StackFit.expand,
-                                                children: [
-                                                  // 封面先用同一张模糊背景图做底，清晰封面
-                                                  // 在原位淡入；没有模糊图才透出卡片背景。
-                                                  _buildCoverBlurBase(),
-                                                  (coverUrl != null &&
-                                                          coverIdentity != null)
-                                                      ? isLocalCover
-                                                          ? BlurPaddedCover(
-                                                            blurChild: Image.file(
-                                                              File(coverUrl),
-                                                              fit: BoxFit.cover,
-                                                              gaplessPlayback:
-                                                                  true,
-                                                              errorBuilder:
-                                                                  (
-                                                                    _,
-                                                                    __,
-                                                                    ___,
-                                                                  ) =>
-                                                                      const SizedBox.shrink(),
-                                                            ),
-                                                            enabled:
-                                                                !_rectangleCovers,
-                                                            child: Image.file(
-                                                              File(coverUrl),
-                                                              fit:
-                                                                  _rectangleCovers
-                                                                  ? BoxFit.cover
-                                                                  : BoxFit
-                                                                        .contain,
-                                                              gaplessPlayback:
-                                                                  true,
-                                                              frameBuilder:
-                                                                  (
-                                                                    _,
-                                                                    child,
-                                                                    frame,
-                                                                    __,
-                                                                  ) {
-                                                                    if (frame ==
-                                                                        null) {
-                                                                      return const SizedBox.shrink();
-                                                                    }
-                                                                    // 本地封面没有 CachedNetworkImage 的
-                                                                    // fadeInDuration，这里手动在首帧解码后淡入。
-                                                                    return _fadeInCover(
-                                                                      child,
-                                                                      coverIdentity,
-                                                                    );
-                                                                  },
-                                                              errorBuilder:
-                                                                  (
-                                                                    _,
-                                                                    __,
-                                                                    ___,
-                                                                  ) =>
-                                                                      _coverMissingPlaceholder(
-                                                                        cs,
-                                                                      ),
-                                                            ),
-                                                          )
-                                                        : BlurPaddedCover(
-                                                            blurChild: StableCachedNetworkImage(
-                                                              imageUrl:
-                                                                  coverUrl,
-                                                              cacheKey:
-                                                                  coverIdentity,
-                                                              fit: BoxFit.cover,
-                                                              httpHeaders:
-                                                                  mediaHeaders,
-                                                              fadeInDuration:
-                                                                  _coverFadeDuration,
-                                                              errorWidget:
-                                                                  (
-                                                                    _,
-                                                                    __,
-                                                                    ___,
-                                                                  ) =>
-                                                                      const SizedBox.shrink(),
-                                                            ),
-                                                            enabled:
-                                                                !_rectangleCovers,
-                                                            child: StableCachedNetworkImage(
-                                                              imageUrl:
-                                                                  coverUrl,
-                                                              cacheKey:
-                                                                  coverIdentity,
-                                                              fit:
-                                                                  _rectangleCovers
-                                                                  ? BoxFit.cover
-                                                                  : BoxFit
-                                                                        .contain,
-                                                              httpHeaders:
-                                                                  mediaHeaders,
-                                                              // 淡入交给下面的 _fadeInCover，
-                                                              // 这样网络缓存命中时也能渐显。
-                                                              fadeInDuration:
-                                                                  Duration.zero,
-                                                              imageBuilder: (_, provider) {
-                                                                _onCoverLoaded(
-                                                                  provider,
-                                                                  coverIdentity,
-                                                                );
-                                                                return _fadeInCover(
-                                                                  Image(
-                                                                    image:
-                                                                        provider,
-                                                                    fit:
-                                                                        _rectangleCovers
-                                                                        ? BoxFit
-                                                                              .cover
-                                                                        : BoxFit
-                                                                              .contain,
-                                                                  ),
-                                                                  coverIdentity,
-                                                                );
-                                                              },
-                                                              placeholder: (_, __) =>
-                                                                  const SizedBox.shrink(),
-                                                              errorWidget:
-                                                                  (
-                                                                    _,
-                                                                    __,
-                                                                    ___,
-                                                                  ) =>
-                                                                      _coverMissingPlaceholder(
-                                                                        cs,
-                                                                      ),
-                                                            ),
-                                                          )
-                                                      // 无封面：没有可提取的平均色，固定中性占位 + 缺图图标；
-                                                      // 有封面但首次使用/缓存失效时，同样先走中性占位，封面解码后再算模糊/平均。
-                                                      : _coverMissingPlaceholder(
-                                                          cs,
-                                                        ),
-                                                    ],
-                                                  ),
-                                            ),
-                                          ),
-                                          // Casting overlay
-                                          if (isCastingThis) ...[
-                                            Positioned.fill(
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black
-                                                      .withValues(alpha: 0.45),
-                                                  borderRadius:
-                                                      BorderRadius.circular(16),
-                                                ),
-                                              ),
-                                            ),
-                                            Positioned.fill(
-                                              child: Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                children: [
-                                                  Icon(
-                                                    Icons
-                                                        .cast_connected_rounded,
-                                                    size: 36,
-                                                    color: accent.withValues(
-                                                      alpha: 0.9,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 8),
-                                                  Text(
-                                                    l.castingTo,
-                                                    style: TextStyle(
-                                                      color: Colors.white
-                                                          .withValues(
-                                                            alpha: 0.6,
-                                                          ),
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(height: 2),
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 16,
-                                                        ),
-                                                    child: Text(
-                                                      castService
-                                                              .connectedDeviceName ??
-                                                          l.expandedCardDeviceFallback,
-                                                      style: TextStyle(
-                                                        color: accent,
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                      ),
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      maxLines: 2,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                          // Play/pause overlay - the tap still works
-                                          // with the transcript up, but the button would
-                                          // sit on the words.
-                                          if (_coverPlayButton)
-                                            Positioned.fill(
-                                              child: AnimatedBuilder(
-                                                animation:
-                                                    LyricsService.instance,
-                                                builder: (context, child) =>
-                                                    LyricsService.instance
-                                                        .coversArtFor(
-                                                          _lyricsKey,
-                                                        )
-                                                    ? Offstage(child: child)
-                                                    : child!,
-                                                child: AnimatedContainer(
-                                                  duration: const Duration(
-                                                    milliseconds: 200,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: coverPlaying
-                                                        ? Colors.transparent
-                                                        : Colors.black
-                                                              .withValues(
-                                                                alpha: 0.25,
-                                                              ),
-                                                  ),
-                                                  child: Center(
-                                                    child: coverLoading
-                                                        ? Container(
-                                                            width: 65,
-                                                            height: 65,
-                                                            decoration:
-                                                                BoxDecoration(
-                                                                  shape: BoxShape
-                                                                      .circle,
-                                                                  color: Colors
-                                                                      .black
-                                                                      .withValues(
-                                                                        alpha:
-                                                                            0.5,
-                                                                      ),
-                                                                ),
-                                                            child: Padding(
-                                                              padding:
-                                                                  const EdgeInsets.all(
-                                                                    12,
-                                                                  ),
-                                                              child:
-                                                                  CircularProgressIndicator(
-                                                                    strokeWidth:
-                                                                        3,
-                                                                    color:
-                                                                        accent,
-                                                                  ),
-                                                            ),
-                                                          )
-                                                        : AnimatedOpacity(
-                                                            opacity:
-                                                                coverPlaying
-                                                                ? 0.2
-                                                                : 0.9,
-                                                            duration:
-                                                                const Duration(
-                                                                  milliseconds:
-                                                                      200,
-                                                                ),
-                                                            child: Container(
-                                                              width: 72,
-                                                              height: 72,
-                                                              decoration: BoxDecoration(
-                                                                shape: BoxShape
-                                                                    .circle,
-                                                                color: Colors
-                                                                    .black
-                                                                    .withValues(
-                                                                      alpha:
-                                                                          0.45,
-                                                                    ),
-                                                              ),
-                                                              child: Icon(
-                                                                coverPlaying
-                                                                    ? Icons
-                                                                          .pause_rounded
-                                                                    : Icons
-                                                                          .play_arrow_rounded,
-                                                                size: 42,
-                                                                color: accent,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          // Live transcript (lyrics mode)
-                                          LyricsOverlay(
-                                            compact: true,
-                                            forKey: _lyricsKey,
-                                            surface: cs.surface,
-                                            onSurface: cs.onSurface,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const Spacer(flex: 2),
-                            ],
-                          );
-                        },
-                      ),
-                    ),
-                  );
-
-                  final scrubberBar = Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: CardDualProgressBar(
-                      player: widget.player,
-                      accent: accent,
-                      isActive: _isActive,
-                      staticProgress: (_isPodcastEpisode && _chapters.isEmpty)
-                          ? 0.0
-                          : progress,
-                      staticDuration: (_isPodcastEpisode && _chapters.isEmpty)
-                          ? widget.player.totalDuration
-                          : _effectiveDuration,
-                      chapters: _chapters,
-                      showBookBar: false,
-                      showChapterBar: true,
-                      chapterName: (_isPodcastEpisode && _chapters.isEmpty)
-                          ? (widget.player.currentEpisodeTitle ??
-                                widget.player.currentTitle ??
-                                _title)
-                          : (_episodeId != null && !_isActive
-                                ? (_recentEpisode?['title'] as String? ??
-                                      _title)
-                                : (_chapters.isEmpty
-                                      ? _title
-                                      : _chapterName(chapterIdx))),
-                      chapterIndex: chapterIdx,
-                      totalChapters: totalChapters,
-                      itemId: _itemId,
-                      compact: compact,
-                    ),
-                  );
-
-                  final controlsRow = Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: CardPlaybackControls(
-                      player: widget.player,
-                      accent: accent,
-                      isActive: _isActive,
-                      isStarting: _isStarting,
-                      onStart: _startPlayback,
-                      itemId: _itemId,
-                      showPlayButton: !_coverPlayButton,
-                      libraryId: _resolveLibraryId(),
-                    ),
-                  );
-
-                  final buttonGrid = MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.noScaling),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: LayoutBuilder(
-                        builder: (context, buttonsConstraints) => FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: SizedBox(
-                            width: buttonsConstraints.maxWidth - 40,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                ..._buildButtonGrid(accent, tt),
-                                if (!_moreInline) ...[
-                                  const SizedBox(height: 6),
-                                  Center(
-                                    child: ListenableBuilder(
-                                      listenable: ChromecastService(),
-                                      builder: (context, _) {
-                                        final castActive =
-                                            ChromecastService().isCasting &&
-                                            !_buttonOrder
-                                                .take(_visibleButtonCount)
-                                                .contains('cast');
-                                        return Pressable(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () => _showMoreMenu(
-                                            context,
-                                            accent,
-                                            tt,
-                                          ),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 16,
-                                              vertical: 6,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: castActive
-                                                  ? accent.withValues(
-                                                      alpha: 0.15,
-                                                    )
-                                                  : cs.onSurface.withValues(
-                                                      alpha: 0.08,
-                                                    ),
-                                              borderRadius:
-                                                  BorderRadius.circular(20),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: castActive
-                                                  ? [
-                                                      Icon(
-                                                        Icons
-                                                            .cast_connected_rounded,
-                                                        size: 18,
-                                                        color: accent,
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        l.casting,
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w500,
-                                                          color: accent,
-                                                        ),
-                                                      ),
-                                                    ]
-                                                  : [
-                                                      Icon(
-                                                        Icons
-                                                            .more_horiz_rounded,
-                                                        size: 18,
-                                                        color: cs.onSurface
-                                                            .withValues(
-                                                              alpha: 0.54,
-                                                            ),
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      Text(
-                                                        l.more,
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w500,
-                                                          color: cs.onSurface
-                                                              .withValues(
-                                                                alpha: 0.54,
-                                                              ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
                                   ),
                                 ],
-                                SizedBox(height: compact ? 4 : 8),
+                                // Play/pause overlay - the tap still works
+                                // with the transcript up, but the button would
+                                // sit on the words.
+                                if (_coverPlayButton) Positioned.fill(
+                                  child: AnimatedBuilder(
+                                    animation: LyricsService.instance,
+                                    builder: (context, child) =>
+                                        LyricsService.instance
+                                                .coversArtFor(_lyricsKey)
+                                            ? Offstage(child: child)
+                                            : child!,
+                                    child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 200),
+                                    decoration: BoxDecoration(
+                                      color: coverPlaying ? Colors.transparent : Colors.black.withValues(alpha: 0.25),
+                                    ),
+                                    child: Center(
+                                      child: coverLoading
+                                          ? Container(
+                                              width: 65, height: 65,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: Colors.black.withValues(alpha: 0.5),
+                                              ),
+                                              child: Padding(
+                                                padding: const EdgeInsets.all(12),
+                                                child: AdaptiveSpinner(strokeWidth: 3, color: accent),
+                                              ),
+                                            )
+                                          : AnimatedOpacity(
+                                              opacity: coverPlaying ? 0.2 : 0.9,
+                                              duration: const Duration(milliseconds: 200),
+                                              child: CoverPlayButton(size: 72, iconSize: 42, playing: coverPlaying, accent: accent),
+                                            ),
+                                    ),
+                                  ),
+                                )),
+                                // Live transcript (lyrics mode)
+                                LyricsOverlay(
+                                    compact: true,
+                                    forKey: _lyricsKey,
+                                    surface: cs.surface,
+                                    onSurface: cs.onSurface),
                               ],
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  );
+                      ),
+                      const Spacer(flex: 2),
+                      ]);
+                    },
+                  ),
+                  ),
+              );
 
-                  if (wide) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(child: coverArea),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              statsRow,
-                              SizedBox(height: compact ? 6 : 10),
-                              scrubberBar,
-                              SizedBox(height: compact ? 6 : 10),
-                              controlsRow,
-                              SizedBox(height: compact ? 6 : 12),
-                              buttonGrid,
-                            ],
+          final scrubberBar = Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20 * (1 - edgeG)),
+                  child: CardDualProgressBar(grow: alignG, edgeAlign: edgeG, grownInset: grownInset, player: widget.player, accent: accent, isActive: _isActive, staticProgress: (_isPodcastEpisode && _chapters.isEmpty) ? 0.0 : progress, staticDuration: (_isPodcastEpisode && _chapters.isEmpty) ? widget.player.totalDuration : _effectiveDuration, chapters: _chapters, showBookBar: false, showChapterBar: true, chapterName: (_isPodcastEpisode && _chapters.isEmpty) ? (widget.player.currentEpisodeTitle ?? widget.player.currentTitle ?? _title) : (_episodeId != null && !_isActive ? (_recentEpisode?['title'] as String? ?? _title) : (_chapters.isEmpty ? _title : _chapterName(chapterIdx))), chapterIndex: chapterIdx, totalChapters: totalChapters, itemId: _itemId, compact: compact, libraryId: _resolveLibraryId()),
+                );
+
+          final controlsRow = Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: CardPlaybackControls(
+                    player: widget.player,
+                    accent: accent,
+                    isActive: _isActive,
+                    isStarting: _isStarting,
+                    onStart: _startPlayback,
+                    itemId: _itemId,
+                    showPlayButton: !_coverPlayButton,
+                    libraryId: _resolveLibraryId(),
+                    playFocusNode: _tvPlayFocus,
+                    grow: growG,
+                  ),
+                );
+
+          final buttonGrid = MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.noScaling,
+                  ),
+                  child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: LayoutBuilder(
+                    builder: (context, buttonsConstraints) => FittedBox(
+                    fit: gridScale > 1.01 ? BoxFit.fitWidth : BoxFit.scaleDown,
+                    child: SizedBox(
+                      width: gridScale > 1.01 ? buttonsConstraints.maxWidth / gridScale : buttonsConstraints.maxWidth,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ..._buildButtonGrid(
+                            accent,
+                            tt,
+                            showAll: desktopPresentation,
+                          ),
+                          if (!desktopPresentation && !_moreInline) ...[
+                          const SizedBox(height: 6),
+                          Center(
+                            child: ListenableBuilder(
+                              listenable: ChromecastService(),
+                              builder: (context, _) {
+                                final castActive = ChromecastService().isCasting && !_buttonOrder.take(_visibleButtonCount).contains('cast');
+                                return Pressable(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _showMoreMenu(context, accent, tt),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: castActive ? accent.withValues(alpha: 0.15) : cs.onSurface.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: castActive
+                                          ? [
+                                              Icon(Icons.cast_connected_rounded, size: 18, color: accent),
+                                              const SizedBox(width: 4),
+                                              Text(l.casting, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: accent)),
+                                            ]
+                                          : [
+                                              Icon(Icons.more_horiz_rounded, size: 18, color: cs.onSurface.withValues(alpha: 0.54)),
+                                              const SizedBox(width: 4),
+                                              Text(l.more, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: cs.onSurface.withValues(alpha: 0.54))),
+                                            ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          ],
+                          SizedBox(height: compact ? 4 : 8),
+                        ],
+                      ),
+                    ),
+                  ),
+                  ),
+                ),
+                );
+
+          if (desktopPresentation) {
+            final episodeTitle = _episodeId == null
+                ? null
+                : (_isActive ? widget.player.currentEpisodeTitle : _recentEpisode?['title'] as String?);
+            final primaryTitle = episodeTitle?.trim().isNotEmpty == true ? episodeTitle! : _title;
+            final contextLine = <String>[
+              if (_episodeId != null && _title.trim().isNotEmpty) _title,
+              if (_author.trim().isNotEmpty) _author,
+            ].join('  •  ');
+            final desktopProgress = Semantics(
+              label: 'Full book progress',
+              child: KeyedSubtree(
+                key: const ValueKey('desktop-book-progress'),
+                child: CardDualProgressBar(
+                  player: widget.player,
+                  accent: accent,
+                  isActive: _isActive,
+                  staticProgress: progress,
+                  staticDuration: _effectiveDuration,
+                  chapters: _chapters,
+                  showBookBar: true,
+                  showChapterBar: _chapters.isNotEmpty,
+                  chapterName: _chapterName(chapterIdx),
+                  chapterIndex: chapterIdx,
+                  totalChapters: totalChapters,
+                  itemId: _itemId,
+                  compact: compact,
+                  showBookPercentage: true,
+                  libraryId: _resolveLibraryId(),
+                ),
+              ),
+            );
+            final details = Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                child: ConstrainedBox(
+                  key: const ValueKey('desktop-player-details'),
+                  constraints: BoxConstraints(maxWidth: spaciousDesktop ? 760 : 640),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        primaryTitle,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: (spaciousDesktop ? tt.headlineMedium : tt.headlineSmall)
+                            ?.copyWith(fontWeight: FontWeight.w700, height: 1.12),
+                      ),
+                      if (contextLine.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          contextLine,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: tt.titleSmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
-                    );
-                  }
-
-                  return Column(
-                    children: [
-                      statsRow,
-                      Expanded(child: coverArea),
-                      SizedBox(height: compact ? 6 : 10),
-                      scrubberBar,
-                      SizedBox(height: compact ? 6 : 10),
-                      controlsRow,
+                      const SizedBox(height: 22),
+                      desktopProgress,
                       SizedBox(height: compact ? 6 : 12),
+                      controlsRow,
+                      SizedBox(height: compact ? 8 : 16),
                       buttonGrid,
                     ],
-                  );
-                },
-                ),
-              ),
-              // Edge progress bar (thin strip at top of card)
-              if (showBookBar)
-                Positioned(
-                  top: liftInsets.top,
-                  left: 0,
-                  right: 0,
-                  child: CardEdgeProgressBar(
-                    player: widget.player,                    accent: accent,
-                    isActive: _isActive,
-                    staticProgress: progress,
-                    staticDuration: _effectiveDuration,
-                    chapters: _chapters,
-                    itemId: _itemId,
-                    expandedNotifier: _edgeBarExpanded,
                   ),
                 ),
-              // Grown, a chevron puts the card back in its slot; swiping down
-              // or the system back button do the same.
-              if (g > 0.02)
-                Positioned(
-                  // Below the edge progress bar's 28px touch target, so the
-                  // chevron neither covers it nor steals its drags.
-                  top: liftInsets.top + 34,
-                  right: 10,
-                  child: Opacity(
-                    opacity: g.clamp(0.0, 1.0),
-                    child: Pressable(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _closeLift,
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black.withValues(alpha: 0.28),
-                        ),
-                        child: const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 22,
-                          color: Colors.white,
-                        ),
+              ),
+            );
+
+            if (spaciousDesktop) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1680),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(flex: 10, child: coverArea),
+                          const SizedBox(width: 48),
+                          Expanded(flex: 9, child: details),
+                        ],
                       ),
                     ),
                   ),
                 ),
+              );
+            }
+
+            if (cardConstraints.maxWidth >=
+                kAbsorbingDesktopRowLayoutWidth) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 5, child: coverArea),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 7, child: details),
+                  ],
+                ),
+              );
+            }
+
+            return Column(
+              children: [
+                Expanded(flex: 5, child: coverArea),
+                Expanded(flex: 7, child: details),
+              ],
+            );
+          }
+
+          // The thin book progress strip along the top of the times row.
+          final edgeBar = showBookBar && !desktopPresentation
+              ? CardEdgeProgressBar(
+                  player: widget.player,
+                  accent: accent,
+                  isActive: _isActive,
+                  staticProgress: progress,
+                  staticDuration: _effectiveDuration,
+                  chapters: _chapters,
+                  itemId: _itemId,
+                  expandedNotifier: _edgeBarExpanded,
+                )
+              : null;
+
+          if (wide) {
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: coverArea),
+                    Expanded(child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        statsRow,
+                        SizedBox(height: compact ? 6 : 10),
+                        scrubberBar,
+                        SizedBox(height: compact ? 6 : 10),
+                        controlsRow,
+                        SizedBox(height: compact ? 6 : 12),
+                        buttonGrid,
+                      ],
+                    )),
+                  ],
+                ),
+                if (edgeBar != null) Positioned(top: 0, left: 0, right: 0, child: edgeBar),
+              ],
+            );
+          }
+
+          final coverMaxW = (cardConstraints.maxWidth - 8) * 0.95;
+          return CustomMultiChildLayout(
+            delegate: _CardColumnLayout(
+              grow: g,
+              coverNeed: (_rectangleCovers ? coverMaxW * 1.5 : coverMaxW) + 24,
+              gapAboveScrubber: compact ? 6 : 10,
+              gapAboveControls: compact ? 6 : 10,
+              gapAboveButtons: compact ? 6 : 12,
+              gapBelowStats: 10 * g,
+              edgeInset: statsInset * edgeG,
+              grownBy: gridScale > 1.01 ? gridScale : 1.0,
+              onMeasured: g > 0 ? _noteGrowRoom : null,
+            ),
+            children: [
+              LayoutId(id: _CardSlot.stats, child: statsRow),
+              LayoutId(id: _CardSlot.cover, child: coverArea),
+              LayoutId(id: _CardSlot.scrubber, child: scrubberBar),
+              LayoutId(id: _CardSlot.controls, child: controlsRow),
+              LayoutId(id: _CardSlot.buttons, child: buttonGrid),
+              if (edgeBar != null) LayoutId(id: _CardSlot.edge, child: edgeBar),
             ],
-          ),
-        ),
+          );
+          })),
+        ],
       ),
+      ),
+    ),
     );
   }
 
-  /// The freshest local version of this item's ebook for a read action.
-  ///
-  /// The minified shelf item's inline `media.ebookFile` goes stale when the
-  /// server's default version is changed in the detail sheet, but that sheet
-  /// writes the fresh full item to the disk cache as it reloads, so the cached
-  /// copy is preferred here. Falls back to the inline / locally cached file
-  /// when nothing has been fetched yet or offline.
-  Future<Map<String, dynamic>?> _resolveEbookForAction() async {
-    final auth = context.read<AuthProvider>();
-    final api = auth.apiService;
-    if (api != null) {
-      try {
-        final fresh = await api.getCachedLibraryItem(_itemId);
-        final ef = resolveEbookFile(fresh);
-        if (ef != null) {
-          if (mounted) setState(() => _fetchedEbookFile = ef);
-          return ef;
-        }
-      } catch (_) {}
-    }
+  void _openEbookReader() async {
     var ebookFile = _ebookFile;
     // A downloaded book's ebook may already sit in the reader cache - check
     // that before any network retry, so offline Read opens instantly instead
@@ -2797,89 +1790,55 @@ class AbsorbingCardState extends State<AbsorbingCard>
       await _fetchChaptersIfNeeded();
       ebookFile = _ebookFile;
     }
-    return ebookFile;
-  }
-
-  void _openEbookReader() async {
-    final ebookFile = await _resolveEbookForAction();
     if (!mounted) return;
     if (ebookFile == null) {
-      showOverlayToast(
-        context,
-        AppLocalizations.of(context)!.noEbookFileFound,
-        icon: Icons.menu_book_outlined,
-      );
+      showOverlayToast(context, AppLocalizations.of(context)!.noEbookFileFound, icon: Icons.menu_book_outlined);
       return;
     }
-    openEbookReader(
-      context,
-      itemId: _itemId,
-      title: _title,
-      ebookFile: ebookFile,
-    );
+    openEbookReader(context, itemId: _itemId, title: _title, ebookFile: ebookFile);
   }
 
   void _openReadAlong() async {
-    final ebookFile = await _resolveEbookForAction();
+    var ebookFile = _ebookFile;
+    ebookFile ??= await cachedEbookFileFor(_itemId);
+    if (ebookFile == null) {
+      await _fetchChaptersIfNeeded();
+      ebookFile = _ebookFile;
+    }
     if (!mounted) return;
     if (ebookFile == null) {
-      showOverlayToast(
-        context,
-        AppLocalizations.of(context)!.noEbookFileFound,
-        icon: Icons.menu_book_outlined,
-      );
+      showOverlayToast(context, AppLocalizations.of(context)!.noEbookFileFound, icon: Icons.menu_book_outlined);
       return;
     }
-    openEbookReader(
-      context,
-      itemId: _itemId,
-      title: _title,
-      ebookFile: ebookFile,
-      startReadAlong: true,
-    );
+    openEbookReader(context, itemId: _itemId, title: _title, ebookFile: ebookFile,
+        startReadAlong: true);
   }
 
   void _findInEbook() async {
-    final ebookFile = await _resolveEbookForAction();
-    if (!mounted) return;
+    var ebookFile = _ebookFile;
+    ebookFile ??= await cachedEbookFileFor(_itemId);
     if (ebookFile == null) {
-      showOverlayToast(
-        context,
-        AppLocalizations.of(context)!.noEbookFileFound,
-        icon: Icons.menu_book_outlined,
-      );
-      return;
+      await _fetchChaptersIfNeeded();
+      ebookFile = _ebookFile;
     }
-    launchFindInEbook(
-      context,
-      itemId: _itemId,
-      title: _title,
-      ebookFile: ebookFile,
-    );
+    if (!mounted) return;
+    launchFindInEbook(context, itemId: _itemId, title: _title, ebookFile: ebookFile);
   }
 
   int _currentChapterIndex() {
     final cast = ChromecastService();
-    final chapters = _isCastingThis
-        ? cast.castingChapters
-        : (_isActive ? widget.player.chapters : _chapters);
+    final chapters = _isCastingThis ? cast.castingChapters : (_isActive ? widget.player.chapters : _chapters);
     if (chapters.isEmpty) return -1;
     double pos;
     if (_isCastingThis) {
       pos = cast.castPosition.inMilliseconds / 1000.0;
     } else if (_isActive) {
-      // Latch-aware index (same source as the lock screen): while a jump is
-      // settling the raw position sits in the previous chapter's tail (~0.3s
-      // metadata-vs-boundary drift), so a plain containment lookup would flash
-      // the PREVIOUS chapter at ~100%. Prefer the service's resolution of the
-      // jumped-to chapter; fall back to its load-aware position only when the
-      // service has no chapters of its own.
-      final idx = widget.player.currentChapterIndex;
-      if (idx != null && idx < chapters.length) return idx;
-      // Use the player's load-aware chapter position so a slow next-episode
-      // load resolves against the pending start instead of the stale
-      // previous-book position (which map to the last chapter).
-      pos = widget.player.chapterResolvePosSec;
+      final seekTarget = widget.player.activeSeekTarget;
+      if (seekTarget != null) {
+        pos = seekTarget;
+      } else {
+        pos = widget.player.position.inMilliseconds / 1000.0;
+      }
     } else {
       // Use stored progress to calculate position when not actively playing
       final lib = context.read<LibraryProvider>();
@@ -2904,11 +1863,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
       final ch = ChromecastService().currentChapter;
       return ch?['title'] as String?;
     }
-    // currentChapter resolves through chapterResolvePosSec, which uses the
-    // active seek target while a slow seek is still buffering - so the label
-    // shows the chapter a jump is heading to immediately instead of staying on
-    // the pre-seek chapter until the position catches up.
-    if (_isActive && widget.player.currentChapter != null) {
+    if (_isActive && widget.player.activeSeekTarget == null && widget.player.currentChapter != null) {
       return widget.player.currentChapter!['title'] as String?;
     }
     if (chapterIdx >= 0 && chapterIdx < _chapters.length) {
@@ -2918,150 +1873,270 @@ class AbsorbingCardState extends State<AbsorbingCard>
     return null;
   }
 
-  // ─── Lift to the full screen ───────────────────────────────
-  // The full player is this card laid out at the whole screen: same widgets,
-  // same state, no second page to cross-fade into. That is what makes it grow
-  // without a step - the card is really laid out at whatever size it has
-  // reached, so the cover enlarges, the rows spread apart and the buttons
-  // travel down instead of being scaled up as a picture.
+  String get _shownKey => _episodeId == null ? _itemId : '$_itemId-$_episodeId';
+  String? _registeredKey;
 
+  void _registerShown() {
+    final key = _shownKey;
+    if (key == _registeredKey) return;
+    _unregisterShown();
+    if (widget.presentation != AbsorbingCardPresentation.card || widget.preview) return;
+    AbsorbingCard._shown[key] = this;
+    _registeredKey = key;
+  }
+
+  void _unregisterShown() {
+    final key = _registeredKey;
+    if (key != null && AbsorbingCard._shown[key] == this) AbsorbingCard._shown.remove(key);
+    _registeredKey = null;
+  }
+
+  /// Where this card is on screen, or null when it can't be seen: on another
+  /// tab, under a sheet, or swiped off to the side. On close the player is
+  /// the route above this card, so [onTop] is only checked when opening.
+  Rect? _visibleRect({bool onTop = true}) {
+    if (!mounted) return null;
+    // While the player covers the screen, Flutter hides what is under it,
+    // which reads as this card being on a hidden tab. Its place is still
+    // known, so on close only the opening checks apply.
+    if (onTop && (!TickerMode.of(context) || !(ModalRoute.isCurrentOf(context) ?? true))) return null;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    if (rect.isEmpty || !(Offset.zero & MediaQuery.sizeOf(context)).contains(rect.center)) {
+      return null;
+    }
+    return rect;
+  }
+
+  final GlobalKey _coverBoxKey = GlobalKey();
+
+  // The card grows into the full player by lifting its insides out of its
+  // slot into a full-screen layer, the same widget the whole way, and putting
+  // them back when it shrinks. A drag grows it in an overlay first, since
+  // pushing a route cancels the finger that is dragging; on release it moves
+  // into the route.
+  final GlobalKey _bodyKey = GlobalKey();
+  final ValueNotifier<int> _liftTick = ValueNotifier(0);
   bool _lifted = false;
-  // The slot keeps the card on the frame the route is pushed, and hands the
-  // body over on the next one. One frame of overlap is invisible (both copies
-  // sit in the same rect at t=0) and it means there is never a frame where the
-  // card is nowhere, whatever order the overlay and the slot rebuild in.
-  bool _liftReady = false;
+  bool? _liftCompact;
   Rect? _liftFrom;
-  _CardLiftRoute? _liftRoute;
-  /// Identifies the body so the overlay can take this very element when the
-  /// card grows, instead of building a second copy of it.
-  final GlobalKey _bodyKey = GlobalKey(debugLabel: 'absorbing-card-body');
-  // Ticks so the body in the overlay rebuilds when the card would have: while
-  // lifted, our own build only returns an empty box.
-  final ValueNotifier<int> _liftTick = ValueNotifier<int>(0);
+  _CardLiftRoute? _route;
+  late final AnimationController _grow = AnimationController(vsync: this);
+  OverlayEntry? _growEntry;
+  bool _growSettling = false;
+  double _dragUp = 0;
+  double _dragDown = 0;
 
-  bool get _fullScreen =>
-      widget.presentation == AbsorbingCardPresentation.fullScreen;
+  bool get _fullScreen => widget.presentation == AbsorbingCardPresentation.fullScreen;
 
-  /// 0 in its slot, 1 grown to the whole screen. Only the body inside the
-  /// lift host is ever under [_CardLift], so this needs no other gate.
   double _growth(BuildContext context) =>
-      _fullScreen ? 1 : (_CardLift.maybeOf(context) ?? 0);
+      _fullScreen ? 1 : (_lifted ? (_CardLift.maybeOf(context) ?? 0) : 0);
 
-  /// Grown, the content keeps clear of the status and navigation bars, easing
-  /// in as the card reaches the edges. Only the content is inset; the card's
-  /// own background still runs to the edges.
   EdgeInsets _liftInsets(BuildContext context, double g) {
     if (g <= 0) return EdgeInsets.zero;
     final p = MediaQuery.paddingOf(context);
     return EdgeInsets.fromLTRB(0, p.top * g, 0, p.bottom * g);
   }
 
-  /// The registry key this card is filed under.
-  String get _shownKey =>
-      _episodeId != null ? '$_itemId-$_episodeId' : _itemId;
-  String? _registeredShownKey;
+  /// Where the card's slot is, which the lifted card grows out of and
+  /// shrinks back into.
+  Rect _slotRect() => _visibleRect(onTop: false) ?? _liftFrom ?? Rect.zero;
 
-  void _registerShown() {
-    if (_fullScreen || widget.preview) return;
-    final key = _shownKey;
-    if (key == _registeredShownKey) return;
-    _unregisterShown();
-    AbsorbingCard._shown[key] = this;
-    _registeredShownKey = key;
+  Widget _liftedBody() => ValueListenableBuilder<int>(
+        valueListenable: _liftTick,
+        builder: (_, __, ___) => KeyedSubtree(key: _bodyKey, child: _CardBody(this)),
+      );
+
+  bool _beginLift() {
+    if (_lifted) return true;
+    final from = _visibleRect();
+    if (from == null) return false;
+    _liftFrom = from;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+    _liftCompact = from.height < 600 * textScale;
+    setState(() => _lifted = true);
+    AppShell.setExpandedOpen(true);
+    _wasPlayingHere = _playingHere;
+    widget.player.addListener(_onPlaybackMoved);
+    return true;
   }
 
-  void _unregisterShown() {
-    final key = _registeredShownKey;
-    if (key != null && AbsorbingCard._shown[key] == this) {
-      AbsorbingCard._shown.remove(key);
-    }
-    _registeredShownKey = null;
-  }
-
-  // Shown as the full player on its own, it follows playback the way a grown
-  // card does: the book leaving the player takes the full player with it.
+  // While grown, the card follows playback: when the book it shows stops or
+  // gives way to another (a pick in the car, on the watch, Siri, or the next
+  // book in a series starting on its own), it shrinks back into its slot.
   bool _wasPlayingHere = false;
 
+  bool get _playingHere {
+    final p = widget.player;
+    if (!p.hasBook || p.currentItemId != _itemId) return false;
+    return _episodeId == null || p.currentEpisodeId == null || p.currentEpisodeId == _episodeId;
+  }
+
   void _onPlaybackMoved() {
-    if (!_fullScreen) return;
-    final here = _isActive && widget.player.hasBook;
+    final here = _playingHere;
     final left = _wasPlayingHere && !here;
     _wasPlayingHere = here;
-    if (!left || !mounted) return;
-    final route = ModalRoute.of(context);
+    if (!left) return;
+    final route = _fullScreen ? ModalRoute.of(context) : _route;
     final nav = route?.navigator;
     if (route == null || nav == null || !route.isActive) return;
+    // Anything opened on top of it (a sheet, a menu) goes with it.
     nav.popUntil((r) => r == route);
     if (route.isCurrent) nav.pop();
   }
 
-  /// Where the card sits on screen, which it grows out of and shrinks back
-  /// into.
-  Rect? _slotRect() {
-    final boundary = widget.snapshotKey?.currentContext?.findRenderObject();
-    if (boundary is! RenderBox || !boundary.attached) return null;
-    // Measure both painted corners: the stack and carousel styles scale and
-    // shift their cards with ancestor transforms, and `size` alone would give
-    // the player a start rect a few percent too big.
-    final rect = Rect.fromPoints(
-      boundary.localToGlobal(Offset.zero),
-      boundary.localToGlobal(boundary.size.bottomRight(Offset.zero)),
-    );
-    return rect.isEmpty ? null : rect;
-  }
-
-  /// The route that grows this card into the full player, or null when the
-  /// card has no slot to grow out of.
-  PageRoute<void>? _openLiftRoute() {
-    if (_fullScreen || _lifted || _liftRoute != null) return null;
-    final from = _slotRect();
-    if (from == null) return null;
-    _liftFrom = from;
-    final route = _CardLiftRoute(card: this);
-    _liftRoute = route;
-    AppShell.setExpandedOpen(true);
-    // The route paints its first frame with the card still in its slot, then
-    // the slot empties and the overlay takes the body element over in the same
-    // frame. That way the hand-off can never leave a card-sized hole, and the
-    // card is still moved rather than rebuilt.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _liftRoute != route) return;
-      setState(() {
-        _lifted = true;
-        _liftReady = true;
-      });
-    });
-    return route;
-  }
-
-  void expandCard() {
-    if (_fullScreen) return;
-    final route = _openLiftRoute();
-    if (route == null) return;
-    Navigator.of(context, rootNavigator: true).push(route);
-  }
-
-  /// Back in its slot the moment the shrink ends, in the same frame the route
-  /// goes, so the card is never nowhere.
   void _endLift() {
-    _liftRoute = null;
+    _route = null;
+    widget.player.removeListener(_onPlaybackMoved);
     if (!mounted || !_lifted) return;
     setState(() {
       _lifted = false;
-      _liftReady = false;
+      _liftCompact = null;
     });
     AppShell.setExpandedOpen(false);
   }
 
-  void _closeLift() {
-    if (_fullScreen) {
-      Navigator.of(context, rootNavigator: true).maybePop();
+  _CardLiftRoute? _openLiftRoute({bool openedByDrag = false}) {
+    if (!_beginLift()) return null;
+    return _route = _CardLiftRoute(card: this, openedByDrag: openedByDrag);
+  }
+
+  void expandCard(BuildContext context) {
+    // The desktop workspace has no full-screen player; the Absorbing tab is
+    // the now-playing surface itself.
+    if (isDesktopWorkspace(context) || _fullScreen || _route != null) return;
+    final route = _openLiftRoute();
+    if (route == null) return;
+    Navigator.of(this.context, rootNavigator: true).push(route);
+    if (AppPlatform.isTv) {
+      // The remote starts on play once the card has grown.
+      void focusPlay(AnimationStatus status) {
+        if (status != AnimationStatus.completed) return;
+        route.animation?.removeStatusListener(focusPlay);
+        if (mounted) _tvPlayFocus.requestFocus();
+      }
+      route.animation?.addStatusListener(focusPlay);
+    }
+  }
+
+  bool _startGrow() {
+    final overlay = Navigator.of(context, rootNavigator: true).overlay;
+    if (overlay == null || !_beginLift()) return false;
+    _grow.value = 0;
+    final entry = OverlayEntry(
+      builder: (_) => IgnorePointer(
+        child: _CardLiftHost(
+          progress: _grow,
+          shownAt: (v) => v,
+          from: _slotRect,
+          child: _liftedBody(),
+        ),
+      ),
+    );
+    _growEntry = entry;
+    overlay.insert(entry);
+    return true;
+  }
+
+  void _onDragUpdate(BuildContext context, DragUpdateDetails d) {
+    final route = _route;
+    if (_fullScreen || route != null) {
+      // Grown: dragging down shrinks it back toward the card.
+      _dragDown += d.delta.dy;
+      if (route == null || !route.isCurrent) return;
+      if (!route.closeDragging) {
+        if (_dragDown < 12) return;
+        route.startCloseDrag();
+      }
+      route.dragCloseTo(_dragDown / (MediaQuery.sizeOf(context).height * 0.5));
       return;
     }
-    final route = _liftRoute;
-    if (route == null || !route.isCurrent) return;
-    Navigator.of(context, rootNavigator: true).pop();
+    _dragUp -= d.delta.dy;
+    if (_growSettling) return;
+    if (_growEntry == null) {
+      // A small push first, so a downward or shaky drag opens nothing.
+      if (_dragUp < 12 || isDesktopWorkspace(context)) return;
+      if (!_startGrow()) return;
+    }
+    // Fully open once the finger has gone about half the screen; it grows in
+    // step with the finger until then, both ways.
+    _grow.value = (_dragUp / (MediaQuery.sizeOf(context).height * 0.5)).clamp(0.0, 1.0);
+  }
+
+  void _onDragEnd(BuildContext context, DragEndDetails d) {
+    final vy = d.primaryVelocity ?? 0;
+    final down = _dragDown;
+    _dragUp = 0;
+    _dragDown = 0;
+    if (_fullScreen) {
+      if (vy > 300 || down > 120) Navigator.of(context).maybePop();
+      return;
+    }
+    final route = _route;
+    if (route != null) {
+      if (route.closeDragging) {
+        final close = vy > 300 || (vy > -300 && route.openAmount < 0.65);
+        route.endCloseDrag(close: close).then((_) {
+          if (close && route.isCurrent) route.navigator?.pop();
+        });
+      } else if (vy > 300 && route.isCurrent) {
+        route.navigator?.pop();
+      }
+      return;
+    }
+    if (_growSettling) return;
+    if (_growEntry == null) {
+      if (vy < -300) expandCard(context);
+      return;
+    }
+    _settleGrow(open: vy < -300 || (vy < 300 && _grow.value > 0.35));
+  }
+
+  void _onDragCancel() {
+    _dragUp = 0;
+    _dragDown = 0;
+    final route = _route;
+    if (route != null && route.closeDragging) {
+      route.endCloseDrag(close: false);
+      return;
+    }
+    if (_growEntry != null && !_growSettling) _settleGrow(open: false);
+  }
+
+  void _settleGrow({required bool open}) {
+    _growSettling = true;
+    final v = _grow.value;
+    final settle = open
+        ? _grow.animateTo(1, duration: const Duration(milliseconds: 300) * (1 - v), curve: Curves.easeOutCubic)
+        // Settles back into the card, slowing as it lands.
+        : _grow.animateBack(0, duration: const Duration(milliseconds: 300) * v, curve: Curves.easeOutCubic);
+    settle.whenCompleteOrCancel(() {
+      if (open && mounted) {
+        _handOffGrow();
+      } else {
+        _removeGrowEntry();
+        _growSettling = false;
+        _endLift();
+      }
+    });
+  }
+
+  /// Moves the grown card from the overlay into its route. Removing the one
+  /// and pushing the other in the same frame keeps the very same widget.
+  void _handOffGrow() {
+    _removeGrowEntry();
+    _growSettling = false;
+    final route = _route = _CardLiftRoute(card: this, openedByDrag: true);
+    Navigator.of(context, rootNavigator: true).push(route);
+  }
+
+  void _removeGrowEntry() {
+    final entry = _growEntry;
+    _growEntry = null;
+    if (entry == null) return;
+    entry.remove();
+    WidgetsBinding.instance.addPostFrameCallback((_) => entry.dispose());
   }
 
   Future<void> _startPlayback() async {
@@ -3072,38 +2147,19 @@ class AbsorbingCardState extends State<AbsorbingCard>
     setState(() => _isStarting = true);
     final auth = context.read<AuthProvider>();
     final api = auth.apiService;
-    if (api == null) {
+    if (api == null) { setState(() => _isStarting = false); return; }
+    final error = await widget.player.playItem(
+      api: api, itemId: _itemId, title: _title, author: _author,
+      coverUrl: _coverUrl, totalDuration: _effectiveDuration, chapters: _chapters,
+      episodeId: _episodeId,
+      episodeTitle: _recentEpisode?['title'] as String?,
+      libraryId: _resolveLibraryId(),
+      fromUi: true,
+    );
+    if (mounted) {
+      if (error != null) showErrorToast(context, error);
       setState(() => _isStarting = false);
-      return;
     }
-    final connectError = AppLocalizations.of(context)?.playerErrorConnect;
-    String? error;
-    try {
-      error = await widget.player.playItem(
-        api: api,
-        itemId: _itemId,
-        title: _title,
-        author: _author,
-        coverUrl: _coverUrl,
-        totalDuration: _effectiveDuration,
-        chapters: _chapters,
-        itemSnapshot: _fullItem,
-        episodeId: _episodeId,
-        episodeTitle: _recentEpisode?['title'] as String?,
-        libraryId: _resolveLibraryId(),
-        seriesId: seriesIdFromItem(widget.item),
-        fromUi: true,
-      ).timeout(_startBackstop);
-    } catch (e) {
-      // A start that throws - or never comes back - must not leave the play
-      // button spinning for good. That is what kept it loading after a failed
-      // resume until the card was rebuilt.
-      debugPrint('[Player] Card playback start failed: $e');
-      error = connectError;
-    }
-    if (!mounted) return;
-    if (error != null) showErrorToast(context, error);
-    setState(() => _isStarting = false);
   }
 
   Future<void> _removeFromAbsorbing() async {
@@ -3149,9 +2205,6 @@ class AbsorbingCardState extends State<AbsorbingCard>
     );
   }
 
-  // The card's own pixels, captured while it sits still, so a dismissal can
-  // start on the frame it is asked for instead of waiting on a GPU read-back
-  // (that wait is what made the card hang for a beat before it moved).
   ui.Image? _warmShot;
   Rect? _warmShotRect;
   bool _warmShotBusy = false;
@@ -3284,7 +2337,6 @@ class AbsorbingCardState extends State<AbsorbingCard>
     }
     unawaited(widget.player.clearNowPlayingIfIdle());
   }
-
   // ── Dynamic button builders (delegated) ─────────────────────
 
   CardActionDelegate _makeActions() => CardActionDelegate(
@@ -3293,6 +2345,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     item: widget.item,
     itemId: _itemId,
     episodeId: _episodeId,
+    libraryId: _resolveLibraryId(),
     isPodcastEpisode: _isPodcastEpisode,
     title: _title,
     author: _author,
@@ -3310,12 +2363,10 @@ class AbsorbingCardState extends State<AbsorbingCard>
     iconsOnly: _iconsOnly,
     moreInline: _moreInline,
     buttonOrder: _buttonOrder,
+    showChaptersAction: widget.presentation != AbsorbingCardPresentation.desktop,
     removeFromAbsorbing: _removeFromAbsorbing,
     onReorder: (newOrder, newCount) {
-      setState(() {
-        _buttonOrder = newOrder;
-        _buttonVisibleCount = newCount;
-      });
+      setState(() { _buttonOrder = newOrder; _buttonVisibleCount = newCount; });
       PlayerSettings.setCardButtonOrder(newOrder);
       PlayerSettings.setCardButtonVisibleCount(newCount);
     },
@@ -3328,11 +2379,279 @@ class AbsorbingCardState extends State<AbsorbingCard>
 
   int get _visibleButtonCount => _buttonVisibleCount;
 
-  List<Widget> _buildButtonGrid(Color accent, TextTheme tt) =>
-      _makeActions().buildButtonGrid(accent, tt);
+  List<Widget> _buildButtonGrid(
+    Color accent,
+    TextTheme tt, {
+    bool showAll = false,
+  }) => _makeActions().buildButtonGrid(accent, tt, showAll: showAll);
 
-  void _showMoreMenu(BuildContext context, Color accent, TextTheme tt) =>
-      _makeActions().showMoreMenu(accent, tt);
+  void _showMoreMenu(BuildContext context, Color accent, TextTheme tt) => _makeActions().showMoreMenu(accent, tt);
+
+}
+
+/// The card's insides, built from its state against whichever place they are
+/// in right now.
+class _CardBody extends StatelessWidget {
+  final AbsorbingCardState state;
+  const _CardBody(this.state);
+
+  @override
+  Widget build(BuildContext context) => state._buildBody(context);
+}
+
+/// How far the lifted card has grown, 0 at its slot to 1 at full screen.
+enum _CardSlot { stats, cover, scrubber, controls, buttons, edge }
+
+/// The card's column. As the card it is the times row on top, the cover in
+/// the middle of whatever height is left, and the controls at the bottom.
+/// Grown into the full player on a tall phone that left the cover floating
+/// between two empty gaps, so there the spare height is shared out instead:
+/// the times sit right on top of the cover and the gap above them and the
+/// three gaps under the cover each take an equal part.
+class _CardColumnLayout extends MultiChildLayoutDelegate {
+  final double grow;
+  /// The height the cover's area wants when the cover is as wide as it goes.
+  final double coverNeed;
+  final double gapAboveScrubber;
+  final double gapAboveControls;
+  final double gapAboveButtons;
+  /// Room between the times row and the cover's status line, which sat
+  /// right against each other in the full player.
+  final double gapBelowStats;
+  final double edgeInset;
+
+  /// How much bigger the buttons were drawn this time, and where to report
+  /// the heights that came out, so the card can work out how much bigger
+  /// they are allowed to be.
+  final double grownBy;
+  final void Function(double height, double others, double buttons, double grownBy)? onMeasured;
+
+  _CardColumnLayout({
+    required this.grow,
+    required this.coverNeed,
+    required this.gapAboveScrubber,
+    required this.gapAboveControls,
+    required this.gapAboveButtons,
+    required this.gapBelowStats,
+    required this.edgeInset,
+    this.grownBy = 1,
+    this.onMeasured,
+  });
+
+  @override
+  void performLayout(Size size) {
+    final row = BoxConstraints.tightFor(width: size.width);
+    final stats = layoutChild(_CardSlot.stats, row).height;
+    final scrubber = layoutChild(_CardSlot.scrubber, row).height;
+    final controls = layoutChild(_CardSlot.controls, row).height;
+    final buttons = layoutChild(_CardSlot.buttons, row).height;
+    final room = math.max(
+      0.0,
+      size.height -
+          stats -
+          scrubber -
+          controls -
+          buttons -
+          gapBelowStats -
+          gapAboveScrubber -
+          gapAboveControls -
+          gapAboveButtons,
+    );
+    final spare = math.max(0.0, room - coverNeed) * grow;
+    final share = spare / 4;
+    final cover = room - spare;
+    layoutChild(_CardSlot.cover, BoxConstraints.tightFor(width: size.width, height: cover));
+
+    var y = share;
+    positionChild(_CardSlot.stats, Offset(0, y));
+    if (hasChild(_CardSlot.edge)) {
+      layoutChild(_CardSlot.edge, BoxConstraints.tightFor(width: math.max(0.0, size.width - edgeInset * 2)));
+      positionChild(_CardSlot.edge, Offset(edgeInset, y));
+    }
+    y += stats + gapBelowStats;
+    positionChild(_CardSlot.cover, Offset(0, y));
+    y += cover + gapAboveScrubber + share;
+    positionChild(_CardSlot.scrubber, Offset(0, y));
+    y += scrubber + gapAboveControls + share;
+    positionChild(_CardSlot.controls, Offset(0, y));
+    y += controls + gapAboveButtons + share;
+    positionChild(_CardSlot.buttons, Offset(0, y));
+
+    onMeasured?.call(
+      size.height,
+      stats + scrubber + coverNeed + gapBelowStats + gapAboveScrubber + gapAboveControls + gapAboveButtons,
+      controls + buttons,
+      grownBy,
+    );
+  }
+
+  @override
+  bool shouldRelayout(_CardColumnLayout old) =>
+      old.grow != grow ||
+      old.coverNeed != coverNeed ||
+      old.gapAboveScrubber != gapAboveScrubber ||
+      old.gapAboveControls != gapAboveControls ||
+      old.gapAboveButtons != gapAboveButtons ||
+      old.gapBelowStats != gapBelowStats ||
+      old.grownBy != grownBy ||
+      old.edgeInset != edgeInset;
+}
+
+class _CardLift extends InheritedWidget {
+  final double t;
+  const _CardLift({required this.t, required super.child});
+
+  static double? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_CardLift>()?.t;
+
+  @override
+  bool updateShouldNotify(_CardLift old) => old.t != t;
+}
+
+/// Lays the lifted card out at its size [shownAt] of the way between its
+/// slot and the whole screen. It is really laid out at that size, so it is
+/// the card at the start and the full player at the end, with no step.
+class _CardLiftHost extends StatelessWidget {
+  final Animation<double> progress;
+  final double Function(double value) shownAt;
+  final Rect Function() from;
+  final Widget child;
+
+  const _CardLiftHost({
+    required this.progress,
+    required this.shownAt,
+    required this.from,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: progress,
+      child: child,
+      builder: (context, child) {
+        final t = shownAt(progress.value.clamp(0.0, 1.0));
+        final shape = Rect.lerp(from(), Offset.zero & MediaQuery.sizeOf(context), t)!;
+        if (shape.width <= 0 || shape.height <= 0) return const SizedBox.shrink();
+        return Stack(children: [
+          Positioned.fromRect(
+            rect: shape,
+            // Lifted out of its page, it needs a Material of its own, or text
+            // falls back to Flutter's yellow double-underlined warning look.
+            child: Material(type: MaterialType.transparency, child: _CardLift(t: t, child: child!)),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+/// The full player: the card, lifted and grown to fill the screen. Back or a
+/// drag down shrinks it into its slot again.
+class _CardLiftRoute extends PageRoute<void> {
+  final AbsorbingCardState card;
+
+  /// Already fully grown when pushed, by a drag in the overlay.
+  final bool openedByDrag;
+
+  _CardLiftRoute({required this.card, required this.openedByDrag});
+
+  bool _dragging = false;
+  // Follows the finger one to one while it drags and through the settle that
+  // follows, so letting go never changes the size it was at.
+  bool _linear = false;
+  bool _closed = false;
+
+  @override Color? get barrierColor => null;
+  @override String? get barrierLabel => null;
+  @override bool get maintainState => true;
+  @override bool get opaque => true;
+
+  @override
+  Duration get transitionDuration => openedByDrag ? Duration.zero : const Duration(milliseconds: 420);
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
+
+  bool get closeDragging => _dragging;
+  double get openAmount => controller?.value ?? 1;
+
+  @override
+  void install() {
+    super.install();
+    // Back in its slot the moment the shrink ends, in the same frame the
+    // route goes, so it is never nowhere.
+    animation!.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed) _close();
+    });
+  }
+
+  void _close() {
+    if (_closed) return;
+    _closed = true;
+    card._endLift();
+  }
+
+  @override
+  void dispose() {
+    _close();
+    super.dispose();
+  }
+
+  void startCloseDrag() {
+    if (_dragging || !isCurrent || controller == null) return;
+    _dragging = true;
+    _linear = true;
+    navigator?.didStartUserGesture();
+  }
+
+  void dragCloseTo(double closed) {
+    if (!_dragging) return;
+    // Exactly 0 would count as closed and take the route away mid-drag.
+    controller!.value = (1 - closed).clamp(0.001, 1.0);
+  }
+
+  /// The finger let go. Closing, it glides the rest of the way and slows as
+  /// it reaches the slot; the caller then pops the route, with nothing left
+  /// to move.
+  Future<void> endCloseDrag({required bool close}) async {
+    if (!_dragging) return;
+    _dragging = false;
+    navigator?.didStopUserGesture();
+    final c = controller!;
+    if (close) {
+      await c
+          .animateBack(0.0005, duration: const Duration(milliseconds: 300) * c.value, curve: Curves.easeOutCubic)
+          .orCancel
+          .catchError((_) {});
+      return;
+    }
+    c.animateTo(1.0, duration: const Duration(milliseconds: 280) * (1 - c.value), curve: Curves.easeOutCubic);
+  }
+
+  double _shownAt(double v) {
+    if (_linear) {
+      if (animation?.isCompleted ?? false) _linear = _dragging;
+      return v;
+    }
+    // Growing eases in and out; shrinking goes quickly at first and slows as
+    // it reaches the slot, so it sits down in place.
+    return animation?.status == AnimationStatus.reverse
+        ? Curves.easeInCubic.transform(v)
+        : Curves.easeInOutCubicEmphasized.transform(v);
+  }
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
+      _CardLiftHost(
+        progress: animation,
+        shownAt: _shownAt,
+        from: card._slotRect,
+        child: card._liftedBody(),
+      );
+
+  @override
+  Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
+      child;
 }
 
 /// A snapshot of the removed card. It drops out of the stack (slide, tilt,
@@ -3478,128 +2797,3 @@ class _CardDismissSnapshotState extends State<CardDismissSnapshot>
 }
 
 /// How far the lifted card has grown: 0 in its slot, 1 at the whole screen.
-class _CardLift extends InheritedWidget {
-  final double t;
-  const _CardLift({required this.t, required super.child});
-
-  static double? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_CardLift>()?.t;
-
-  @override
-  bool updateShouldNotify(_CardLift old) => old.t != t;
-}
-
-/// Lays the lifted card out at the size it has reached between its slot and
-/// the whole screen. It is really laid out at that size, so it is the card at
-/// the start and the full player at the end, with no step in between - the
-/// cover gets bigger, the rows spread out and the buttons travel down.
-class _CardLiftHost extends StatelessWidget {
-  final Animation<double> progress;
-  final AbsorbingCardState card;
-
-  const _CardLiftHost({required this.progress, required this.card});
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      // The tick carries whatever would have rebuilt the card in its slot.
-      animation: Listenable.merge([progress, card._liftTick]),
-      builder: (context, _) {
-        final v = progress.value.clamp(0.0, 1.0);
-        // Growing eases in and out; shrinking moves quickly at first and
-        // slows as it sits down in the slot.
-        final t = progress.status == AnimationStatus.reverse
-            ? Curves.easeInCubic.transform(v)
-            : Curves.easeInOutCubicEmphasized.transform(v);
-        final full = Offset.zero & MediaQuery.sizeOf(context);
-        final from = card._liftFrom ?? full;
-        final shape = Rect.lerp(from, full, t)!;
-        if (shape.width <= 0 || shape.height <= 0) {
-          return const SizedBox.shrink();
-        }
-        return Stack(
-          children: [
-            Positioned.fromRect(
-              rect: shape,
-              // Lifted out of its page it needs a Material of its own, or text
-              // falls back to Flutter's yellow double-underlined warning look.
-              child: Material(
-                type: MaterialType.transparency,
-                child: _CardLift(
-                  t: t,
-                  // Nothing on the first frame: the card is still in its
-                  // slot then, and taking the element while the slot also
-                  // builds it is the one thing a GlobalKey cannot do. From the
-                  // second frame this is the slot's own body, moved over.
-                  child: card._liftReady
-                      ? KeyedSubtree(
-                          key: card._bodyKey,
-                          child: Builder(builder: card._buildBody),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-/// The full player: the card, lifted and grown to fill the screen. Back, or a
-/// drag down, shrinks it back into its slot.
-class _CardLiftRoute extends PageRoute<void> {
-  final AbsorbingCardState card;
-
-  _CardLiftRoute({required this.card});
-
-  @override
-  Color? get barrierColor => null;
-  @override
-  String? get barrierLabel => null;
-  @override
-  bool get maintainState => true;
-  @override
-  bool get opaque => false;
-
-  @override
-  Duration get transitionDuration => const Duration(milliseconds: 420);
-  @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 300);
-
-  @override
-  void install() {
-    super.install();
-    animation!.addStatusListener((status) {
-      // Back in its slot at the end of the shrink, in the same frame the route
-      // goes: the body element returns to the slot, so the close never leaves
-      // an empty card behind.
-      if (status == AnimationStatus.dismissed) card._endLift();
-    });
-  }
-
-  @override
-  void dispose() {
-    // Safety net for a route taken away without the dismiss animation (the
-    // page being popped while grown, say): the slot takes the body back on the
-    // next frame instead of staying empty for good.
-    WidgetsBinding.instance.addPostFrameCallback((_) => card._endLift());
-    super.dispose();
-  }
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) => _CardLiftHost(progress: animation, card: card);
-
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) => child;
-}

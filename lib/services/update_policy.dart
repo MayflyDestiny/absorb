@@ -88,8 +88,12 @@ String androidUpdatePackageLabel(UpdateReleaseAsset asset) {
     }
   }
 
+  // Tolerant on purpose: the flavor infix sits between the build number and
+  // the package kind, but old assets put -pre there (fdroid prereleases) and
+  // new ones carry -gms, while -pre also trails the package kind. The
+  // "all-universal" spelling only ever precedes "universal", so list it first.
   final build = RegExp(
-    r'-(\d+)(?:-fdroid)?-(?:universal|all|armeabi-v7a|armv7|arm64-v8a|aarch64|x86_64|amd64)(?:-pre)?\.apk$',
+    r'-(\d+)(?:-pre)?(?:-fdroid|-gms)?-(?:all-universal|universal|all|armeabi-v7a|armv7|arm64-v8a|aarch64|x86_64|amd64)(?:-pre)?\.apk$',
     caseSensitive: false,
   ).firstMatch(asset.name)?.group(1);
   return build == null

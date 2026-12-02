@@ -1091,7 +1091,6 @@ class _UpcomingReleasesScreenState extends State<UpcomingReleasesScreen> {
           child: Row(children: [
             Text(l.upcomingReleasesSelectedCount(_selectedAsins.length),
               style: tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-======
             // The actions wrap onto a second line on a narrow phone.
             Expanded(
               child: _bulkBusy

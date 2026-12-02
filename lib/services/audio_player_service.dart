@@ -1950,6 +1950,21 @@ class AudioPlayerService extends ChangeNotifier {
   /// so the native widget core can keep playing if Flutter dies.
   List<String> _activeStreamUrls = const [];
   Map<String, String> _activeStreamHeaders = const {};
+
+  /// Play method (0 = direct play, 1 = transcode, 2 = HLS) the active source
+  /// was built with. Kept so a later rebuild of the same book can address the
+  /// same session the same way: the tokenless `/public/session/<id>/track/<n>`
+  /// form only exists for direct play.
+  int? _activePlayMethod;
+
+  /// True when the active source's URLs carry a `?token=` that a rotation will
+  /// kill. Precomputed in [_captureStreamUrls] for the position tick.
+  bool _activeSourceTokened = false;
+
+  /// True when [_lastSourceTracks] is in the server's own order (index column
+  /// 1..N), i.e. when `/public/session/<id>/track/<n>` addresses the same file
+  /// the timeline thinks it does. Set by [_buildTrackOffsets].
+  bool _sourceTracksServerOrdered = false;
   List<String> get activeStreamUrls => _activeStreamUrls;
   Map<String, String> get activeStreamHeaders => _activeStreamHeaders;
   bool _isOfflineMode = false;
@@ -2898,6 +2913,15 @@ class AudioPlayerService extends ChangeNotifier {
     _handler?.updateChaptersQueue(chapters);
     notifyListeners();
     return true;
+  }
+
+  /// Replaces the chapter list in place (an item refresh that added chapters
+  /// server-side while the book is loaded). Upstream's card calls this; the
+  /// queue hand-off is the same one our own chapter loads use.
+  void updateChapters(List<dynamic> chapters) {
+    _chapters = chapters;
+    _handler?.updateChaptersQueue(chapters);
+    notifyListeners();
   }
 
   bool get hasBook => _currentItemId != null;
@@ -3895,6 +3919,20 @@ class AudioPlayerService extends ChangeNotifier {
       for (final t in audioTracks)
         ((t as Map<String, dynamic>)['duration'] as num?)?.toDouble() ?? 0,
     ];
+    // Whether this list is in the SERVER's own order, which is what
+    // `/public/session/<id>/track/<n>` addresses. The index column running
+    // 1..N in order proves it; a locally sorted or partial list does not, and
+    // swapping such a source onto a new session's positional URLs would play
+    // the wrong file for every chapter. Computed here because this is the one
+    // place every source build passes through (and it is already O(n)).
+    _sourceTracksServerOrdered = true;
+    for (var i = 0; i < audioTracks.length; i++) {
+      final t = audioTracks[i] as Map<String, dynamic>;
+      if (((t['index'] as num?)?.toInt() ?? -1) != i + 1) {
+        _sourceTracksServerOrdered = false;
+        break;
+      }
+    }
     if (absoluteStarts != null && absoluteStarts.length == audioTracks.length) {
       _trackStartOffsets = [...absoluteStarts];
     } else {
@@ -4039,6 +4077,10 @@ class AudioPlayerService extends ChangeNotifier {
     }
     _activeStreamUrls = urls;
     _activeStreamHeaders = Map<String, String>.from(api.playbackSessionHeaders);
+    _activePlayMethod = playMethod;
+    // Read by the position tick, so it is computed once per capture instead of
+    // scanning a few thousand URLs five times a second.
+    _activeSourceTokened = urls.any((u) => u.contains('token='));
     // Every URL here was just minted on the current token, so a re-sign armed
     // by an earlier rotation is moot.
     _currentFileNeedsRemint = false;
@@ -6122,9 +6164,21 @@ class AudioPlayerService extends ChangeNotifier {
       // server session: its index fields are the server's own order. This
       // avoids both the seek-time source rebuild and token expiry without
       // downloading the full /play body again.
+      //
+      // The capability answer decides between a credential-free start and one
+      // that has to be re-signed every hour of listening (0.18-0.72s of
+      // silence each time, measured). A server whose version was never seen
+      // this install would otherwise be guessed as "too old" forever, so ask
+      // /status once - it needs no auth and returns ~200 bytes.
       var tokenlessCacheHandled = false;
       if (cachedSession != null &&
           cacheSource == 'cached-session' &&
+          _canUseCachedTokenless(cachedSession)) {
+        await api.ensureServerVersionKnown();
+      }
+      if (cachedSession != null &&
+          cacheSource == 'cached-session' &&
+          api.supportsPublicSessionTracks &&
           _canUseCachedTokenless(cachedSession) &&
           !_offline &&
           !_manualOffline &&
@@ -6853,6 +6907,7 @@ class AudioPlayerService extends ChangeNotifier {
     _playbackSessionId = null;
     _activeStreamUrls = const [];
     _activeStreamHeaders = const {};
+    _activeSourceTokened = false;
     _lastServerSync = DateTime.now();
     _lastAccrual = _lastServerSync;
     _lastAccrualPos = null;
@@ -8057,18 +8112,41 @@ class AudioPlayerService extends ChangeNotifier {
 
   /// Open a playback session and read only its id, so the cached server-side
   /// audioTracks can be addressed tokenlessly without downloading /play.
-  /// Only a cache saved from a full server session carries the server's own
-/// track indexes; a manifest/item-derived cache uses local list positions.
-  /// Mixing those with a new presence session is exactly how a chapter gains
-  /// a one-track offset.
+  ///
+  /// The cached list has to be in the SERVER's order: `/public/session/<id>/
+  /// track/<n>` is 1-based over the session's own track order, while both the
+  /// playback timeline and the chapter mapping are built from LIST order.
+  /// A cache saved from a full server session records that in `serverOrder`;
+  /// caches written before that flag existed can prove the same thing from the
+  /// `index` column itself (1..N, in order) - which is the number the URL
+  /// builder puts in the path anyway. A list re-sorted locally (by filename,
+  /// say) fails that check and stays on tokened URLs, because addressing a new
+  /// session by a stranger's index is exactly how a chapter gains a one-track
+  /// offset ("the card says 183, the audio is 182").
   bool _canUseCachedTokenless(Map<String, dynamic> cached) {
-    if (cached['serverOrder'] != true) return false;
-    if ((cached['playMethod'] as num?)?.toInt() != 0) return false;
+    final playMethod = (cached['playMethod'] as num?)?.toInt();
+    if (playMethod != null && playMethod != 0) return false;
     final tracks = cached['audioTracks'] as List<dynamic>?;
     if (tracks == null || tracks.isEmpty) return false;
-    for (final raw in tracks) {
+    if (playMethod == null) {
+      // Caches written before the method was recorded: per-file contentUrls are
+      // direct play, which is all `/public/session/<id>/track/<n>` needs. A
+      // transcode cache holds one manifest URL and fails this test.
+      final first = tracks.first;
+      if (first is! Map<String, dynamic>) return false;
+      if (!(first['contentUrl'] as String? ?? '').contains('/file/')) {
+        return false;
+      }
+    }
+    final serverOrder = cached['serverOrder'] == true;
+    for (var i = 0; i < tracks.length; i++) {
+      final raw = tracks[i];
       if (raw is! Map<String, dynamic>) return false;
-      if (raw['index'] is! num) return false;
+      final index = (raw['index'] as num?)?.toInt();
+      if (index == null) return false;
+      // Old caches carry no flag: an index column running 1..N in order IS the
+      // server's order, so the same mapping is safe.
+      if (!serverOrder && index != i + 1) return false;
     }
     return true;
   }
@@ -10181,6 +10259,14 @@ class AudioPlayerService extends ChangeNotifier {
   Map<String, dynamic>? _pendingSessionUpgrade;
   int _pendingUpgradeGeneration = -1;
 
+  // One-shot per playback generation: a start that landed on tokened URLs
+  // swaps onto the credential-free public session URLs shortly after it begins
+  // playing, instead of waiting for the hourly token rotation to force the same
+  // rebuild mid-sentence. [_earlySwapPending] keeps the position tick from
+  // queueing the same timer on every event.
+  int _earlySwapGeneration = -1;
+  bool _earlySwapPending = false;
+
   /// A token rotation re-mints the children AHEAD of the playing one in place,
   /// but the playing one cannot be replaced without rebuilding the source, so
   /// it keeps the token that just died. Its remaining byte ranges would then
@@ -10367,12 +10453,111 @@ class AudioPlayerService extends ChangeNotifier {
     final idx = _currentTrackIndex;
     if (idx < 0 || idx >= _activeStreamUrls.length) return;
     if (!_activeStreamUrls[idx].contains('token=')) return;
+    // A file whose bytes are already all here never asks for another range, so
+    // the dead token can't 401 and the rebuild would buy a gap for nothing.
+    // Checked here as well as in [_maybeRemintBeforeBufferEnds] because the
+    // seek path rebuilds on the flag alone.
+    final player = _player;
+    if (player != null) {
+      final total = player.duration;
+      if (total != null &&
+          player.bufferedPosition >= total - const Duration(seconds: 1)) {
+        _currentFileNeedsRemint = false;
+        return;
+      }
+    }
     _currentFileNeedsRemint = true;
     _remintGeneration = _playbackGeneration;
     debugPrint(
       '[StreamUpgrade] Playing file still carries the old token - '
       'will re-sign it before its buffer runs out',
     );
+  }
+
+  /// The session a tokenless swap would use: the one already open for this
+  /// playback, addressed by `/public/session/<id>/track/<n>`. Null whenever the
+  /// swap would merely re-bake a token (no session id, old server, transcode
+  /// session) or when there is nothing left to swap away from.
+  ///
+  /// Verified against a 2.38.0 server: those URLs answer a plain GET with 206
+  /// and `audio/mpeg` with NO credential at all, so a rotation can never strand
+  /// the playing file.
+  Map<String, dynamic>? _tokenlessSwapDescriptor() {
+    final api = _api;
+    final sessionId = _playbackSessionId;
+    final tracks = _lastSourceTracks;
+    if (api == null || sessionId == null || tracks == null || tracks.isEmpty) {
+      return null;
+    }
+    if (!api.supportsPublicSessionTracks) return null;
+    // Only a per-file direct-play session has `/track/<n>` addresses. A
+    // transcode session is one HLS manifest whose child playlist is already
+    // positional, and pointing the player at a track that does not exist fails
+    // the load after the old source is gone. An explicit non-zero play method
+    // settles it; otherwise the track list itself has to look per-file. (The
+    // cached fast-start knows it started tokened but not the method, so this
+    // second test is what lets that start upgrade at all.)
+    if (_activePlayMethod != null && _activePlayMethod != 0) return null;
+    // The swap addresses the new session positionally, so the list it replaces
+    // must be in the same order (or every chapter after this one plays its
+    // neighbour's file).
+    if (!_sourceTracksServerOrdered) return null;
+    if (tracks.length < 2) return null;
+    final first = tracks.first;
+    if (first is! Map<String, dynamic>) return null;
+    if (!(first['contentUrl'] as String? ?? '').contains('/file/')) return null;
+    if (_localSessionMode || _isOfflineMode || _knownOffline || _manualOffline) {
+      return null;
+    }
+    if (ChromecastService().isCasting) return null;
+    if (_activeStreamUrls.isEmpty || !_activeSourceTokened) return null;
+    return {'id': sessionId, 'audioTracks': tracks, 'playMethod': 0};
+  }
+
+  /// Rebuild the playing source onto tokenless session URLs through the same
+  /// pause/seek swap path the background session refresh uses. Returns true
+  /// when the swap landed; the caller then owns no further re-signing.
+  Future<bool> _swapToTokenlessNow({required bool resumeAfter}) async {
+    final session = _tokenlessSwapDescriptor();
+    if (session == null) return false;
+    _pendingSessionUpgrade = session;
+    _pendingUpgradeGeneration = _playbackGeneration;
+    return _applyPendingSessionUpgrade(resumeAfter: resumeAfter);
+  }
+
+  /// Move a tokened start onto tokenless URLs two seconds in, while the listener
+  /// has only just pressed play. Called from the position tick, which is the one
+  /// place every playback path (cached, full session, resume, queue advance)
+  /// passes through. One shot per generation: a failed swap leaves the old
+  /// source playing and the rotation's own re-sign as the fallback.
+  void _maybeScheduleEarlyTokenlessSwap() {
+    if (_earlySwapPending) return;
+    if (_earlySwapGeneration == _playbackGeneration) return;
+    if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
+      return;
+    }
+    if (_tokenlessSwapDescriptor() == null) return;
+    _earlySwapPending = true;
+    final generation = _playbackGeneration;
+    unawaited(Future<void>.delayed(const Duration(seconds: 2), () async {
+      _earlySwapPending = false;
+      if (_playbackGeneration != generation) return;
+      // A start or a retry that began in the meantime gets its own chance on a
+      // later tick; stamping the generation here would swallow it.
+      if (_isLoadingNewItem || _retryInProgress) return;
+      if (_tokenlessSwapDescriptor() == null) {
+        _earlySwapGeneration = generation;
+        return;
+      }
+      _earlySwapGeneration = generation;
+      final resume = _player?.playing == true;
+      if (await _swapToTokenlessNow(resumeAfter: resume)) {
+        debugPrint(
+          '[StreamUpgrade] Early tokenless swap landed - later rotations have '
+          'nothing to re-sign',
+        );
+      }
+    }));
   }
 
   void _maybeUpgradeTokenless() {
@@ -10502,6 +10687,26 @@ class AudioPlayerService extends ChangeNotifier {
     final left = buffered - player.position;
     final speed = player.speed > 0 ? player.speed : 1.0;
     if (left.inMilliseconds / speed > _remintLeadIn.inMilliseconds) return;
+    // A rebuild is about to punch a hole whichever way it goes, so prefer the
+    // one that ends the problem instead of repeating every hour: tokenless
+    // session URLs carry no credential, so nothing after this needs re-signing.
+    if (_earlySwapGeneration != _playbackGeneration &&
+        _tokenlessSwapDescriptor() != null) {
+      _earlySwapGeneration = _playbackGeneration;
+      unawaited(() async {
+        if (await _swapToTokenlessNow(resumeAfter: true)) return;
+        // The swap left the source alone: fall back to the re-sign it was
+        // standing in for. After the swap's "source already replaced" failure
+        // the player is idle and the stream-retry path owns the recovery.
+        final p = _player;
+        if (_currentFileNeedsRemint &&
+            p != null &&
+            p.processingState != ProcessingState.idle) {
+          await _remintCurrentFile();
+        }
+      }());
+      return;
+    }
     unawaited(_remintCurrentFile());
   }
 
@@ -10958,6 +11163,10 @@ class AudioPlayerService extends ChangeNotifier {
         // pause or a chapter boundary re-signs it for free; if neither comes
         // first, this is the last moment before its next range request 401s.
         if (_currentFileNeedsRemint) _maybeRemintBeforeBufferEnds();
+        // A source still carrying a token will need exactly that re-sign on the
+        // next hourly rotation. Get off it once, now that playback has settled,
+        // while a 0.2-0.7s rebuild is inaudible instead of mid-chapter.
+        _maybeScheduleEarlyTokenlessSwap();
         // Convert track-relative position to absolute book position
         final absolutePos = position; // uses the getter which adds track offset
         final sec = absolutePos.inSeconds;

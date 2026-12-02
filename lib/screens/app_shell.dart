@@ -32,6 +32,10 @@ import '../main.dart'
         applyOrientationLock,
         applyEinkModeTheme;
 import '../services/scoped_prefs.dart';
+import '../services/native_tab_bar.dart';
+import '../widgets/expressive.dart';
+import '../widgets/expressive_floating_nav.dart';
+import '../widgets/glass_look.dart' show glassLook;
 import 'dart:convert';
 import 'admin_screen.dart';
 import 'admin_api_keys_screen.dart';
@@ -222,7 +226,10 @@ class _AppShellState extends State<AppShell>
     vsync: this,
     duration: const Duration(milliseconds: 250),
     value: 1.0,
-  );
+  // A page's own floating controls follow the pill, so they move together.
+  )..addListener(
+      () => NativeTabBar.pillReveal.value = _navBarAnimController.value,
+    );
   VoidCallback? _navBarListener;
 
   // Lazily build tabs so startup on Absorbing does not initialize Home/Library
@@ -640,7 +647,15 @@ class _AppShellState extends State<AppShell>
     final currentId = _player.currentItemId;
     if (currentId != null) {
       ids.add(currentId);
-      final url = lib.getCoverUrl(currentId, width: 1200);
+      // 卡片从第一帧起就把封面 URL 的 ts 钉在货架 item 自己的 updatedAt 上
+      //（absorbing_card._buildBody）；这里的预热必须带同一个 ts，否则落盘的
+      // 磁盘缓存键卡片永远不会读，等于白预热。
+      final shelfTs = (lib.absorbingItemCache[currentId]?['updatedAt']
+                  as num?)
+              ?.toInt() ??
+          lib.itemUpdatedAt(currentId);
+      final url =
+          lib.getCoverUrl(currentId, width: 1200, updatedAt: shelfTs);
       if (url != null && !url.startsWith('/')) {
         unawaited(
           precacheImage(
@@ -662,6 +677,7 @@ class _AppShellState extends State<AppShell>
       if (await PlayerSettings.getCardBackground() == 'blurred') {
         unawaited(_prewarmNowPlayingBlur(lib, currentId, url));
       }
+      debugPrint('[Cover] now-playing cover precache done $url');
     }
 
     // Absorbing items
@@ -1052,8 +1068,19 @@ class _AppShellState extends State<AppShell>
     }
   }
 
+  /// True while the bottom bar is the floating pill rather than the plain
+  /// one: Material 3 Expressive on, and not e-ink or the iOS glass look (both
+  /// keep the plain bar). The Scaffold and the bar itself have to agree, so
+  /// both read this.
+  bool get _pillNav =>
+      expressiveNotifier.value && !PlayerSettings.einkMode && !glassLook;
+
   @override
   Widget build(BuildContext context) {
+    // Pages read this while they build (their SafeArea and grid padding), so
+    // it has to be set before the body under the bar is laid out - not in
+    // [_buildBottomNav], which may run after the body.
+    NativeTabBar.floatingPill = _pillNav;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1088,23 +1115,18 @@ class _AppShellState extends State<AppShell>
       },
       child: Scaffold(
         resizeToAvoidBottomInset: false,
-        body: FadeTransition(
-          opacity: _fadeController,
-          // Pages see keyboard insets minus the nav bar (the full insets would
-          // make an inner Scaffold shrink one bar height too much and leave a
-          // black band above the keyboard). The scope is its own widget so a
-          // keyboard animation rebuilds only this wrapper, not the whole tab
-          // tree under it.
-          child: _PageInsetsScope(
-            child: IndexedStack(
-              index: _currentIndex,
-              children: List<Widget>.generate(
-                _pages.length,
-                (i) => _pages[i] ?? const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        ),
+        // The pill floats over the page, so the page has to run underneath it -
+        // otherwise the strip it sits in shows the plain background and reads
+        // as a bar behind the pill. The plain bar keeps taking its own space.
+        extendBody: _pillNav,
+        // In pill mode the scroll drives the pill directly (see [_onPageScroll]);
+        // the pages' own hide-the-bar drivers are not attached.
+        body: _pillNav
+            ? NotificationListener<ScrollNotification>(
+                onNotification: _onPageScroll,
+                child: _pageStack(),
+              )
+            : _pageStack(),
         // API 30+ 上 IME 是覆盖在 App 上的（adjustNothing），底栏留在原位自然
         // 被键盘遮住，不需要隐藏/重挂，避免收起键盘时弹一下。
         bottomNavigationBar: _buildBottomNav(context),
@@ -1112,7 +1134,66 @@ class _AppShellState extends State<AppShell>
     );
   }
 
+  Widget _pageStack() {
+    return FadeTransition(
+      opacity: _fadeController,
+      // Pages see keyboard insets minus the nav bar (the full insets would
+      // make an inner Scaffold shrink one bar height too much and leave a
+      // black band above the keyboard). The scope is its own widget so a
+      // keyboard animation rebuilds only this wrapper, not the whole tab
+      // tree under it.
+      child: _PageInsetsScope(
+        child: IndexedStack(
+          index: _currentIndex,
+          children: List<Widget>.generate(
+            _pages.length,
+            (i) => _pages[i] ?? const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // How far a page scrolls to take the pill from full to shrunk.
+  static const _pillScrollTravel = 90.0;
+
+  /// The floating pill follows the finger: it shrinks as a page is dragged
+  /// down and grows as it is dragged back, on whichever tab is showing. When
+  /// the scroll stops partway it finishes to whichever size is nearer.
+  bool _onPageScroll(ScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical || _currentIndex == 2) return false;
+    final c = _navBarAnimController;
+    if (n is OverscrollNotification) {
+      // Pulling down at the top of a page that has nothing left to scroll.
+      if (n.overscroll < 0) c.forward();
+    } else if (n is ScrollUpdateNotification) {
+      final delta = n.scrollDelta ?? 0;
+      // The bounce past the end of a list isn't a scroll back up.
+      final inside = n.metrics.pixels > n.metrics.minScrollExtent &&
+          n.metrics.pixels < n.metrics.maxScrollExtent;
+      if (delta != 0 && inside) {
+        c.value = (c.value - delta / _pillScrollTravel).clamp(0.0, 1.0);
+      }
+    } else if (n is ScrollEndNotification) {
+      if (c.value > 0 && c.value < 1) c.value >= 0.5 ? c.forward() : c.reverse();
+    }
+    return false;
+  }
+
   Widget _buildBottomNav(BuildContext context) {
+    // Read by the pages while they build (NativeTabBar.overPage), so it has to
+    // be set before the body under this bar is laid out.
+    NativeTabBar.floatingPill = _pillNav;
+    // The pill is a look, not a layout: it swaps in while the Material 3
+    // Expressive setting is on. Listening here keeps a settings toggle from
+    // needing a tab switch to take effect.
+    return ListenableBuilder(
+      listenable: Listenable.merge([expressiveNotifier, NativeTabBar.active]),
+      builder: (context, _) => _buildBottomNavBody(context),
+    );
+  }
+
+  Widget _buildBottomNavBody(BuildContext context) {
     // Determine the *correct* notifier for the active tab so we can detect
     // both "no listener" and "listener attached to the wrong tab" — the
     // second happens when LibraryProvider.notify() rebuilds AppShell mid-fade
@@ -1129,7 +1210,8 @@ class _AppShellState extends State<AppShell>
         _navBarListener != null &&
         correctNotifier != null &&
         !identical(_activeBarNotifier, correctNotifier);
-    final missingAttachment = isHomeOrLibrary && _navBarListener == null;
+    final missingAttachment =
+        isHomeOrLibrary && _navBarListener == null && !_pillNav;
 
     if (missingAttachment || wrongAttachment) {
       final scheduledIndex = _currentIndex;
@@ -1144,7 +1226,7 @@ class _AppShellState extends State<AppShell>
           });
         }
       });
-    } else if (!isHomeOrLibrary && _navBarListener != null) {
+    } else if ((!isHomeOrLibrary || _pillNav) && _navBarListener != null) {
       // Stale listener left over from a fade transition — detach and snap the
       // nav bar visible so it doesn't get hidden by the previous tab's notifier.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1178,6 +1260,47 @@ class _AppShellState extends State<AppShell>
     // 复用主题里的 indicatorColor：普通模式是 primary@25%，e-ink 是纯黑。
     final pillColor = NavigationBarTheme.of(context).indicatorColor ??
         cs.primary.withValues(alpha: 0.22);
+
+    // Material 3 Expressive floats the tabs as a pill. e-ink keeps the plain
+    // bar (the pill's elevation and translucency die on that screen), and so
+    // does the iOS glass look, which has its own bar.
+    if (_pillNav) {
+      // Upstream's pill: scrolling down shrinks it to a short row of icons
+      // instead of sliding it away, so the tabs stay in reach. The reveal value
+      // is the same one the plain bar animates its size with, so both looks
+      // back off by the same amount - one hides, this one shrinks.
+      return ExpressiveFloatingNav(
+        reveal: _navBarAnimController,
+        selectedIndex: selectedDest,
+        destinations: destinations,
+        compact: isPhoneLandscape,
+        onSelected: (slot) {
+          final page = _pageForDest(slot, podcastsShown);
+          // Re-tapping the active library-ish destination clears search.
+          if (page == 1 &&
+              _currentIndex == 1 &&
+              slot == selectedDest &&
+              _libraryKey.currentState?.isSearchActive == true) {
+            _libraryKey.currentState?.clearSearch();
+            return;
+          }
+          _syncTabLibrary(slot, podcastsShown);
+          _navigateTo(page);
+          if (page == 0 || page == 1 || page == 2 || page == 3) {
+            _refreshDataForTab(page);
+          }
+        },
+        onLongPress: (slot) {
+          // The bar's own handler maps a press x onto a slot; give it the
+          // centre of the slot the pill reported.
+          final count = destinations.length;
+          _onNavLongPress(
+            (slot + 0.5) * (mqSize.width / count),
+            count,
+          );
+        },
+      );
+    }
 
     return SizeTransition(
       sizeFactor: _navBarAnimController,

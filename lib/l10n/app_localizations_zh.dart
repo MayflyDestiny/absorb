@@ -5108,18 +5108,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get castToDevice => '投屏到设备';
 
   @override
-  String get settingsGroupCasting => 'Casting';
+  String get settingsGroupCasting => '投屏';
 
   @override
-  String get castThroughPhoneLabel => 'Cast through this phone';
+  String get castThroughPhoneLabel => '通过本手机投屏';
 
   @override
   String get castThroughPhoneSubtitle =>
-      'For a server your cast device can\'t reach on its own. The phone has to stay on the same Wi-Fi while casting';
+      '适用于投屏设备无法直接访问的服务器。投屏期间手机需保持在同一 Wi-Fi 网络';
 
   @override
-  String get castNarratedUnavailable =>
-      'A book narrated from its ebook can\'t be cast';
+  String get castNarratedUnavailable => '由电子书朗读的图书无法投屏';
 
   @override
   String get searchingForCastDevices => '正在搜索投屏设备...';
@@ -9324,8 +9323,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chaptersUpdated => '章节已更新';
 
   @override
-  String get chapterReadAlongOnly =>
-      'This book\'s chapters come from its read along ebook and can\'t be edited';
+  String get chapterReadAlongOnly => '本书的章节来自伴读电子书，无法编辑';
 
   @override
   String get ok => '确定';
@@ -15990,7 +15988,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tvSortAuthor => '作者';
 
   @override
-  String get tvSortListened => 'Recently listened';
+  String get tvSortListened => '最近收听';
 
   @override
   String get tvNothingHere => '空空如也';
@@ -16300,108 +16298,103 @@ class AppLocalizationsZh extends AppLocalizations {
   String get iconColorsSubtitle => '使用应用强调色显示统计和设置中的图标。';
 
   @override
-  String get bookDockJoinTitle => 'New book or one you have?';
+  String get bookDockJoinTitle => '新建图书还是加入已有图书？';
 
   @override
-  String get bookDockJoinHint =>
-      'Adding to a book you have puts this file in that book\'s folder as another format.';
+  String get bookDockJoinHint => '加入已有图书时，此文件会作为另一种格式放入该图书的文件夹。';
 
   @override
-  String get bookDockJoinNewBook => 'Add as a new book';
+  String get bookDockJoinNewBook => '添加为新图书';
 
   @override
-  String get bookDockJoinSameIsbn => 'Same ISBN';
+  String get bookDockJoinSameIsbn => '相同 ISBN';
 
   @override
-  String get bookDockJoinSameTitle => 'Same title and author';
+  String get bookDockJoinSameTitle => '书名与作者相同';
 
   @override
-  String get bookDockJoinLooksSame => 'Looks like the same book';
+  String get bookDockJoinLooksSame => '看起来是同一本书';
 
   @override
   String bookDockJoinSearch(String library) {
-    return 'Search $library';
+    return '搜索 $library';
   }
 
   @override
-  String get bookDockJoinSearchFailed => 'Couldn\'t search this library';
+  String get bookDockJoinSearchFailed => '无法搜索此媒体库';
 
   @override
-  String get bookDockJoinNoMatch => 'No books match';
+  String get bookDockJoinNoMatch => '没有匹配的图书';
 
   @override
   String bookDockJoined(String title) {
-    return 'Added to $title as another format';
+    return '已作为另一种格式添加到 $title';
   }
 
   @override
-  String get breqHoldForReview => 'Hold for review';
+  String get breqHoldForReview => '保留待审核';
 
   @override
-  String get breqHoldForReviewHint =>
-      'Wait for you to check it instead of going straight to the library';
+  String get breqHoldForReviewHint => '先等待你检查，而不是直接加入媒体库';
 
   @override
-  String get breqGrabbedHeld => 'Download started. It will wait for your check';
+  String get breqGrabbedHeld => '下载已开始。它会等待你检查';
 
   @override
-  String get boSettingsSaved => 'Settings saved';
+  String get boSettingsSaved => '设置已保存';
 
   @override
-  String get boDestinationNone => 'None';
+  String get boDestinationNone => '无';
 
   @override
-  String get boDestinationPick => 'Pick a library';
+  String get boDestinationPick => '选择媒体库';
 
   @override
-  String get boReqSettingsTitle => 'Request settings';
+  String get boReqSettingsTitle => '请求设置';
 
   @override
-  String get boReqSettingsSubtitle =>
-      'Downloading, checking and where requests go';
+  String get boReqSettingsSubtitle => '下载、检查以及请求的去向';
 
   @override
-  String get boReqAutoSection => 'Downloading without asking';
+  String get boReqAutoSection => '自动下载';
 
   @override
-  String get boReqAutoGrab => 'Download without asking';
+  String get boReqAutoGrab => '无需询问即下载';
 
   @override
-  String get boReqAutoGrabHint =>
-      'An approved request goes to the best release BookOrbit finds, with nobody picking it';
+  String get boReqAutoGrabHint => '请求获批后，BookOrbit 会直接选用它找到的最佳资源，无需人工挑选';
 
   @override
   String boReqAutoGrabScore(int score) {
-    return 'Lowest score to download: $score';
+    return '自动下载的最低评分：$score';
   }
 
   @override
-  String get boReqAutoRetry => 'Try the next release when one fails';
+  String get boReqAutoRetry => '某个资源失败时尝试下一个';
 
   @override
   String boReqAttempts(int count) {
-    return 'Tries for each request: $count';
+    return '每个请求的尝试次数：$count';
   }
 
   @override
-  String get boReqSearchSection => 'Looking again';
+  String get boReqSearchSection => '重新查找';
 
   @override
-  String get boReqAutoSearch => 'Keep looking when nothing is found';
+  String get boReqAutoSearch => '找不到时继续查找';
 
   @override
-  String get boReqAutoSearchHint =>
-      'Only does anything with Download without asking turned on';
+  String get boReqAutoSearchHint => '仅在开启「无需询问即下载」时生效';
 
   @override
   String boReqSearchInterval(int hours) {
     String _temp0 = intl.Intl.pluralLogic(
       hours,
       locale: localeName,
-      other: '$hours hours',
-      one: 'hour',
+      other: '每 $hours 小时查找一次',
+      one: '每小时查找一次',
     );
-    return 'Look again every $_temp0';
+    return '$_temp0';
   }
 
   @override
@@ -16409,159 +16402,150 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       days,
       locale: localeName,
-      other: '$days days',
-      one: '1 day',
+      other: '$days 天后停止查找',
+      one: '1 天后停止查找',
     );
-    return 'Stop looking after $_temp0';
+    return '$_temp0';
   }
 
   @override
-  String get boReqVerifySection => 'Checking a download';
+  String get boReqVerifySection => '检查下载';
 
   @override
-  String get boReqVerify => 'Check downloads against the request';
+  String get boReqVerify => '对照请求检查下载';
 
   @override
-  String get boReqVerifyHint =>
-      'A poor match waits in Book Dock instead of going to the library';
+  String get boReqVerifyHint => '匹配不佳的下载会留在图书坞中，而不会直接加入媒体库';
 
   @override
   String boReqVerifyThreshold(int percent) {
-    return 'Match needed to add it: $percent%';
+    return '入库所需的匹配度：$percent%';
   }
 
   @override
-  String get boReqFormatsSection => 'A download with several formats';
+  String get boReqFormatsSection => '包含多种格式的下载';
 
   @override
-  String get boReqFormatsAll => 'Keep every format';
+  String get boReqFormatsAll => '保留所有格式';
 
   @override
-  String get boReqFormatsPreferred => 'Keep only the preferred format';
+  String get boReqFormatsPreferred => '仅保留首选格式';
 
   @override
-  String get boReqDestSection => 'Where requests go';
+  String get boReqDestSection => '请求的去向';
 
   @override
-  String get boReqDestHint => 'Used when nobody picks a library for a request';
+  String get boReqDestHint => '在没有人手动为请求选择媒体库时使用';
 
   @override
-  String get boReqDestEbooks => 'E-books';
+  String get boReqDestEbooks => '电子书';
 
   @override
-  String get boReqDestAudiobooks => 'Audiobooks';
+  String get boReqDestAudiobooks => '有声书';
 
   @override
-  String get boReqProfilesNote =>
-      'Release profiles are set on the BookOrbit web page.';
+  String get boReqProfilesNote => '资源配置需在 BookOrbit 网页端进行。';
 
   @override
-  String get boDockSettingsTitle => 'Book Dock settings';
+  String get boDockSettingsTitle => '图书坞设置';
 
   @override
-  String get boDockSettingsSubtitle =>
-      'What happens to a file when it lands in Book Dock';
+  String get boDockSettingsSubtitle => '文件进入图书坞后的处理方式';
 
   @override
-  String get boDockPaused => 'Pause Book Dock';
+  String get boDockPaused => '暂停图书坞';
 
   @override
-  String get boDockPausedHint =>
-      'Stops taking in and adding files until you turn this off';
+  String get boDockPausedHint => '关闭前将停止接收和添加文件';
 
   @override
-  String get boDockFolder => 'Folder on the server';
+  String get boDockFolder => '服务器上的文件夹';
 
   @override
-  String get boDockLookUp => 'Look up details online';
+  String get boDockLookUp => '在线查找详情';
 
   @override
-  String get boDockLookUpHint =>
-      'Searches for a file\'s details when it arrives';
+  String get boDockLookUpHint => '文件到达时自动搜索其详情';
 
   @override
-  String get boDockAutoSection => 'Adding to a library without asking';
+  String get boDockAutoSection => '自动入库';
 
   @override
-  String get boDockAutoFile => 'Add good matches without asking';
+  String get boDockAutoFile => '无需询问即添加匹配良好的文件';
 
   @override
-  String get boDockAutoFileHint =>
-      'Off, every file waits in Book Dock until you add it';
+  String get boDockAutoFileHint => '关闭时，所有文件都会在图书坞中等待你手动添加';
 
   @override
   String boDockAutoThreshold(int percent) {
-    return 'Match needed: $percent%';
+    return '所需匹配度：$percent%';
   }
 
   @override
-  String get boDockAutoLibrary => 'Library for files with no destination';
+  String get boDockAutoLibrary => '未指定目标时的媒体库';
 
   @override
-  String get boDockAutoLibraryNone => 'None, they wait for you';
+  String get boDockAutoLibraryNone => '无，等待你处理';
 
   @override
-  String get boDockModeSection => 'Details to use';
+  String get boDockModeSection => '使用的详情';
 
   @override
-  String get boDockModeSafe =>
-      'Found details first, the file\'s own for the rest';
+  String get boDockModeSafe => '优先使用在线找到的详情，其余沿用文件自身信息';
 
   @override
-  String get boDockModeFound => 'Only details found online';
+  String get boDockModeFound => '仅使用在线找到的详情';
 
   @override
-  String get boDockModeFile => 'Only the file\'s own details';
+  String get boDockModeFile => '仅使用文件自身详情';
 
   @override
-  String get boDockModeFileHint => 'Adds every ready file, whatever its match';
+  String get boDockModeFileHint => '无论匹配如何都会添加所有就绪的文件';
 
   @override
-  String get boDockUnsortedSection => 'Files with no library';
+  String get boDockUnsortedSection => '未归属媒体库的文件';
 
   @override
-  String get boDockAutoJoin => 'Add to a matching book';
+  String get boDockAutoJoin => '加入匹配的图书';
 
   @override
-  String get boDockAutoJoinHint =>
-      'Only when they share an ISBN, ASIN or provider id. Title and author alone never count.';
+  String get boDockAutoJoinHint => '仅当 ISBN、ASIN 或提供方 ID 相同时。仅凭书名和作者不会加入。';
 
   @override
-  String get boDockKeepOriginal => 'Keep the original file';
+  String get boDockKeepOriginal => '保留原始文件';
 
   @override
-  String get boDockKeepOriginalHint =>
-      'Leaves the file in Book Dock\'s folder, for a download client that is still sharing it';
+  String get boDockKeepOriginalHint => '将文件留在图书坞的文件夹中，适用于仍在做种的下载客户端';
 
   @override
-  String get upcomingReleasesBulkRescanDates => 'Rescan dates';
+  String get upcomingReleasesBulkRescanDates => '重新扫描日期';
 
   @override
   String upcomingReleasesBulkDatesChecked(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count dates checked',
-      one: '1 date checked',
+      other: '已检查 $count 个日期',
+      one: '已检查 1 个日期',
     );
     return '$_temp0';
   }
 
   @override
   String upcomingReleasesBulkDatesFailed(int count) {
-    return '$count failed';
+    return '$count 个失败';
   }
 
   @override
-  String get audibleSeriesBulkAddUpcoming => 'Add to upcoming';
+  String get audibleSeriesBulkAddUpcoming => '添加到即将上架';
 
   @override
   String audibleSeriesBulkAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count added to upcoming releases',
-      one: '1 added to upcoming releases',
+      other: '已将 $count 个添加到即将上架',
+      one: '已将 1 个添加到即将上架',
     );
     return '$_temp0';
   }

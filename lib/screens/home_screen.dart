@@ -16,6 +16,7 @@ import '../services/ebook_cache.dart';
 import '../services/cover_palette_cache.dart';
 import '../services/narrated_books.dart';
 import '../services/narration_service.dart';
+import '../services/native_tab_bar.dart';
 import '../widgets/ebook_router.dart';
 import '../widgets/cover_badges.dart';
 import '../widgets/overlay_toast.dart';
@@ -615,6 +616,11 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
               ),
             ),
           SafeArea(
+          // The list runs on underneath the floating pill, as on the library
+          // and stats pages: a SafeArea that consumed the extendBody padding
+          // would lift the whole page by the pill's height and leave a band
+          // under the content. The 100dp end padding keeps the last row clear.
+          bottom: !NativeTabBar.overPage,
           child: NotificationListener<ScrollNotification>(
             onNotification: (n) {
               if (n is ScrollEndNotification) _revealDriver.settle();

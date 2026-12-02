@@ -4,7 +4,6 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import '../services/native_tab_bar.dart';
-import 'expressive.dart';
 
 /// The bottom tabs as a pill floating over the page, for the Material 3
 /// Expressive look. Scrolling a list down shrinks it to a short row of icons
@@ -35,6 +34,8 @@ class ExpressiveFloatingNav extends StatelessWidget {
   });
 
   static const _tall = 64.0;
+  static const _iconBox = 32.0;
+  static const _pillMaxWidth = 64.0;
   static const _short = 48.0;
   static const _gapBelow = 8.0;
   static const _gapAbove = 4.0;
@@ -79,27 +80,47 @@ class ExpressiveFloatingNav extends StatelessWidget {
                   height: height,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: _sidePadding),
-                    // The highlight leaves room for a camera cutout on a
-                    // full-width bar. The pill is already clear of it.
-                    child: MediaQuery.removePadding(
-                      context: context,
-                      removeLeft: true,
-                      removeRight: true,
-                      child: ExpressiveNavHighlight(
-                        selectedIndex: selectedIndex,
-                        count: count,
-                        centerY: top + 16,
-                        background: Colors.transparent,
-                        pillColor: barTheme.indicatorColor ?? cs.secondaryContainer,
-                        shapeColor: cs.primary.withValues(alpha: 0.5),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    // The selected tab is marked by a pill that slides from the
+                    // old tab to the new one, the same move the plain bar
+                    // makes. It is measured against the slot it sits in, so a
+                    // narrow phone never gets a pill wider than its tab.
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final slot = count > 0 ? constraints.maxWidth / count : 0.0;
+                        final pillWidth = math.max(
+                          0.0,
+                          math.min(_pillMaxWidth, slot - 8),
+                        );
+                        final pillLeft =
+                            slot * selectedIndex + (slot - pillWidth) / 2;
+                        return Stack(
                           children: [
-                            for (var i = 0; i < count; i++)
-                              Expanded(child: _tab(context, i, t, top, textScaler)),
+                            if (slot > 0)
+                              AnimatedPositioned(
+                                duration: const Duration(milliseconds: 300),
+                                curve: Curves.easeOutCubic,
+                                left: pillLeft,
+                                width: pillWidth,
+                                top: top,
+                                height: _iconBox,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: barTheme.indicatorColor ??
+                                        cs.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(_iconBox / 2),
+                                  ),
+                                ),
+                              ),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (var i = 0; i < count; i++)
+                                  Expanded(child: _tab(context, i, t, top, textScaler)),
+                              ],
+                            ),
                           ],
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ),

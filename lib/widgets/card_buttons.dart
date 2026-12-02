@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import '../tv/tv_focus_ring.dart';
 import 'remote_ok.dart';
 import 'remote_tap.dart';
-import 'package:flutter/services.dart';
-import 'expressive.dart';
 import 'glass_look.dart';
+import 'expressive.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../l10n/app_localizations.dart';
 import '../services/wording.dart';
@@ -29,7 +29,6 @@ import '../services/screen_wake.dart';
 import '../services/sleep_timer_service.dart';
 import '../utils/app_platform.dart';
 import '../utils/episode_key.dart';
-import '../utils/series_id.dart';
 import 'absorb_slider.dart';
 import 'absorbing_shared.dart';
 import 'adaptive_modal.dart';
@@ -39,9 +38,7 @@ import '../tv/tv_night_mode.dart';
 import 'bookmark_detail_dialog.dart';
 import 'card_button_config.dart';
 import 'card_chapters_sheet.dart';
-import 'chapter_download_sheet.dart';
 import 'chromecast_button.dart';
-import 'download_confirm.dart';
 import 'ebook_router.dart';
 import 'episode_detail_sheet.dart';
 import 'episode_list_sheet.dart';
@@ -84,9 +81,6 @@ class Pressable extends StatefulWidget {
   final VoidCallback? onLongPress;
   final HitTestBehavior? behavior;
   final Widget child;
-  /// Whether the Expressive squish applies. The card's play button opts out so
-  /// it keeps the same press feedback with the setting on or off.
-  final bool expressive;
 
   /// On a TV, the remote's focus lands here; the card hands the play button
   /// one so the full player opens with it picked.
@@ -94,7 +88,7 @@ class Pressable extends StatefulWidget {
 
   /// A round button: the remote's outline is a circle.
   final bool focusCircle;
-  const Pressable({super.key, this.onTap, this.onLongPress, this.behavior, this.expressive = true, this.focusNode, this.focusCircle = false, required this.child});
+  const Pressable({super.key, this.onTap, this.onLongPress, this.behavior, this.focusNode, this.focusCircle = false, required this.child});
   @override State<Pressable> createState() => _PressableState();
 }
 
@@ -151,8 +145,7 @@ class _PressableState extends State<Pressable> {
         ? const Duration(seconds: 1)
         : DateTime.now().difference(_pressedAt!);
     const hold = Duration(milliseconds: 90);
-    if (!((widget.expressive && expressiveNotifier.value) || glassLook) ||
-        since >= hold) {
+    if (!(expressiveNotifier.value || glassLook) || since >= hold) {
       setState(() => _pressed = false);
       return;
     }
@@ -162,13 +155,7 @@ class _PressableState extends State<Pressable> {
   }
 
   Widget _body(BuildContext context) {
-    if (widget.expressive &&
-        expressiveNotifier.value &&
-        !MediaQuery.disableAnimationsOf(context)) {
-      // Inside a connected row the row itself widens the pressed button (its
-      // flex grows, the neighbours give way). Squashing it wider on top of
-      // that painted it over its neighbour, so here it only squashes flat.
-      final inRow = ExpressiveGroupSlot.maybeOf(context) != null;
+    if (expressiveNotifier.value && !MediaQuery.disableAnimationsOf(context)) {
       // Squashes flat and wide under the finger, then springs back past its
       // resting size before settling.
       return GestureDetector(
@@ -184,15 +171,8 @@ class _PressableState extends State<Pressable> {
           curve: _pressed ? Curves.easeOut : Curves.elasticOut,
           builder: (context, t, child) => Transform(
             alignment: Alignment.center,
-            transform: Matrix4.diagonal3Values(
-              inRow ? 1.0 : 1 + 0.08 * t,
-              1 - 0.14 * t,
-              1,
-            ),
-            child: Opacity(
-              opacity: (1 - 0.25 * t).clamp(0.0, 1.0),
-              child: child,
-            ),
+            transform: Matrix4.diagonal3Values(1 + 0.08 * t, 1 - 0.14 * t, 1),
+            child: Opacity(opacity: (1 - 0.25 * t).clamp(0.0, 1.0), child: child),
           ),
           child: widget.child,
         ),
@@ -213,10 +193,7 @@ class _PressableState extends State<Pressable> {
           curve: _pressed ? Curves.easeOut : Curves.elasticOut,
           builder: (context, t, child) => Transform.scale(
             scale: 1 - 0.1 * t,
-            child: Opacity(
-              opacity: (1 - 0.2 * t).clamp(0.0, 1.0),
-              child: child,
-            ),
+            child: Opacity(opacity: (1 - 0.2 * t).clamp(0.0, 1.0), child: child),
           ),
           child: widget.child,
         ),
@@ -319,7 +296,7 @@ class CardWideButton extends StatelessWidget {
               ? _buttonFill(cs, _inkAccent(accent), 0.1, 0.12)
               : _buttonFill(cs, cs.onSurface, 0.06, 0.03, neutral: true),
           borderRadius: expressiveNotifier.value
-              ? cardButtonCorners(context, radius, round: highlighted)
+              ? cardButtonCorners(context, radius)
               : BorderRadius.circular(radius),
           border: Border.all(
               color: highlighted
@@ -464,9 +441,6 @@ class CardSleepButtonInline extends StatelessWidget {
                   child: Container(
                     decoration: BoxDecoration(
                       color: _inkAccent(accent).withValues(alpha: 0.15),
-                      borderRadius: expressiveNotifier.value
-                          ? cardButtonCorners(context, radius - 1)
-                          : BorderRadius.circular(radius - 1),
                     ),
                   ),
                 ),
@@ -485,7 +459,7 @@ class CardSleepButtonInline extends StatelessWidget {
                     children: [
                       Icon(Icons.nightlight_round_outlined, size: iconSz,
                         color: active ? _inkAccent(accent) : (isActive ? cs.onSurfaceVariant : cs.onSurface.withValues(alpha: _inkAlpha(0.24, 0.85)))),
-                      const SizedBox(width: 6),
+                      SizedBox(width: compact ? 4 : 8),
                       Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(
                         color: active ? _inkAccent(accent) : (isActive ? cs.onSurfaceVariant : cs.onSurface.withValues(alpha: _inkAlpha(0.24, 0.85))),
                         fontSize: fontSize,
@@ -503,7 +477,7 @@ class CardSleepButtonInline extends StatelessWidget {
 }
 
 /// Download button as wide card
-class CardDownloadButtonInline extends StatefulWidget {
+class CardDownloadButtonInline extends StatelessWidget {
   final String itemId;
   final String? episodeId;
   final String title;
@@ -513,25 +487,11 @@ class CardDownloadButtonInline extends StatefulWidget {
   final bool large;
   final bool compact;
   final bool iconsOnly;
-
-  /// Chapter list of a book download, for per-chapter "saved" state and the
-  /// downloaded-chapters viewer. Empty (single-track or podcast) falls back to
-  /// the plain item state and the original tap behavior.
-  final List<dynamic> chapters;
-
-  /// Chapter the card is currently on, to only read the download as "saved"
-  /// when that chapter is actually saved (see [DownloadService.isCurrentChapterSaved]).
-  final int chapterIndex;
-
-  const CardDownloadButtonInline({super.key, required this.itemId, this.episodeId, required this.title, this.author, this.coverUrl, required this.accent, this.large = false, this.compact = false, this.iconsOnly = false, this.chapters = const [], this.chapterIndex = -1});
+  const CardDownloadButtonInline({super.key, required this.itemId, this.episodeId, required this.title, this.author, this.coverUrl, required this.accent, this.large = false, this.compact = false, this.iconsOnly = false});
 
   // Podcast downloads are keyed 'parentId-episodeId'; books use the plain itemId.
   String get _key => episodeId != null ? '$itemId-$episodeId' : itemId;
 
-  @override State<CardDownloadButtonInline> createState() => _CardDownloadButtonInlineState();
-}
-
-class _CardDownloadButtonInlineState extends State<CardDownloadButtonInline> {
   @override Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: DownloadService(),
@@ -539,14 +499,9 @@ class _CardDownloadButtonInlineState extends State<CardDownloadButtonInline> {
         final cs = Theme.of(context).colorScheme;
         final l = AppLocalizations.of(context)!;
         final dl = DownloadService();
-        final downloading = dl.isDownloading(widget._key);
-        final paused = dl.isPaused(widget._key);
-        final downloaded = dl.isCurrentChapterSaved(
-            episodeId: widget.episodeId,
-            itemId: widget.itemId,
-            chapters: widget.chapters,
-            chapterIndex: widget.chapterIndex);
-        final progress = dl.downloadProgress(widget._key);
+        final downloading = dl.isDownloading(_key);
+        final downloaded = dl.isDownloaded(_key);
+        final progress = dl.downloadProgress(_key);
 
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final dlGreen = isDark ? Colors.greenAccent.withValues(alpha: 0.7) : Colors.green.shade700;
@@ -561,13 +516,7 @@ class _CardDownloadButtonInlineState extends State<CardDownloadButtonInline> {
         } else if (downloading) {
           icon = Icons.downloading_rounded;
           label = '${(progress * 100).toStringAsFixed(0)}%';
-          color = widget.accent;
-        } else if (paused) {
-          // Paused needs its own state: falling through to the plain "download"
-          // label made a tap re-confirm a download that was merely suspended.
-          icon = Icons.pause_rounded;
-          label = l.downloadsPaused;
-          color = cs.onSurfaceVariant;
+          color = accent;
         } else {
           icon = Icons.download_outlined;
           label = l.download;
@@ -575,10 +524,10 @@ class _CardDownloadButtonInlineState extends State<CardDownloadButtonInline> {
         }
 
         // Same height as the other buttons: icon, padding and border.
-        final h = widget.compact ? 31.0 : (widget.large ? 50.0 : 38.0);
-        final iconSz = widget.compact ? 13.0 : (widget.large ? 20.0 : 16.0);
-        final fontSize = widget.compact ? 10.0 : (widget.large ? 14.0 : 12.0);
-        final radius = widget.compact ? 10.0 : (widget.large ? 14.0 : 12.0);
+        final h = compact ? 31.0 : (large ? 50.0 : 38.0);
+        final iconSz = compact ? 13.0 : (large ? 20.0 : 16.0);
+        final fontSize = compact ? 10.0 : (large ? 14.0 : 12.0);
+        final radius = compact ? 10.0 : (large ? 14.0 : 12.0);
 
         return Pressable(
           onTap: () => _handleTap(context, dl),
@@ -602,18 +551,17 @@ class _CardDownloadButtonInlineState extends State<CardDownloadButtonInline> {
                   widthFactor: progress.clamp(0.0, 1.0),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: widget.accent.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(radius - 1),
+                      color: accent.withValues(alpha: 0.15),
                     ),
                   ),
                 ),
-              Center(child: widget.iconsOnly || (widget.compact && !downloaded && !downloading)
+              Center(child: iconsOnly || (compact && !downloaded && !downloading)
                 ? Icon(icon, size: iconSz, color: color)
                 : Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(icon, size: iconSz, color: color),
-                      SizedBox(width: widget.compact ? 4 : 8),
+                      SizedBox(width: compact ? 4 : 8),
                       Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(
                         color: color, fontSize: fontSize,
                         fontWeight: downloaded || downloading ? FontWeight.w700 : FontWeight.w500,
@@ -629,78 +577,26 @@ class _CardDownloadButtonInlineState extends State<CardDownloadButtonInline> {
 
   void _handleTap(BuildContext context, DownloadService dl) async {
     final l = AppLocalizations.of(context)!;
-    if (dl.isDownloaded(widget._key)) {
-      if (widget.chapters.isEmpty) {
-        showDialog(context: context, builder: (ctx) => AlertDialog(
-          title: Text(l.removeDownloadQuestion),
-          content: Text(l.removeDownloadContent),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.cancel)),
-            TextButton(onPressed: () {
-              dl.deleteDownload(widget._key, byUser: true);
-              Navigator.pop(ctx);
-              showOverlayToast(context, l.downloadRemoved, icon: Icons.delete_outline_rounded);
-            }, child: Text(l.remove, style: const TextStyle(color: Colors.redAccent))),
-          ],
-        ));
-      } else {
-        final already = dl.downloadedChapterIndicesCached(widget._key, widget.chapters);
-        if (already.isEmpty) return;
-        final result = await showDownloadedChaptersSheet(
-          context,
-          itemId: widget.itemId,
-          accent: widget.accent,
-          title: widget.title,
-          chapters: widget.chapters,
-          downloadedChapters: already.toList()..sort(),
-          downloadKey: widget._key,
-          onRemoveChapters: (indices) =>
-              dl.deleteDownloadChapters(widget._key, widget.chapters, indices),
-          displaySpeed: 1.0,
-        );
-        if (!context.mounted || result == null) return;
-        if (result.removeDownload) {
-          showOverlayToast(context, l.downloadRemoved, icon: Icons.delete_outline_rounded);
-          return;
-        }
-        if (result.selectedIndices.isEmpty) return;
-        final merged = <int>{...already, ...result.selectedIndices}.toList()..sort();
-        final auth = context.read<AuthProvider>();
-        final api = auth.apiService;
-        if (api == null) return;
-        final error = await dl.downloadItem(
-          api: api,
-          itemId: widget._key,
-          episodeId: widget.episodeId,
-          title: widget.title,
-          author: widget.author,
-          coverUrl: widget.coverUrl,
-          libraryId: context.read<LibraryProvider>().selectedLibraryId,
-          selectedChapters: merged,
-          replaceExisting: true,
-        );
-        if (error != null && context.mounted) {
-          showOverlayToast(context, error, icon: Icons.error_outline_rounded);
-        }
-      }
-    } else if (dl.isDownloading(widget._key)) {
-      await handleRunningDownloadTap(
-        context,
-        dl,
-        widget._key,
-        title: widget.title,
-        accent: widget.accent,
-      );
-    } else if (dl.isPaused(widget._key)) {
-      final api = context.read<AuthProvider>().apiService;
-      if (api != null) dl.resumeDownload(widget._key, api: api);
+    if (dl.isDownloaded(_key)) {
+      showDialog(context: context, builder: (ctx) => AlertDialog(
+        title: Text(l.removeDownloadQuestion),
+        content: Text(l.removeDownloadContent),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l.cancel)),
+          TextButton(onPressed: () {
+            dl.deleteDownload(_key, byUser: true);
+            Navigator.pop(ctx);
+            showOverlayToast(context, l.downloadRemoved, icon: Icons.delete_outline_rounded);
+          }, child: Text(l.remove, style: const TextStyle(color: Colors.redAccent))),
+        ],
+      ));
+    } else if (dl.isDownloading(_key)) {
+      dl.cancelDownload(_key);
     } else {
-      final ok = await confirmDownload(context, widget.title);
-      if (!ok || !context.mounted) return;
       final auth = context.read<AuthProvider>();
       final api = auth.apiService;
       if (api == null) return;
-      final error = await dl.downloadItem(api: api, itemId: widget._key, episodeId: widget.episodeId, title: widget.title, author: widget.author, coverUrl: widget.coverUrl, libraryId: context.read<LibraryProvider>().selectedLibraryId);
+      final error = await dl.downloadItem(api: api, itemId: _key, episodeId: episodeId, title: title, author: author, coverUrl: coverUrl, libraryId: context.read<LibraryProvider>().selectedLibraryId);
       if (error != null && context.mounted) {
         showOverlayToast(context, error, icon: Icons.error_outline_rounded);
       }
@@ -786,7 +682,7 @@ class _CardBookmarkButtonInlineState extends State<CardBookmarkButtonInline> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(Icons.bookmark_outline_rounded, size: iconSz, color: cs.onSurfaceVariant),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(
                   color: cs.onSurfaceVariant, fontSize: fontSize, fontWeight: FontWeight.w500))),
               ],
@@ -881,16 +777,7 @@ class _CardSpeedButtonInlineState extends State<CardSpeedButtonInline> {
       listenable: Listenable.merge([cast, widget.player]),
       builder: (context, _) {
         final castNow = widget.itemId != null && cast.isCasting && cast.castingItemId == widget.itemId;
-        // 冷启动点播放时该书还没加载完（player.speed 仍是临时 1.0），
-        // 此时优先显示该书已存的 _savedSpeed，避免先闪 1.0 再跳到 1.25x。
-        final playerSpeed = widget.player.speed;
-        final speedNow = castNow
-            ? cast.castSpeed
-            : (widget.isActive && widget.player.hasBook
-                ? ((playerSpeed - 1.0).abs() < 0.01 && (_savedSpeed - 1.0).abs() > 0.01
-                    ? _savedSpeed
-                    : playerSpeed)
-                : _savedSpeed);
+        final speedNow = castNow ? cast.castSpeed : (widget.isActive ? widget.player.speed : _savedSpeed);
         final isDefaultSpeed = (speedNow - 1.0).abs() < 0.01;
         final Widget content;
         if (widget.compact) {
@@ -906,7 +793,7 @@ class _CardSpeedButtonInlineState extends State<CardSpeedButtonInline> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(Icons.speed_rounded, size: iconSz, color: widget.accent),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
               Text('${speedNow.toStringAsFixed(2)}x', style: TextStyle(
                 color: widget.accent, fontSize: fontSize, fontWeight: FontWeight.w700)),
             ],
@@ -945,7 +832,6 @@ class CardSpeedSheet extends StatefulWidget {
 
 class _CardSpeedSheetState extends State<CardSpeedSheet> {
   late double _speed;
-  late final bool _isThisActive;
   List<double> _presets = List<double>.from(PlayerSettings.defaultSpeedPresets);
 
   bool get _isCasting {
@@ -955,18 +841,9 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
 
   @override void initState() {
     super.initState();
-    // 只有操作的正是"当前正在播放的这本"时，初始速度才取自播放器、
-    // 调整才作用于播放器；否则（正在收听页的其它卡片）只读/存自己的倍率，
-    // 避免调卡片2/3时改到当前在播卡片的速度。
-    _isThisActive = widget.itemId != null && widget.itemId == widget.player.currentItemId;
-    if (_isCasting) {
-      _speed = (ChromecastService().castSpeed * 20).round() / 20.0;
-    } else if (_isThisActive) {
-      _speed = (widget.player.speed * 20).round() / 20.0;
-    } else {
-      _speed = 1.0; // 占位，_loadSavedSpeed 异步完成后会覆盖为该书已存倍率
-      _loadSavedSpeed();
-    }
+    final initialSpeed = _isCasting ? ChromecastService().castSpeed : widget.player.speed;
+    _speed = (initialSpeed * 20).round() / 20.0;
+    if (!widget.player.hasBook && !_isCasting) _loadSavedSpeed();
     _loadPresets();
     PlayerSettings.settingsChanged.addListener(_loadPresets);
   }
@@ -1004,7 +881,7 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
     setState(() => _speed = s.clamp(0.5, 5.0));
     if (_isCasting) {
       ChromecastService().setSpeed(_speed);
-    } else if (_isThisActive && widget.player.hasBook) {
+    } else if (widget.player.hasBook) {
       widget.player.setSpeed(_speed);
     }
     // Always save per-book speed so inactive cards pick it up
@@ -1017,7 +894,7 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
   @override Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
-    final navBarPad = MediaQuery.viewPaddingOf(context).bottom;
+    final navBarPad = MediaQuery.of(context).viewPadding.bottom;
     return Container(
       padding: EdgeInsets.fromLTRB(24, 16, 24, 24 + navBarPad),
       decoration: BoxDecoration(color: Theme.of(context).bottomSheetTheme.backgroundColor, borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -1031,10 +908,10 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
         const SizedBox(height: 12),
         // About taps and long presses, so not on a TV.
         if (!AppPlatform.isTv)
-        FeatureHint(
+        const FeatureHint(
           prefKey: 'hint_speed_presets',
-          message: l.speedPresetsHint,
-          padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
+          message: 'Tap + to save the current speed as a preset. Long-press a chip to remove it.',
+          padding: EdgeInsets.fromLTRB(0, 0, 0, 12),
         ),
         Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
           ..._presets.map((s) {
@@ -1118,7 +995,7 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
   List<EbookAnnotation> _highlights = const [];
   bool _onHighlights = false;
   String _sort = 'newest';
-  bool _speedAdjustedTime = false;
+  bool _speedAdjustedTime = true;
   double _savedSpeed = 1.0;
   @override void initState() {
     super.initState();
@@ -1138,8 +1015,7 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
   double get _displaySpeed {
     if (!_speedAdjustedTime) return 1.0;
     if (_isCasting) return ChromecastService().castSpeed;
-    return (widget.player.currentItemId == widget.itemId &&
-            widget.player.hasBook)
+    return widget.player.currentItemId == widget.itemId
         ? widget.player.speed
         : _savedSpeed;
   }
@@ -1301,7 +1177,7 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
         Expanded(child: _onHighlights
             ? _highlightList(tt, cs, l)
             : _bookmarks == null
-            ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+            ? const Center(child: AdaptiveSpinner(strokeWidth: 2))
             : _bookmarks!.isEmpty
                 ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.bookmark_outline_rounded, size: 48, color: cs.onSurface.withValues(alpha: 0.1)),
@@ -1482,11 +1358,9 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
       api: api, itemId: widget.itemId,
       title: episodeTitle ?? title, author: author, coverUrl: coverUrl,
       totalDuration: duration, chapters: chapters,
-      itemSnapshot: fullItem,
       episodeId: epId, episodeTitle: episodeTitle,
       startTime: positionSeconds, forceStartTime: true,
       libraryId: fullItem['libraryId'] as String?,
-      seriesId: seriesIdFromItem(fullItem),
     );
     AppShell.goToAbsorbingGlobal();
   }
@@ -1687,7 +1561,7 @@ class _MoreMenuSheetState extends State<MoreMenuSheet> {
   Widget _buildEditMode(ColorScheme cs, TextTheme tt) {
     final l = AppLocalizations.of(context)!;
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
       decoration: BoxDecoration(
         color: Theme.of(context).bottomSheetTheme.backgroundColor,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -1960,10 +1834,10 @@ class _MoreMenuSheetState extends State<MoreMenuSheet> {
   }
 }
 
-// ══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════
 // Shared action delegate for absorbing card & expanded card
 // Eliminates duplicated button/sheet logic between the two.
-// ══════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════
 
 class CardActionDelegate {
   final BuildContext context;
@@ -2069,43 +1943,6 @@ class CardActionDelegate {
   String? get _bookmarkEpisodeId =>
       episodeId ?? (isPodcastEpisode ? player.currentEpisodeId : null);
 
-  /// Chapter the card is currently on, for per-chapter download state.
-  /// Casting/active cards read the live position; idle cards use stored
-  /// progress against the effective duration.
-  int get _currentChapterIndex {
-    if (chapters.isEmpty) return -1;
-    double pos;
-    if (isCastingThis) {
-      final cast = ChromecastService();
-      pos = cast.castPosition.inMilliseconds / 1000.0;
-    } else if (isActive) {
-      // Latch-aware index (same source as the lock screen): while a jump is
-      // settling the raw position sits in the previous chapter's tail (~0.3s
-      // metadata-vs-boundary drift), so a plain containment lookup would flash
-      // the PREVIOUS chapter at ~100%. Prefer the service's resolution of the
-      // jumped-to chapter; fall back to the raw position only when the service
-      // has no chapters of its own.
-      final idx = player.currentChapterIndex;
-      if (idx != null && idx < chapters.length) return idx;
-      final seekTarget = player.activeSeekTarget;
-      pos = seekTarget ?? player.position.inMilliseconds / 1000.0;
-    } else {
-      final lib = context.read<LibraryProvider>();
-      final progress = episodeId != null
-          ? lib.getEpisodeProgress(itemId, episodeId!)
-          : lib.getProgress(itemId);
-      pos = progress * effectiveDuration;
-    }
-    for (int i = 0; i < chapters.length; i++) {
-      final ch = chapters[i] as Map<String, dynamic>;
-      final start = (ch['start'] as num?)?.toDouble() ?? 0;
-      final end = (ch['end'] as num?)?.toDouble() ?? 0;
-      if (pos >= start && pos < end) return i;
-    }
-    if (pos > 0 && chapters.isNotEmpty) return chapters.length - 1;
-    return 0;
-  }
-
   int get visibleButtonCount => visibleCount;
 
   /// Toggle the live transcript (lyrics) overlay for whatever is loaded in
@@ -2177,7 +2014,6 @@ class CardActionDelegate {
         totalDuration: duration,
         chapters: chapters,
         libraryId: item['libraryId'] as String?,
-        seriesId: seriesIdFromItem(item),
         loadOnly: true,
       );
       if (error != null) {
@@ -2263,16 +2099,14 @@ class CardActionDelegate {
                   ),
           ),
       ];
-      // Expressive joins the buttons into one connected group and lets the
-      // one under the finger widen. Classic keeps the original separate pills.
-      Widget row = expressiveNotifier.value && slots.length > 1
-          ? ExpressiveButtonRow(children: slots)
-          : Row(children: [
-              for (int c = 0; c < slots.length; c++) ...[
-                if (c > 0) const SizedBox(width: 8),
-                Expanded(child: slots[c]),
-              ],
-            ]);
+      // The row keeps upstream's skeleton in both looks - same slot widths,
+      // same 3dp gaps - so the buttons are exactly as large as upstream draws
+      // them. What changes with Expressive off is only the buttons' own shape:
+      // cardButtonCorners falls back to the plain square pill instead of the
+      // connected-group corners (and widen only runs when Expressive is on).
+      Widget row = slots.length > 1
+          ? ExpressiveButtonRow(widen: expressiveNotifier.value, children: slots)
+          : Row(children: [Expanded(child: slots.first)]);
 
       // Center single-button rows at 1/3 width
       if (rowSlots.length == 1 && n == 1) {
@@ -2289,13 +2123,15 @@ class CardActionDelegate {
     final l = AppLocalizations.of(context)!;
     final large = MediaQuery.sizeOf(context).height > 700;
     // Same height as the other buttons: icon, padding and border.
-    final h = compact ? 31.0 : (large ? 50.0 : 38.0);
+        final h = compact ? 31.0 : (large ? 50.0 : 38.0);
     final iconSz = compact ? 13.0 : (large ? 20.0 : 16.0);
     final fontSize = compact ? 10.0 : (large ? 13.0 : 11.0);
     final vPad = compact ? 8.0 : (large ? 14.0 : 10.0);
     final radius = compact ? 10.0 : (large ? 14.0 : 12.0);
     return ListenableBuilder(
       listenable: ChromecastService(),
+      // This builder's own context sits in the row's slot; the card's context
+      // doesn't, so More came out with every corner rounded.
       builder: (slotContext, __) {
         final castActive = ChromecastService().isCasting &&
             !buttonOrder.take(visibleCount).contains('cast');
@@ -2457,7 +2293,7 @@ class CardActionDelegate {
         );
       case 'remove':
         return CardWideButton(
-          icon: Icons.remove_circle_outline_rounded, label: (compact || short) ? l.remove : Wording.from(l).removeFromAbsorbing,
+          icon: Icons.remove_circle_outline_rounded, label: (compact || short) ? l.remove : Wording.of(context).removeFromAbsorbing,
           accent: Colors.red.shade300, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
           onTap: () { removeFromAbsorbing(); onRemoveExtra?.call(); },
         );
@@ -2498,13 +2334,12 @@ class CardActionDelegate {
             itemId: itemId, episodeId: episodeId,
             title: title, author: author, coverUrl: coverUrl,
             accent: accent, large: large, compact: compact, iconsOnly: iconsOnly,
-            chapters: chapters, chapterIndex: _currentChapterIndex,
           ),
         );
       case 'ebook':
         return CardWideButton(
           icon: isEbookPdf ? Icons.picture_as_pdf_rounded : Icons.menu_book_rounded,
-          label: l.readEbook,
+          label: 'Read',
           accent: accent, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
           // The card handles the no-ebook case itself (it retries the item
           // fetch before toasting).
@@ -2541,11 +2376,7 @@ class CardActionDelegate {
   }
 
   Widget buildMoreMenuItem(String id, Color accent, TextTheme tt, BuildContext ctx) {
-    // The card this delegate belongs to may have been removed while the sheet
-    // is still open; its context no longer resolves localizations. Use the
-    // sheet's context and bail out instead of crashing on a null lookup.
-    final l = AppLocalizations.of(ctx) ?? AppLocalizations.of(context);
-    if (l == null) return const SizedBox.shrink();
+    final l = AppLocalizations.of(context)!;
     switch (id) {
       case 'chapters':
         return MoreMenuItem(
@@ -2643,7 +2474,7 @@ class CardActionDelegate {
         );
       case 'remove':
         return MoreMenuItem(
-          icon: Icons.remove_circle_outline_rounded, label: Wording.from(l).removeFromAbsorbing,
+          icon: Icons.remove_circle_outline_rounded, label: Wording.of(context).removeFromAbsorbing,
           accent: Colors.red.shade300,
           onTap: () { Navigator.pop(ctx); removeFromAbsorbing(); onRemoveExtra?.call(); },
         );
@@ -2677,11 +2508,7 @@ class CardActionDelegate {
           builder: (_, __) {
             final dl = DownloadService();
             final dlKey = episodeId != null ? '$itemId-$episodeId' : itemId;
-            final downloaded = dl.isCurrentChapterSaved(
-                episodeId: episodeId,
-                itemId: itemId,
-                chapters: chapters,
-                chapterIndex: _currentChapterIndex);
+            final downloaded = dl.isDownloaded(dlKey);
             final downloading = dl.isDownloading(dlKey);
             final progress = dl.downloadProgress(dlKey);
             final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -2698,9 +2525,34 @@ class CardActionDelegate {
             }
             return MoreMenuItem(
               icon: dlIcon, label: dlLabel, accent: dlAccent,
-              onTap: () async {
+              onTap: () {
                 Navigator.pop(ctx);
-                _handleDownloadTap(context, accent);
+                final dl = DownloadService();
+                if (dl.isDownloaded(dlKey)) {
+                  showDialog(context: context, builder: (dCtx) => AlertDialog(
+                    title: Text(l.removeDownloadQuestion),
+                    content: Text(l.removeDownloadContent),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(dCtx), child: Text(l.cancel)),
+                      TextButton(onPressed: () {
+                        dl.deleteDownload(dlKey, byUser: true);
+                        Navigator.pop(dCtx);
+                        showOverlayToast(context, l.downloadRemoved, icon: Icons.delete_outline_rounded);
+                      }, child: Text(l.remove, style: const TextStyle(color: Colors.redAccent))),
+                    ],
+                  ));
+                } else if (dl.isDownloading(dlKey)) {
+                  dl.cancelDownload(dlKey);
+                } else {
+                  final auth = context.read<AuthProvider>();
+                  final api = auth.apiService;
+                  if (api == null) return;
+                  dl.downloadItem(api: api, itemId: dlKey, episodeId: episodeId, title: title, author: author, coverUrl: coverUrl, libraryId: context.read<LibraryProvider>().selectedLibraryId).then((error) {
+                    if (error != null && context.mounted) {
+                      showOverlayToast(context, error, icon: Icons.error_outline_rounded);
+                    }
+                  });
+                }
               },
             );
           },
@@ -2708,7 +2560,7 @@ class CardActionDelegate {
       case 'ebook':
         return MoreMenuItem(
           icon: isEbookPdf ? Icons.picture_as_pdf_rounded : Icons.menu_book_rounded,
-          label: l.readEbook, accent: accent,
+          label: 'Read', accent: accent,
           onTap: () {
             Navigator.pop(ctx);
             onEbookTap?.call();
@@ -2867,196 +2719,6 @@ class CardActionDelegate {
     );
   }
 
-  /// Single entry point for the More menu's Download action. Transfer state is
-  /// resolved first (pause / cancel / resume), then the active card, then the
-  /// already-saved book, and only then a *fresh* download: the chapter picker
-  /// for a partial book, or a whole-item confirm when there's no chapter list.
-  /// A saved book reopens its chapter list so more chapters can be added on top
-  /// of what's there (already downloaded rows are greyed out and kept via a
-  /// replace-with-union re-download).
-  Future<void> _handleDownloadTap(BuildContext ctx, Color accent) async {
-    final l = AppLocalizations.of(ctx)!;
-    final dl = DownloadService();
-    final dlKey = episodeId != null ? '$itemId-$episodeId' : itemId;
-
-    // Transfer state first, before anything that depends on which card this is:
-    // a running download has to be stoppable from every card, and a paused one
-    // resumable, whatever the card represents. The active-card branches below
-    // only pick the target for a *fresh* download.
-    if (dl.isDownloading(dlKey)) {
-      await handleRunningDownloadTap(
-        ctx,
-        dl,
-        dlKey,
-        title: title,
-        accent: accent,
-      );
-      return;
-    }
-    if (dl.isPaused(dlKey)) {
-      // Resume from where it paused rather than starting over.
-      final api = ctx.read<AuthProvider>().apiService;
-      if (api != null) dl.resumeDownload(dlKey, api: api);
-      return;
-    }
-
-    if (isActive && episodeId == null && chapters.isNotEmpty) {
-      // "正在收听" 的书：下载永远对准正在听的那一集。第5章在播 → 提示第5章，
-      // 跳到第6章再点 → 提示第6章，以此类推。当前章已保存 → 打开已下载列表
-      // （可管理/删除已保存的章节），而不是只弹一条“已下载”。
-      final ci = _currentChapterIndex.clamp(0, chapters.length - 1);
-      if (dl.isDownloaded(dlKey) &&
-          dl.downloadedChapterIndices(dlKey, chapters).contains(ci)) {
-        await _manageSavedChapters(ctx, accent, dlKey);
-        return;
-      }
-      final currentTitle = (chapters[ci] as Map<String, dynamic>)['title']
-              as String? ??
-          title;
-      final api = ctx.read<AuthProvider>().apiService;
-      final sizeFuture = api == null
-          ? null
-          : DownloadService().selectedChapterBytes(api, itemId, [ci]);
-      final ok = await confirmDownload(ctx, currentTitle, sizeFuture: sizeFuture);
-      if (!ok || !ctx.mounted) return;
-      await _startDownload(dlKey, [ci]);
-      return;
-    }
-    if (isActive && episodeId != null) {
-      // "正在收听" 的单集：整集直接下载（一集一个文件），先二次提醒。
-      if (dl.isDownloaded(dlKey)) {
-        showOverlayToast(ctx, l.downloaded, icon: Icons.download_done_rounded);
-        return;
-      }
-      final api = ctx.read<AuthProvider>().apiService;
-      final sizeFuture = api == null
-          ? null
-          : DownloadService().episodeBytes(api, itemId, episodeId!);
-      final ok = await confirmDownload(ctx, title, sizeFuture: sizeFuture);
-      if (!ok || !ctx.mounted) return;
-      await _startDownload(dlKey, null);
-      return;
-    }
-
-    if (dl.isDownloaded(dlKey)) {
-      // No chapter list on this card yet (cold start with chapters still
-      // loading, or a single-file book), or none of the saved indices map onto
-      // it (the list reloaded at a different length, so _savedChaptersFromSession
-      // bails and the file-overlap probe misses too). Either way there is no
-      // per-chapter list to show, and the whole download is the only thing there
-      // is to manage - so offer its removal instead of a dead "saved" toast
-      // that leaves the user nowhere to go.
-      if (chapters.isEmpty ||
-          dl.downloadedChapterIndices(dlKey, chapters).isEmpty) {
-        _confirmRemoveDownload(ctx, dl, dlKey);
-        return;
-      }
-      await _manageSavedChapters(ctx, accent, dlKey);
-      return;
-    }
-
-    List<int>? selectedChapters;
-    if (chapters.isEmpty) {
-      final ok = await confirmDownload(ctx, title);
-      if (!ok) return;
-    } else {
-      final result = await showChapterDownloadSheet(ctx,
-          accent: accent,
-          title: title,
-          chapters: chapters,
-          downloadKey: dlKey);
-      if (!ctx.mounted) return;
-      if (result == null || result.selectedIndices.isEmpty) return;
-      // A dismissed chapter sheet returns null; treat that as a cancel
-      // instead of starting a whole-book download.
-      selectedChapters = result.selectedIndices;
-    }
-    if (!ctx.mounted) return;
-    await _startDownload(dlKey, selectedChapters);
-  }
-
-  /// Opens the saved-chapters sheet for a book that already has audio on disk
-  /// and downloads whatever the user adds on top of it. Shared by the active
-  /// card (when the chapter being played is already saved) and the generic path.
-  Future<void> _manageSavedChapters(
-      BuildContext ctx, Color accent, String dlKey) async {
-    final l = AppLocalizations.of(ctx)!;
-    final dl = DownloadService();
-    final already = dl.downloadedChapterIndices(dlKey, chapters).toList()
-      ..sort();
-    final result = await showDownloadedChaptersSheet(
-      ctx,
-      itemId: itemId,
-      accent: accent,
-      title: title,
-      chapters: chapters,
-      downloadedChapters: already,
-      downloadKey: dlKey,
-      onRemoveChapters: (indices) =>
-          dl.deleteDownloadChapters(dlKey, chapters, indices),
-    );
-    if (!ctx.mounted || result == null) return;
-    if (result.removeDownload) {
-      showOverlayToast(ctx, l.downloadRemoved, icon: Icons.delete_outline_rounded);
-      return;
-    }
-    if (result.selectedIndices.isEmpty) return;
-    await _startDownload(dlKey, result.selectedIndices);
-  }
-
-  /// Removal confirmation for a download whose per-chapter list can't be shown
-  /// (no chapters on this card, or none of the saved indices map onto them).
-  /// Without it the tap answered with a "saved" toast and no way forward.
-  void _confirmRemoveDownload(BuildContext ctx, DownloadService dl, String dlKey) {
-    final l = AppLocalizations.of(ctx)!;
-    showDialog(context: ctx, builder: (dctx) => AlertDialog(
-      title: Text(l.removeDownloadQuestion),
-      content: Text(l.removeDownloadContent),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dctx), child: Text(l.cancel)),
-        TextButton(onPressed: () {
-          dl.deleteDownload(dlKey, byUser: true);
-          Navigator.pop(dctx);
-          showOverlayToast(ctx, l.downloadRemoved, icon: Icons.delete_outline_rounded);
-        }, child: Text(l.remove, style: const TextStyle(color: Colors.redAccent))),
-      ],
-    ));
-  }
-
-  /// Builds the union of already-downloaded and newly selected chapters so a
-  /// re-download isn't blocked by the "already downloaded" guard: existing
-  /// files are kept (same per-track names) and only new chapters are fetched,
-  /// with the download record replaced on completion.
-  Future<void> _startDownload(String dlKey, List<int>? selectedChapters) async {
-    if (!context.mounted) return;
-    final dl = DownloadService();
-    final already = dl.downloadedChapterIndices(dlKey, chapters);
-    List<int>? merged = selectedChapters;
-    if (already.isNotEmpty) {
-      merged = <int>{...already, ...?selectedChapters}.toList()..sort();
-    }
-    final api = context.read<AuthProvider>().apiService;
-    if (api == null) return;
-    final error = await dl.downloadItem(
-      api: api,
-      itemId: dlKey,
-      episodeId: episodeId,
-      title: title,
-      author: author,
-      coverUrl: coverUrl,
-      libraryId: context.read<LibraryProvider>().selectedLibraryId,
-      selectedChapters: merged,
-      // Guard-bypass only matters when a download already exists. Keying off
-      // the item state (not just the detected set) keeps legacy downloads whose
-      // track metadata lacks durations re-downloadable too.
-      replaceExisting: dl.isDownloaded(dlKey),
-    );
-    if (error != null && context.mounted) {
-      showOverlayToast(context, error, icon: Icons.error_outline_rounded);
-    }
-  }
-
-
   void showHistory(BuildContext ctx, Color accent, TextTheme tt) {
     final historyEpisodeId = episodeId ??
         (isPodcastEpisode ? player.currentEpisodeId : null);
@@ -3197,14 +2859,12 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
   late final TabController _tabController;
   late final Future<List<PlaybackEvent>> _localFuture;
   Future<List<Map<String, dynamic>>?>? _serverFuture;
-  bool _speedAdjustedTime = false;
+  bool _speedAdjustedTime = true;
   double _savedSpeed = 1.0;
 
   double get _displaySpeed {
     if (!_speedAdjustedTime) return 1.0;
-    return (widget.isActive && widget.player.hasBook)
-        ? widget.player.speed
-        : _savedSpeed;
+    return widget.isActive ? widget.player.speed : _savedSpeed;
   }
 
   @override
@@ -3376,7 +3036,7 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
         else
           const Spacer(),
         Text(
-          l.showMore,
+          'Show more',
           style: widget.tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
         ),
         const SizedBox(width: 8),
@@ -3398,7 +3058,7 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
       builder: (futureContext, snapshot) {
         if (!snapshot.hasData) {
           return const Center(
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: AdaptiveSpinner(strokeWidth: 2),
           );
         }
         final all = snapshot.data!;
@@ -3441,7 +3101,7 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
               ),
             ),
             title: Text(
-              event.localizedLabel(l),
+              event.label,
               style: widget.tt.bodySmall?.copyWith(
                 color: cs.onSurface.withValues(
                   alpha: isAdvancedEvent ? 0.55 : 0.7,
@@ -3457,7 +3117,7 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
               ),
             ),
             trailing: Text(
-              timeOfDay(event.timestamp),
+              timeOfDay(event.timestamp, l),
               style: widget.tt.labelSmall?.copyWith(
                 color: cs.onSurface.withValues(alpha: 0.3),
               ),
@@ -3489,14 +3149,14 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
   Widget _buildServerHistory(AppLocalizations l, ColorScheme cs) {
     final future = _serverFuture;
     if (future == null) {
-      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+      return const Center(child: AdaptiveSpinner(strokeWidth: 2));
     }
     return FutureBuilder<List<Map<String, dynamic>>?>(
       future: future,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: AdaptiveSpinner(strokeWidth: 2),
           );
         }
         final sessions = snapshot.data;
@@ -3722,10 +3382,6 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
 
 }
 
-// ─── CHAPTER SKIP SHEET ───────────────────────────────────────
-
-/// Per-book chapter intro/outro skip configuration shown from the now-playing
-/// card's "Skip intro/outro" button. Each item remembers its own settings.
 class CardChapterSkipSheet extends StatefulWidget {
   final AudioPlayerService player;
   final Color accent;
@@ -3886,6 +3542,7 @@ class _CardChapterSkipSheetState extends State<CardChapterSkipSheet> {
 /// same 36dp circular stepper and the same dimmed 11px end labels. Dragging a
 /// 0-120s range one pixel at a time cannot reliably land on an exact second, so
 /// the buttons are what make the value precise.
+
 class _StepSlider extends StatelessWidget {
   const _StepSlider({
     required this.label,

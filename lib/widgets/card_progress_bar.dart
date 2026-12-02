@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'expressive.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
@@ -6,7 +7,6 @@ import '../services/audio_player_service.dart';
 import '../services/chapter_lookup.dart';
 import '../services/chromecast_service.dart';
 import 'absorb_slider.dart';
-import 'expressive.dart';
 
 // ─── DUAL PROGRESS BAR (card version) ───────────────────────
 
@@ -46,16 +46,10 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
   double? _bookDragValue;
   double _bookDragStartDy = 0;
   double _chapterDragStartDy = 0;
-  // Chapter span captured when the chapter pill drag begins. The card can
-  // rebuild mid-gesture with a different chapter (a slow start resolving its
-  // real position), and mapping the release fraction against the NEW span
-  // moved the seek a whole chapter forward.
-  double? _chapterDragStartSec;
-  double? _chapterDragDurSec;
   double _bookScrubSpeed = 1.0;
   double _chapterScrubSpeed = 1.0;
   CardScrubberMode _scrubberMode = CardScrubberMode.chapter;
-  bool _speedAdjustedTime = false;
+  bool _speedAdjustedTime = true;
   Timer? _smoothTicker;
   final _tickNotifier = ChangeNotifier(); // drives ListenableBuilder rebuilds
 
@@ -291,14 +285,8 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
       listenable: _tickNotifier,
       builder: (context, _) {
         final staticPos = widget.staticProgress * widget.staticDuration;
+        final posS = active ? _smoothPos : staticPos;
         final totalDur = _isCastMode ? cast.castingDuration : (widget.isActive ? player.totalDuration : widget.staticDuration);
-        // Parked on a finished book (hold action): the engine is stopped, so
-        // the stale local track position would resolve to the first chapter
-        // and a mid bar. Freeze at the end: full progress, last chapter, 0
-        // remaining.
-        final parked = !_isCastMode && player.isParkedFinished;
-        final rawPos = active ? _smoothPos : staticPos;
-        final posS = parked ? totalDur : rawPos;
         final speed = active ? _currentSpeed : 1.0;
         final isPlaying = active && _isPlaying;
         final bookProgress = totalDur > 0 ? (posS / totalDur).clamp(0.0, 1.0) : 0.0;
@@ -307,20 +295,9 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
         String? resolvedChapterName;
         int resolvedChapterIdx = -1;
 
-        // While dragging, resolve the chapter at the finger's position and
-        // keep the span captured at drag start for the release target. A start
-        // that finishes resolving mid-gesture could otherwise relabel the pill
-        // (and re-map the drag) to the chapter the start happens to point at.
-        final chapterResolvePos =
-            _chapterDragValue != null && _chapterDragStartSec != null
-            ? _chapterDragStartSec! +
-                  _chapterDragValue! * (_chapterDragDurSec ?? 0)
-            : posS;
-
-        // Resolve the chapter from the drag position (or posS when idle) so
-        // boundaries, fill, and name all use the same position. Using
-        // player.currentChapter can disagree with _smoothPos in multi-track
-        // books (track index race).
+        // Always resolve chapter from posS so boundaries, fill, and name
+        // all use the same position. Using player.currentChapter can
+        // disagree with _smoothPos in multi-track books (track index race).
         List<dynamic> chapterSource;
         if (_isCastMode) {
           chapterSource = cast.castingChapters;
@@ -335,7 +312,7 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
             final m = chapterSource[ci] as Map<String, dynamic>;
             final s = (m['start'] as num?)?.toDouble() ?? 0;
             final e = (m['end'] as num?)?.toDouble() ?? 0;
-            if (chapterResolvePos >= s && chapterResolvePos < e) {
+            if (posS >= s && posS < e) {
               chapterStart = s;
               chapterEnd = e;
               resolvedChapterName = m['title'] as String?;
@@ -347,10 +324,10 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
           // chapter. Grossly past means the chapters don't cover the item's
           // timeline (e.g. duplicate audio files, GH #345) - keep the
           // whole-book span so the pill stays honest and keeps moving.
-          if (resolvedChapterIdx < 0 && chapterResolvePos > 0) {
+          if (resolvedChapterIdx < 0 && posS > 0) {
             final last = chapterSource.last as Map<String, dynamic>;
             final lastEnd = (last['end'] as num?)?.toDouble() ?? totalDur;
-            if (chapterResolvePos <= lastEnd + ChapterLookup.graceSeconds) {
+            if (posS <= lastEnd + ChapterLookup.graceSeconds) {
               chapterStart = (last['start'] as num?)?.toDouble() ?? 0;
               chapterEnd = lastEnd;
               resolvedChapterName = last['title'] as String?;
@@ -358,35 +335,11 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
             }
           }
         }
-        // At the download boundary: posS sits EXACTLY on the next
-        // (undownloaded) chapter's start — plain containment above resolves
-        // to that phantom chapter (and the unresolved-position fallback even
-        // forces chapterSource.last, also the undownloaded one). The override
-        // also covers the window BEFORE the async park lands (engine just
-        // ended / scrub cleared the flag) — otherwise the title flashes the
-        // undownloaded chapter for a beat and then snaps back.
-        if (!_isCastMode && widget.isActive && _chapterDragValue == null) {
-          final boundaryIdx = player.boundaryChapterOverride(posS);
-          if (boundaryIdx != null && boundaryIdx < chapterSource.length) {
-            final m = chapterSource[boundaryIdx] as Map<String, dynamic>;
-            chapterStart = (m['start'] as num?)?.toDouble() ?? 0;
-            chapterEnd = (m['end'] as num?)?.toDouble() ?? totalDur;
-            resolvedChapterName = m['title'] as String?;
-            resolvedChapterIdx = boundaryIdx;
-          }
-        }
         final chapterUnresolved =
-            chapterSource.isNotEmpty &&
-            resolvedChapterIdx < 0 &&
-            chapterResolvePos > 0;
+            chapterSource.isNotEmpty && resolvedChapterIdx < 0 && posS > 0;
         final chapterDur = chapterEnd - chapterStart;
         final chapterPos = (posS - chapterStart).clamp(0.0, chapterDur);
         final chapterProgress = chapterDur > 0 ? chapterPos / chapterDur : 0.0;
-        // The drag keeps the span it started in for its time labels and
-        // release target, even when the finger crosses a chapter boundary.
-        final dragChapterDur = _chapterDragValue != null
-            ? (_chapterDragDurSec ?? chapterDur)
-            : chapterDur;
         // When inactive, fall back to the per-item saved speed (or default)
         // so the book time row on the expanded card still reflects the
         // user's speed-adjusted-time setting. Matches absorbing_card's
@@ -496,10 +449,9 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
 
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onHorizontalDragStart: chapterInteractive ? (d) { _chapterDragStartDy = d.localPosition.dy; _chapterScrubSpeed = 1.0; _chapterDragStartSec = chapterStart; _chapterDragDurSec = chapterDur; setState(() => _chapterDragValue = (d.localPosition.dx / w).clamp(0.0, 1.0)); } : null,
+                onHorizontalDragStart: chapterInteractive ? (d) { _chapterDragStartDy = d.localPosition.dy; _chapterScrubSpeed = 1.0; setState(() => _chapterDragValue = (d.localPosition.dx / w).clamp(0.0, 1.0)); } : null,
                 onHorizontalDragUpdate: chapterInteractive ? (d) { _chapterScrubSpeed = _scrubScale((d.localPosition.dy - _chapterDragStartDy).abs()); setState(() => _chapterDragValue = ((_chapterDragValue ?? chapterProgress) + d.delta.dx / w * _chapterScrubSpeed).clamp(0.0, 1.0)); } : null,
-                onHorizontalDragEnd: chapterInteractive ? (_) { if (_chapterDragValue != null) { final start = _chapterDragStartSec ?? chapterStart; final dur = _chapterDragDurSec ?? chapterDur; final seekMs = ((start + _chapterDragValue! * dur) * 1000).round(); _doSeek(seekMs); } setState(() { _chapterDragValue = null; _chapterDragStartSec = null; _chapterDragDurSec = null; }); } : null,
-                onHorizontalDragCancel: chapterInteractive ? () { setState(() { _chapterDragValue = null; _chapterDragStartSec = null; _chapterDragDurSec = null; }); } : null,
+                onHorizontalDragEnd: chapterInteractive ? (_) { if (_chapterDragValue != null) { final seekMs = ((chapterStart + _chapterDragValue! * chapterDur) * 1000).round(); _doSeek(seekMs); } setState(() => _chapterDragValue = null); } : null,
                 onTapUp: chapterInteractive ? (d) { final v = (d.localPosition.dx / w).clamp(0.0, 1.0); final seekMs = ((chapterStart + v * chapterDur) * 1000).round(); _doSeek(seekMs); } : null,
                 child: CustomPaint(
                   size: Size(w, 30),
@@ -534,14 +486,14 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
             Padding(padding: EdgeInsets.only(top: widget.compact ? 1 : 3), child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(_fmt(_chapterDragValue != null ? (_chapterDragValue! * dragChapterDur) / speedDiv : chapterElapsed),
+                Text(_fmt(_chapterDragValue != null ? (_chapterDragValue! * chapterDur) / speedDiv : chapterElapsed),
                   style: tt.labelSmall?.copyWith(
                     color: _chapterDragValue != null ? widget.accent : cs.onSurface.withValues(alpha: 0.54),
                     fontSize: 11 * _progressTextScale, fontWeight: FontWeight.w600,
                     fontFeatures: const [FontFeature.tabularFigures()],
                     shadows: [Shadow(color: Theme.of(context).brightness == Brightness.dark ? Colors.black.withValues(alpha: 0.5) : Colors.white.withValues(alpha: 0.5), blurRadius: 3)])),
                 if (_chapterDragValue != null && _chapterScrubSpeed < 1.0) Text(_scrubSpeedLabel(l, _chapterScrubSpeed), style: tt.labelSmall?.copyWith(color: widget.accent, fontSize: 11, fontWeight: FontWeight.w500)),
-                Text('-${_fmt(_chapterDragValue != null ? ((1.0 - _chapterDragValue!) * dragChapterDur) / speedDiv : chapterRemaining)}',
+                Text('-${_fmt(_chapterDragValue != null ? ((1.0 - _chapterDragValue!) * chapterDur) / speedDiv : chapterRemaining)}',
                   style: tt.labelSmall?.copyWith(
                     color: _chapterDragValue != null ? widget.accent : cs.onSurface.withValues(alpha: 0.5),
                     fontSize: 11 * _progressTextScale, fontWeight: FontWeight.w500,
@@ -588,10 +540,6 @@ class ChapterPillPainter extends CustomPainter {
   final bool isDragging;
   final Color backgroundColor;
 
-  /// Snapshot of the setting, so a repaint is requested when it changes -
-  /// reading the notifier inside paint would never trigger one.
-  final bool expressive;
-
   ChapterPillPainter({
     required this.progress,
     required this.accent,
@@ -599,7 +547,7 @@ class ChapterPillPainter extends CustomPainter {
     required this.isPlaying,
     required this.isDragging,
     required this.backgroundColor,
-  }) : expressive = expressiveNotifier.value;
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -608,7 +556,7 @@ class ChapterPillPainter extends CustomPainter {
     final radius = h / 2;
     final p = progress.clamp(0.0, 1.0);
 
-    if (expressive) {
+    if (expressiveNotifier.value) {
       _paintExpressive(canvas, w, h, p);
       return;
     }
@@ -716,9 +664,9 @@ class ChapterPillPainter extends CustomPainter {
     }
   }
 
-  /// Material 3 Expressive track: the played part and the rest are separate
-  /// rounded shapes with a gap for the thumb, and the rest ends in a stop dot
-  /// rather than running to the edge.
+  // The current Material slider: the played and unplayed parts are separate
+  // pieces with a gap either side of a tall bar handle, and the handle
+  // narrows while it is being dragged.
   void _paintExpressive(Canvas canvas, double w, double h, double p) {
     const gap = 5.0;
     const tight = Radius.circular(3);
@@ -763,8 +711,7 @@ class ChapterPillPainter extends CustomPainter {
   bool shouldRepaint(covariant ChapterPillPainter old) =>
       old.progress != progress ||
       old.isDragging != isDragging ||
-      old.backgroundColor != backgroundColor ||
-      old.expressive != expressive;
+      old.backgroundColor != backgroundColor;
 }
 
 // ─── MARQUEE TEXT ────────────────────────────────────────────

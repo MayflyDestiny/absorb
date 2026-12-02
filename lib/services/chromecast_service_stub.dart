@@ -36,8 +36,6 @@ class ChromecastService extends ChangeNotifier {
   bool get isReconnecting => false;
   bool get isReceiverActive => false;
   bool get isPlaying => false;
-  bool get isReconnecting => false;
-  bool get isCastEngaged => false;
 
   String? get castingItemId => null;
   String? get castingEpisodeId => null;
