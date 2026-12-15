@@ -19,6 +19,7 @@ import 'download_service.dart';
 import 'inflight_temp_writes.dart';
 import 'remote_audio_slice.dart';
 import '../utils/whisper_language.dart';
+import '../utils/app_platform.dart';
 
 /// On-device bookmark transcription using Whisper (whisper.cpp via
 /// whisper_ggml_plus). Opt-in. Downloaded books decode from their files;
@@ -180,7 +181,7 @@ class TranscriptionService {
   }
 
   Future<String> _memoryNumbers() async {
-    if (Platform.isIOS) {
+    if (AppPlatform.isIOS) {
       final m = await AudioPlayerService.iosMemoryInfo();
       return 'footprint=${m.footprintMb}MB available=${m.availableMb}MB';
     }
@@ -248,7 +249,7 @@ class TranscriptionService {
 
   Future<File> _modelFile(TranscriptionModelInfo info) async {
     final dir = await _modelDir();
-    return File('$dir${Platform.pathSeparator}${info.fileName}');
+    return File('$dir${AppPlatform.pathSeparator}${info.fileName}');
   }
 
   Future<bool> isModelDownloaded(TranscriptionModelSize size) async {
@@ -320,9 +321,11 @@ class TranscriptionService {
 
   /// Can this book be transcribed right now? Downloaded books always can; a
   /// streamed one can while the server is reachable.
+  // Never in a browser: the speech model runs on the device and has no web
+  // version.
   bool canTranscribeBook(String itemId) =>
-      (DownloadService().getLocalPaths(itemId)?.isNotEmpty ?? false) ||
-      _streamingApi() != null;
+      !AppPlatform.isWeb &&
+      ((DownloadService().getLocalPaths(itemId)?.isNotEmpty ?? false) || _streamingApi() != null);
 
   /// The server to stream from, or null while offline.
   ApiService? _streamingApi() {
@@ -461,7 +464,7 @@ class TranscriptionService {
     double window,
   ) async {
     final remote = at.stream;
-    if (remote == null || !Platform.isIOS) {
+    if (remote == null || !AppPlatform.isIOS) {
       return _extractWav(
         sourcePath: at.source,
         startSeconds: at.localOffset,
@@ -961,7 +964,7 @@ class TranscriptionService {
   }) async {
     final tmpDir = await getTemporaryDirectory();
     final outPath =
-        '${tmpDir.path}${Platform.pathSeparator}absorb_transcribe_${DateTime.now().microsecondsSinceEpoch}.wav';
+        '${tmpDir.path}${AppPlatform.pathSeparator}absorb_transcribe_${DateTime.now().microsecondsSinceEpoch}.wav';
     registerInFlightWrite(outPath);
     try {
       final ok = await _channel.invokeMethod<bool>('extractWav', {

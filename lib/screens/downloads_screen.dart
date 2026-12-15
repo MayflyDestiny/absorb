@@ -19,6 +19,7 @@ import '../widgets/ebook_router.dart';
 import 'app_shell.dart';
 import '../widgets/overlay_toast.dart';
 import '../l10n/app_localizations.dart';
+import '../utils/local_path.dart';
 
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
@@ -1923,7 +1924,7 @@ class _DownloadCover extends StatelessWidget {
     }
     final url = coverUrl;
     if (url != null && url.isNotEmpty) {
-      if (url.startsWith('/')) {
+      if (isLocalFilePath(url)) {
         final file = File(url);
         if (file.existsSync()) {
           return Image.file(

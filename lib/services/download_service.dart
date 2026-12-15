@@ -16,6 +16,7 @@ import '../main.dart' show rootNavigatorKey;
 import '../widgets/overlay_toast.dart';
 import '../widgets/stable_cached_network_image.dart' show coverCacheIdentity;
 import '../utils/percent_escapes.dart';
+import '../utils/app_platform.dart';
 import 'api_service.dart';
 import 'audio_player_service.dart';
 import 'cover_blur_cache.dart';
@@ -457,6 +458,12 @@ String _sanitizePath(String name) {
   if (s.isEmpty) s = 'Unknown';
   // Limit length to avoid filesystem issues
   if (s.length > 100) s = s.substring(0, 100).trim();
+  // Windows drops dots and spaces from the end of a name, and the folder
+  // made would then not be the one the files are looked for in.
+  if (AppPlatform.isWindows) {
+    s = s.replaceAll(RegExp(r'[. ]+$'), '');
+    if (s.isEmpty) s = 'Unknown';
+  }
   return s;
 }
 
@@ -726,7 +733,7 @@ class DownloadService extends ChangeNotifier {
   ///     to internal storage if the external dir is unavailable (rare: e.g.
   ///     adopted storage unmounted).
   Future<String> get downloadBasePath async {
-    if (Platform.isIOS) {
+    if (AppPlatform.isIOS) {
       final groupPath = await _iosAppGroupAudioBase();
       if (groupPath != null) return groupPath;
     } else if (Platform.isAndroid) {
@@ -737,6 +744,7 @@ class DownloadService extends ChangeNotifier {
         // Fall through to internal storage below.
       }
     }
+    if (AppPlatform.isWindows) return _windowsFolder ?? await defaultDownloadFolder;
     final appDir = await getApplicationDocumentsDirectory();
     return '${appDir.path}/downloads';
   }
@@ -783,9 +791,78 @@ class DownloadService extends ChangeNotifier {
   /// Covers are stored here even when audio uses a custom external path,
   /// because external storage may have permission restrictions.
   Future<String> get _internalBasePath async {
+    // On Windows the documents directory is the user's own Documents folder.
+    if (AppPlatform.isWindows) {
+      return '${_slashed((await getApplicationSupportDirectory()).path)}/downloads';
+    }
     final appDir = await getApplicationDocumentsDirectory();
     _cachedInternalBasePath ??= '${appDir.path}/downloads';
     return _cachedInternalBasePath!;
+  }
+
+  /// Where a download's files are plain files under one folder that is given
+  /// as a full path: the iPhone's shared container, and a folder on Windows
+  /// the user can open and choose.
+  static bool get _fullPathDownloads =>
+      AppPlatform.isAndroid || AppPlatform.isIOS || AppPlatform.isWindows;
+
+  static const _windowsFolderKey = 'windows_download_folder';
+  String? _windowsFolder;
+
+  /// Paths are kept with forward slashes, which Windows takes as well, so
+  /// the rest of this file can split and join them one way.
+  static String _slashed(String path) => path.replaceAll(r'\', '/');
+
+  /// The folder picked on Windows, or null while the default is in use.
+  String? get customDownloadFolder => _windowsFolder;
+
+  /// Music is the one personal folder Windows does not sync to OneDrive by
+  /// default; books in Documents would go up to the cloud.
+  Future<String> get defaultDownloadFolder async {
+    final home = Platform.environment['USERPROFILE'];
+    if (home != null && home.isNotEmpty) return '${_slashed(home)}/Music/Absorb';
+    return '${_slashed((await getApplicationDocumentsDirectory()).path)}/Absorb';
+  }
+
+  /// Sets the Windows download folder for downloads from now on; the ones
+  /// already made stay where they are and keep playing. Null is the default.
+  Future<void> setCustomDownloadFolder(String? folder) async {
+    final cleaned = folder == null ? null : _slashed(folder).replaceAll(RegExp(r'/+$'), '');
+    _windowsFolder = (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+    final prefs = await SharedPreferences.getInstance();
+    if (_windowsFolder != null) {
+      await prefs.setString(_windowsFolderKey, _windowsFolder!);
+    } else {
+      await prefs.remove(_windowsFolderKey);
+    }
+    notifyListeners();
+  }
+
+  /// Shows the download folder in File Explorer.
+  Future<void> openDownloadFolder() async {
+    final folder = await downloadBasePath;
+    try {
+      final dir = Directory(folder);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      await Process.start('explorer.exe', [folder.replaceAll('/', r'\')]);
+    } catch (e) {
+      debugPrint('[Download] open folder failed: $e');
+    }
+  }
+
+  /// Whether [folder] can be written to, tried with a small file.
+  static Future<bool> canWriteTo(String folder) async {
+    try {
+      final dir = Directory(folder);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final probe = File('${dir.path}/.absorb_write_test');
+      await probe.writeAsString('');
+      await probe.delete();
+      return true;
+    } catch (e) {
+      debugPrint('[Download] cannot write to $folder: $e');
+      return false;
+    }
   }
 
   /// Set the Android SAF custom download folder. Pass null to revert to default.
@@ -1266,6 +1343,7 @@ class DownloadService extends ChangeNotifier {
 
   /// Get a human-readable label for the current download location.
   Future<String> get downloadLocationLabel async {
+    if (AppPlatform.isWindows) return (await downloadBasePath).replaceAll('/', r'\');
     final uri = _customDownloadUri;
     if (uri != null && uri.isNotEmpty) return _friendlySafLabel(uri);
     return 'App Data (Default)';
@@ -1407,7 +1485,7 @@ class DownloadService extends ChangeNotifier {
   /// quota would only cause problems (system backup breaks once quota is
   /// hit). iOS-only no-op elsewhere.
   Future<void> _excludeFromBackup(String path) async {
-    if (!Platform.isIOS) return;
+    if (!AppPlatform.isIOS) return;
     try {
       await _widgetChannel.invokeMethod<bool>('excludeFromBackup', {
         'path': path,
@@ -1422,7 +1500,7 @@ class DownloadService extends ChangeNotifier {
   /// Audio downloads live here so the native player core can read them
   /// from the widget extension (the widget can't reach Documents/).
   Future<String?> _iosAppGroupAudioBase() async {
-    if (!Platform.isIOS) return null;
+    if (!AppPlatform.isIOS) return null;
     var groupPath = _iosAppGroupContainerPath;
     if (groupPath == null) {
       try {
@@ -1450,6 +1528,7 @@ class DownloadService extends ChangeNotifier {
 
   /// Get device storage info: {totalBytes, availableBytes}. Returns null on failure.
   static Future<Map<String, int>?> getDeviceStorage() async {
+    if (AppPlatform.lacksPhonePlugins) return null;
     try {
       final result = await _storageChannel.invokeMethod('getDeviceStorage');
       if (result is Map) {
@@ -1882,7 +1961,7 @@ class DownloadService extends ChangeNotifier {
     // A custom download folder gets the narration too, moved in under
     // "Author/Title" the way a finished download is. If the move fails the
     // book stays usable from its internal copy.
-    final tree = Platform.isAndroid ? _customDownloadUri : null;
+    final tree = AppPlatform.isAndroid ? _customDownloadUri : null;
     if (tree != null && tree.isNotEmpty) {
       final author = metadata?['authorName'] as String?;
       final title = metadata?['title'] as String? ?? itemId;
@@ -2013,6 +2092,10 @@ class DownloadService extends ChangeNotifier {
       .toList();
 
   Future<void> init() {
+    if (AppPlatform.lacksDownloads) {
+      _initialized = true;
+      return Future.value();
+    }
     if (_initialized) return Future.value();
     final inFlight = _initFuture;
     if (inFlight != null) return inFlight;
@@ -2037,6 +2120,7 @@ class DownloadService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _customDownloadUri = prefs.getString('custom_download_uri');
     _cachedInternalBasePath ??= await _internalBasePath;
+    if (AppPlatform.isWindows) _windowsFolder = prefs.getString(_windowsFolderKey);
     // Legacy raw-path custom folders can't be converted to a SAF content URI
     // without a fresh user pick, and we no longer hold the storage permission
     // to write them. Drop the old setting so new downloads use SAF or internal.
@@ -2101,7 +2185,7 @@ class DownloadService extends ChangeNotifier {
     // group container so the widget / native player core can read them.
     // Runs in background so it doesn't block init() if the user has many
     // gigabytes of downloaded books to relocate.
-    if (Platform.isIOS) {
+    if (AppPlatform.isIOS) {
       _iosAudioMigrationFuture ??= _runIOSAudioMigration();
       unawaited(_iosAudioMigrationFuture!);
     }
@@ -2228,7 +2312,14 @@ class DownloadService extends ChangeNotifier {
     // or kill, leaving downloads stuck. Exception: background isolates must NOT
     // use the foreground service (see backgroundIsolateMode) - the app's next
     // real start reconfigures back to always.
-    if (Platform.isAndroid) {
+    if (AppPlatform.isWindows) {
+      try {
+        await FileDownloader().configure(globalConfig: [(Config.holdingQueue, (6, 4, null))]);
+      } catch (e) {
+        debugPrint('[Download] download queue config failed: $e');
+      }
+    }
+    if (AppPlatform.isAndroid) {
       try {
         await FileDownloader().configure(
           // A book in 93 files started all 93 at once, which swamped the
@@ -2280,7 +2371,7 @@ class DownloadService extends ChangeNotifier {
   /// stored absolute paths. Detect stale prefixes and remap to the current
   /// container path so downloads survive TestFlight / App Store updates.
   Future<void> _migrateIOSPaths() async {
-    if (!Platform.isIOS || _downloads.isEmpty) return;
+    if (!AppPlatform.isIOS || _downloads.isEmpty) return;
 
     final appDir = await getApplicationDocumentsDirectory();
     final currentPrefix = appDir.path; // .../Documents
@@ -2351,7 +2442,7 @@ class DownloadService extends ChangeNotifier {
   /// Flutter; we'll retry on the next launch. Atomic per-file via
   /// `File.rename()` (works because both directories are on APFS).
   Future<void> _migrateIOSAudioToAppGroup() async {
-    if (!Platform.isIOS || _downloads.isEmpty) return;
+    if (!AppPlatform.isIOS || _downloads.isEmpty) return;
 
     final groupBase = await _iosAppGroupAudioBase();
     if (groupBase == null) {
@@ -2484,7 +2575,7 @@ class DownloadService extends ChangeNotifier {
   /// the dropped storage permission these can't be read, so they're kept listed
   /// for re-download instead of being silently dropped by the validator.
   Future<void> _detectLegacyExternal() async {
-    if (!Platform.isAndroid || _downloads.isEmpty) return;
+    if (!AppPlatform.isAndroid || _downloads.isEmpty) return;
     final appDir = await getApplicationDocumentsDirectory();
     final internalPrefix = appDir.path;
     for (final entry in _downloads.entries) {
@@ -2554,6 +2645,15 @@ class DownloadService extends ChangeNotifier {
       return records.any((r) => !_terminal.contains(r.status));
     } catch (_) {
       return true; // Conservative: if we can't read the DB, protect the chunks.
+    }
+  }
+
+  static bool _driveThere(String path) {
+    if (path.length < 3 || path[1] != ':') return true;
+    try {
+      return Directory(path.substring(0, 3)).existsSync();
+    } catch (_) {
+      return true;
     }
   }
 
@@ -2640,6 +2740,8 @@ class DownloadService extends ChangeNotifier {
               allExist = false;
               break;
             }
+          } else if (AppPlatform.isWindows && !_driveThere(path)) {
+            continue;
           } else {
             try {
               final exists = await File(
@@ -2670,10 +2772,13 @@ class DownloadService extends ChangeNotifier {
         final internalBase = await _internalBasePath;
         for (final id in orphanIds) {
           debugPrint('[Download] Cleaning up orphaned entry: $id');
-          try {
-            final dir = Directory('$basePath/$id');
-            if (await dir.exists()) await dir.delete(recursive: true);
-          } catch (_) {}
+          // A folder with this name in a folder the user picked is not ours.
+          if (!AppPlatform.isWindows) {
+            try {
+              final dir = Directory('$basePath/$id');
+              if (await dir.exists()) await dir.delete(recursive: true);
+            } catch (_) {}
+          }
           try {
             final coverDir = Directory('$internalBase/$id');
             if (await coverDir.exists()) await coverDir.delete(recursive: true);
@@ -2908,6 +3013,9 @@ class DownloadService extends ChangeNotifier {
     // chapters are fetched; the final record is the union of the two.
     bool replaceExisting = false,
   }) async {
+    if (AppPlatform.lacksDownloads) {
+      return 'Downloads are not available in the browser.';
+    }
     if (shouldStart?.call() == false) return null;
     // Episodes are keyed "podcastId-episodeId" everywhere below. A caller
     // holding the bare podcast id (the transcription download prompt did)
@@ -3209,7 +3317,7 @@ class DownloadService extends ChangeNotifier {
     // SAF custom folder (Android only): files go to a flat per-book folder
     // under the user-granted tree via content URIs, no storage permission.
     final useSaf =
-        Platform.isAndroid &&
+        AppPlatform.isAndroid &&
         _customDownloadUri != null &&
         _customDownloadUri!.isNotEmpty;
     String? bookDirRef; // filesystem path or content:// URI, for cleanup
@@ -3322,15 +3430,18 @@ class DownloadService extends ChangeNotifier {
       // Books sharing a title and author (a release split into parts) used to
       // share one folder, so deleting or failing one wiped the others' files.
       if (_folderTakenByOther(nestedName, itemId)) {
-        nestedName = '$nestedName (${itemId.substring(itemId.length - 8)})';
+        nestedName = '$nestedName (${_idTail(itemId)})';
       }
-      // iOS downloads into the app group container; Android into the
-      // app-specific external files dir
-      // (/storage/emulated/0/Android/data/<pkg>/files/downloads), which needs
-      // no permission and survives downloads across reboots. Both fall back to
-      // Documents/ when the platform base can't be resolved.
-      final basePath = await downloadBasePath;
-      bookDir = Directory('$basePath/$nestedName');
+      String? relDir; // Android: relative to applicationDocuments
+      if (_fullPathDownloads) {
+        final basePath = await downloadBasePath;
+        nestedName = _clearOfForeignFiles(basePath, nestedName, itemId);
+        bookDir = Directory('$basePath/$nestedName');
+      } else {
+        final appDir = await getApplicationDocumentsDirectory();
+        relDir = 'downloads/$nestedName';
+        bookDir = Directory('${appDir.path}/$relDir');
+      }
       if (!bookDir.existsSync()) bookDir.createSync(recursive: true);
       bookDirRef = bookDir.path;
       debugPrint(
@@ -3442,7 +3553,7 @@ class DownloadService extends ChangeNotifier {
       // substituted in group notifications.
       final l = _l();
       final multiFile = files.length > 1;
-      final runningNotif = Platform.isIOS
+      final runningNotif = AppPlatform.isIOS
           // Static text on iOS: iOS can't update a notification in place, so
           // dynamic tokens would re-issue it on every change.
           ? TaskNotification(
@@ -3465,20 +3576,38 @@ class DownloadService extends ChangeNotifier {
 
       for (int i = 0; i < files.length; i++) {
         final meta = jsonEncode({'itemId': itemId, 'i': i, 'n': files.length});
-        final task = DownloadTask(
-          taskId: _taskId(itemId, i),
-          url: files[i].url,
-          headers: api.downloadHeadersFor(files[i].url),
-          filename: files[i].filename,
-          baseDirectory: BaseDirectory.root,
-          directory: bookDir.path,
-          group: _dlGroup,
-          metaData: meta,
-          updates: Updates.statusAndProgress,
-          requiresWiFi: wifiOnly,
-          retries: 3,
-          allowPause: true,
-        );
+        final Task task;
+        if (_fullPathDownloads) {
+          task = DownloadTask(
+            taskId: _taskId(itemId, i),
+            url: files[i].url,
+            headers: api.downloadHeadersFor(files[i].url),
+            filename: files[i].filename,
+            baseDirectory: BaseDirectory.root,
+            directory: bookDir.path,
+            group: _dlGroup,
+            metaData: meta,
+            updates: Updates.statusAndProgress,
+            requiresWiFi: wifiOnly,
+            retries: 3,
+            allowPause: true,
+          );
+        } else {
+          task = DownloadTask(
+            taskId: _taskId(itemId, i),
+            url: files[i].url,
+            headers: api.downloadHeadersFor(files[i].url),
+            filename: files[i].filename,
+            baseDirectory: BaseDirectory.applicationDocuments,
+            directory: relDir!,
+            group: _dlGroup,
+            metaData: meta,
+            updates: Updates.statusAndProgress,
+            requiresWiFi: wifiOnly,
+            retries: 3,
+            allowPause: true,
+          );
+        }
         // Must be registered before enqueue - the config is serialized into
         // the native task, so it survives app kills along with the task.
         FileDownloader().configureNotificationForTask(
@@ -3533,7 +3662,7 @@ class DownloadService extends ChangeNotifier {
     String? coverUrl,
     String? libraryId,
   }) async {
-    final useSaf = Platform.isAndroid && _customDownloadUri != null && _customDownloadUri!.isNotEmpty;
+    final useSaf = AppPlatform.isAndroid && _customDownloadUri != null && _customDownloadUri!.isNotEmpty;
     String? bookDirRef;
     try {
       final item = await api.getLibraryItem(itemId);
@@ -3552,12 +3681,14 @@ class DownloadService extends ChangeNotifier {
           ? '${_sanitizePath(author)}/${_sanitizePath(title)}'
           : _sanitizePath(title);
       if (_folderTakenByOther(nestedName, itemId)) {
-        nestedName = '$nestedName (${itemId.substring(itemId.length - 8)})';
+        nestedName = '$nestedName (${_idTail(itemId)})';
       }
       final Directory bookDir;
       String? relDir;
-      if (Platform.isIOS) {
-        bookDir = Directory('${await downloadBasePath}/$nestedName');
+      if (_fullPathDownloads) {
+        final basePath = await downloadBasePath;
+        nestedName = _clearOfForeignFiles(basePath, nestedName, itemId);
+        bookDir = Directory('$basePath/$nestedName');
       } else {
         final appDir = await getApplicationDocumentsDirectory();
         relDir = 'downloads/$nestedName';
@@ -3621,7 +3752,7 @@ class DownloadService extends ChangeNotifier {
       await _persistPending();
 
       final l = _l();
-      final runningNotif = Platform.isIOS
+      final runningNotif = AppPlatform.isIOS
           ? TaskNotification(title, l?.downloadNotifDownloadingTitle ?? 'Downloading')
           : TaskNotification(title, '{progress}');
       final completeNotif = TaskNotification(
@@ -3631,7 +3762,7 @@ class DownloadService extends ChangeNotifier {
       final errorNotif = TaskNotification(l?.downloadNotifFailedTitle ?? 'Download Failed', title);
       final meta = jsonEncode({'itemId': itemId, 'i': 0, 'n': 1});
       final DownloadTask task;
-      if (Platform.isIOS) {
+      if (_fullPathDownloads) {
         task = DownloadTask(
           taskId: _taskId(itemId, 0),
           url: url,
@@ -4759,6 +4890,10 @@ class DownloadService extends ChangeNotifier {
     return true;
   }
 
+  /// Puts one file into a folder the user just picked on Android.
+  Future<bool> moveIntoPickedFolder(Uri folder, String filename, String tempPath) async =>
+      await _moveBookToSaf(folder.toString(), '', [filename], [tempPath]) != null;
+
   static bool _isSessionLink(String url) =>
       Uri.tryParse(url)?.path.contains('/public/session/') ?? false;
 
@@ -4852,7 +4987,7 @@ class DownloadService extends ChangeNotifier {
           '[Download] SAF move failed for "$itemId", keeping internal copy',
         );
       }
-    } else if (Platform.isIOS) {
+    } else if (AppPlatform.isIOS) {
       for (final path in localPaths) {
         await _excludeFromBackup(path);
       }
@@ -5010,7 +5145,7 @@ class DownloadService extends ChangeNotifier {
   /// string identifiers flutter_local_notifications can't target, and there a
   /// stray "complete" only sits silently in the notification center.
   void _dismissGroupNotification(String itemId) {
-    if (!Platform.isAndroid) return;
+    if (!AppPlatform.isAndroid) return;
     final id = _groupNotifId(itemId);
     for (final delay in const [Duration(seconds: 1), Duration(seconds: 4)]) {
       Future.delayed(delay, () async {
@@ -5048,7 +5183,7 @@ class DownloadService extends ChangeNotifier {
     _PendingBook p,
     DateTime now,
   ) async {
-    if (!Platform.isAndroid || p.trackCount <= 1) return;
+    if (!AppPlatform.isAndroid || p.trackCount <= 1) return;
     if (p.finalizing || p.cancelled) return;
     final done = p.trackStatus.values
         .where((s) => s == TaskStatus.complete)
@@ -5148,11 +5283,55 @@ class DownloadService extends ChangeNotifier {
         );
         return;
       }
+      if (AppPlatform.isWindows) {
+        for (final path
+            in _pending[itemId]?.expectedPaths ?? const <String>[]) {
+          final file = File(path);
+          if (file.existsSync()) file.deleteSync();
+        }
+        await _removeOwnDir(dir);
+        return;
+      }
       // Async deletes only - the sync variants block the Dart (UI) isolate for
       // the whole recursive walk and stall every frame while they run.
       await dir.delete(recursive: true);
       await _pruneEmptyParents(dir.parent, base);
     } catch (_) {}
+  }
+
+  /// Removes a book folder Absorb made, and its author folder once that is
+  /// empty. On Windows the folder sits among the user's own files, so it only
+  /// goes when nothing is left in it, and the download folder itself stays.
+  Future<void> _removeOwnDir(Directory dir) async {
+    if (!dir.existsSync()) return;
+    if (!AppPlatform.isWindows) {
+      dir.deleteSync(recursive: true);
+      final parent = dir.parent;
+      if (parent.existsSync() && parent.listSync().isEmpty) parent.deleteSync();
+      return;
+    }
+    if (dir.listSync().isNotEmpty) return;
+    dir.deleteSync();
+    final parent = dir.parent;
+    final base = (await downloadBasePath).toLowerCase();
+    if (_slashed(parent.path).toLowerCase() == base) return;
+    if (parent.existsSync() && parent.listSync().isEmpty) parent.deleteSync();
+  }
+
+  static String _idTail(String itemId) =>
+      itemId.length > 8 ? itemId.substring(itemId.length - 8) : itemId;
+
+  /// In a folder the user picked, a book folder that already holds files is
+  /// theirs, so the download goes beside it and never on top of it.
+  String _clearOfForeignFiles(String basePath, String nestedName, String itemId) {
+    if (!AppPlatform.isWindows) return nestedName;
+    try {
+      final dir = Directory('$basePath/$nestedName');
+      if (dir.existsSync() && dir.listSync().isNotEmpty) {
+        return '$nestedName (Absorb ${_idTail(itemId)})';
+      }
+    } catch (_) {}
+    return nestedName;
   }
 
   /// Delete every empty folder above [from], walking up until a non-empty
@@ -5547,6 +5726,10 @@ class DownloadService extends ChangeNotifier {
         // list-then-delete per level instead, and stops at the first folder
         // that still holds something.
         await _pruneSafBookDirs(info);
+      } else if (dirPath != null && Directory(dirPath).existsSync()) {
+        await _removeOwnDir(Directory(dirPath));
+      } else if (AppPlatform.isWindows) {
+        // No folders named by id were ever made here.
       } else {
         final base = Directory(await downloadBasePath);
         await _cleanupBookDir(dirPath, itemId, stopAt: base);

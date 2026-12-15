@@ -41,6 +41,7 @@ import '../widgets/audible_series_sheet.dart' show showAudibleRegionPicker;
 import 'package:flutter/rendering.dart'
     show SliverConstraints, SliverGridLayout, SliverGridRegularTileLayout, axisDirectionIsReversed;
 import '../utils/desktop_workspace.dart';
+import '../utils/app_platform.dart';
 import '../widgets/books_sheet_shared.dart'
     show coverGridCount, coverGridTextScale, CoverGridScope;
 import '../widgets/offline_status_icon.dart';
@@ -55,6 +56,7 @@ import '../l10n/app_localizations.dart';
 import 'smart_scope_editor_screen.dart';
 import '../widgets/new_list_flow.dart';
 import '../widgets/cover_glow.dart';
+import '../widgets/adaptive_modal.dart';
 
 /// Responsive grid column count based on available width and the cover size
 /// setting; scales up on tablets/iPads.
@@ -3669,12 +3671,7 @@ lib.registerHasCoverFromItem(id, r);
         currentSortAsc = _sortAsc;
         break;
     }
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => SortFilterSheet(
+    Widget sheet(BuildContext ctx) => SortFilterSheet(
         currentSort: currentSort,
         sortAsc: currentSortAsc,
         currentFilter: _filter,
@@ -3841,7 +3838,25 @@ lib.registerHasCoverFromItem(id, r);
                 _changeSeriesFilter(sf);
               }
             : null,
-      ),
+      );
+    // On a computer it opens where the mouse clicked, since the next click
+    // is a choice inside it. On a phone it is a sheet.
+    if (isDesktopWorkspace(context)) {
+      showDesktopModalDialog(
+        context: context,
+        anchor: DesktopPointer.recentPress,
+        maxWidth: 380,
+        closeButton: false,
+        builder: sheet,
+      );
+      return;
+    }
+    showAppSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: sheet,
     );
   }
 
@@ -3909,7 +3924,7 @@ lib.registerHasCoverFromItem(id, r);
     return Scaffold(
       // 让内层 Scaffold 按键盘 inset 收缩：媒体库的浮动 tab 栏会跟着输入法
       // 上移（外层 AppShell 底栏仍在键盘后面，不会出现黑色底栏）。
-      backgroundColor: scaffoldBg,
+      backgroundColor: DesktopWorkspaceScope.pageColorOf(context) ?? scaffoldBg,
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: !_selectionMode
           ? null
@@ -3941,7 +3956,7 @@ lib.registerHasCoverFromItem(id, r);
               canQuickMatch: _canQuickMatchBooks(auth, libWatch),
               canMarkProgress: !libWatch.isPodcastLibrary,
               canDelete: auth.canDelete,
-              canDownload: !libWatch.isPodcastLibrary,
+              canDownload: !AppPlatform.lacksDownloads && !libWatch.isPodcastLibrary,
               onSelectAll: _toggleSelectAll,
               onClear: _clearSelection,
               onDownload: () => _runBatchAction(
@@ -4174,9 +4189,24 @@ lib.registerHasCoverFromItem(id, r);
             (_tabController == null ? _podcastView == 0 : _currentTab == 0));
     final libraryName =
         lib.selectedLibrary?['name'] as String? ?? l.libraryFallback;
-    final topInset = MediaQuery.paddingOf(context).top;
-    final screenH = MediaQuery.sizeOf(context).height;
-    final headerBackground = flatNotifier.value
+    final topInset = MediaQuery.of(context).padding.top;
+    final screenH = MediaQuery.of(context).size.height;
+    // Over a window material the page is clear, so the header that stays
+    // put blurs what scrolls under it in place of covering it.
+    final clearPage = DesktopWorkspaceScope.pageColorOf(context) != null;
+    // The web's frosted look does the same over a solid page, with more of
+    // the page color kept since nothing lighter shows through from behind.
+    final frostedHeader = clearPage || DesktopWorkspaceScope.frostOf(context);
+    final headerBackground = frostedHeader
+        ? ClipRect(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: ColoredBox(
+                color: scaffoldBg.withValues(alpha: clearPage ? 0.3 : 0.5),
+              ),
+            ),
+          )
+        : flatNotifier.value
         ? ColoredBox(color: scaffoldBg)
         : ClipRect(
             child: OverflowBox(
@@ -4213,7 +4243,7 @@ lib.registerHasCoverFromItem(id, r);
                     _seriesFilter != SeriesFilter.none)
                 ? 212
                 : 200),
-      backgroundColor: scaffoldBg,
+      backgroundColor: frostedHeader ? Colors.transparent : scaffoldBg,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,

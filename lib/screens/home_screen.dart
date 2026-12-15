@@ -1,3 +1,5 @@
+import '../utils/app_platform.dart';
+import '../utils/desktop_workspace.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -45,6 +47,7 @@ import '../l10n/app_localizations.dart';
 import '../utils/duration_format.dart';
 import '../widgets/cover_glow.dart';
 import '../widgets/tints.dart';
+import '../utils/local_path.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -543,7 +546,7 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
     }
 
     return Scaffold(
-      backgroundColor: scaffoldBg,
+      backgroundColor: DesktopWorkspaceScope.pageColorOf(context) ?? scaffoldBg,
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: !(_selectionMode && selectionAvailable)
           ? null
@@ -558,8 +561,8 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
                           auth.canUpdateMetadata &&
                           lib.selectedLibraryId != ApiService.bookDockLibraryId)),
               canMarkProgress: !lib.isPodcastLibrary,
-              canDelete: auth.canDelete,
-              canDownload: !lib.isPodcastLibrary,
+              canDelete: auth.canDelete && !lib.isOffline,
+              canDownload: !AppPlatform.lacksDownloads && !lib.isPodcastLibrary,
               onSelectAll: _toggleSelectAll,
               onClear: _clearSelection,
               onDownload: () => _runBatchAction(
@@ -984,7 +987,7 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
     );
     if (coverUrl == null) return fallback;
 
-    final isLocal = coverUrl.startsWith('/');
+    final isLocal = isLocalFilePath(coverUrl);
     Widget image({required BoxFit fit}) {
       if (isLocal) {
         return Image.file(File(coverUrl), fit: fit,
@@ -1043,7 +1046,7 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
       return;
     }
     final ImageProvider provider;
-    if (coverUrl.startsWith('/')) {
+    if (isLocalFilePath(coverUrl)) {
       provider = FileImage(File(coverUrl));
     } else {
       provider = CachedNetworkImageProvider(coverUrl, headers: widget.lib.mediaHeaders);

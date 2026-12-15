@@ -11,7 +11,8 @@ import 'wavy_progress_indicator.dart';
 
 class UpdateDialog {
   /// Show the "Update available" prompt. Tapping Download performs an in-app
-  /// download with a progress dialog, then launches the system installer.
+  /// download with a progress dialog, then launches the system installer on
+  /// Android, or installs and reopens the app on Windows.
   /// On any failure, falls back to launching the URL in the browser.
   static Future<void> show(BuildContext context, UpdateInfo info) async {
     final l = AppLocalizations.of(context)!;
@@ -74,7 +75,7 @@ class UpdateDialog {
 
   static Future<void> _runInstall(BuildContext context, UpdateInfo info) async {
     final l = AppLocalizations.of(context)!;
-    if (!info.isDirectApk) {
+    if (!info.isDirectDownload) {
       await launchUrl(
         Uri.parse(info.downloadUrl),
         mode: LaunchMode.externalApplication,
@@ -110,7 +111,7 @@ class UpdateDialog {
         actions: [
           TextButton(
             onPressed: () {
-              ApkUpdater.cancel();
+              UpdateInstaller.cancel();
               Navigator.pop(ctx);
             },
             child: Text(l.cancel),
@@ -119,7 +120,7 @@ class UpdateDialog {
       ),
     ));
 
-    final result = await ApkUpdater.downloadAndInstall(
+    final result = await UpdateInstaller.downloadAndInstall(
       info,
       onProgress: (received, total) {
         progress.value = total > 0 ? received / total : null;
@@ -131,14 +132,14 @@ class UpdateDialog {
     if (!context.mounted) return;
 
     switch (result.status) {
-      case ApkInstallStatus.ok:
-      case ApkInstallStatus.cancelled:
+      case UpdateInstallStatus.ok:
+      case UpdateInstallStatus.cancelled:
         return;
-      case ApkInstallStatus.permissionDenied:
+      case UpdateInstallStatus.permissionDenied:
         showOverlayToast(context, l.updateInstallPermissionDenied, icon: Icons.error_outline_rounded);
         return;
-      case ApkInstallStatus.downloadFailed:
-      case ApkInstallStatus.launchFailed:
+      case UpdateInstallStatus.downloadFailed:
+      case UpdateInstallStatus.launchFailed:
         showOverlayToast(context, l.updateOpeningInBrowser, icon: Icons.open_in_browser_rounded);
         await launchUrl(Uri.parse(info.downloadUrl), mode: LaunchMode.externalApplication);
     }

@@ -11,7 +11,10 @@ import '../services/download_service.dart';
 import '../services/ebook_cache.dart';
 import '../services/image_epub.dart';
 import '../services/offline_source.dart';
+import '../services/narration_service.dart';
+import '../services/read_along_files.dart';
 import '../services/server_backend.dart';
+import '../services/web_address.dart';
 import 'comic_reader_view.dart';
 import 'ebook_reader_view.dart';
 import 'pdf_reader_view.dart';
@@ -41,6 +44,19 @@ Future<void> openHighlightInReader(
   BuildContext context, {
   required String itemId,
   required String cfi,
+  String? title,
+  bool playNarration = false,
+}) =>
+    _openReaderById(context, itemId: itemId, cfi: cfi, title: title, playNarration: playNarration);
+
+/// Opens a book's ebook where reading left off, knowing only its id.
+Future<void> openReaderForItem(BuildContext context, String itemId) =>
+    _openReaderById(context, itemId: itemId);
+
+Future<void> _openReaderById(
+  BuildContext context, {
+  required String itemId,
+  String? cfi,
   String? title,
   bool playNarration = false,
 }) async {
@@ -117,9 +133,13 @@ Future<void> openEbookReader(
         icon: Icons.menu_book_outlined);
     return;
   }
-  await Navigator.of(context, rootNavigator: true).push(
-    MaterialPageRoute(builder: (_) => viewer),
-  );
+  final route = MaterialPageRoute<void>(builder: (_) => viewer);
+  WebAddress.instance.opened(route, WebLocation.readerPopup(itemId));
+  try {
+    await Navigator.of(context, rootNavigator: true).push(route);
+  } finally {
+    WebAddress.instance.closed(route);
+  }
 }
 
 /// Gets an EPUB onto the phone, then opens it in the EPUB reader, or in the
@@ -165,6 +185,27 @@ class _EpubGateState extends State<_EpubGate> {
       final offline = context.read<LibraryProvider>().isOffline;
       if (api is BookOrbitApiService && !offline) {
         final readAlong = await api.readAlongReaderFile(widget.itemId);
+        if (readAlong != null && readAlong['ino'] != widget.ebookFile['ino']) {
+          debugPrint('[EbookRouter] ${widget.itemId}: opening the read along EPUB ${readAlong['ino']} '
+              'instead of ${widget.ebookFile['ino']}');
+          _ebookFile = readAlong;
+        }
+      } else if (api != null) {
+        // A book opened before its details ever were: its EPUBs get their
+        // look here. A slow look keeps going and counts from the next open.
+        if (!ReadAlongFiles.looked(widget.itemId)) {
+          try {
+            final item = await api.getLibraryItem(widget.itemId).timeout(const Duration(seconds: 5));
+            if (item != null && NarrationService.instance.hasReadAlongToLookFor(api, item)) {
+              await NarrationService.instance.findReadAlong(api, item).timeout(const Duration(seconds: 8));
+            }
+          } catch (e) {
+            debugPrint('[EbookRouter] ${widget.itemId}: read along look not finished before opening: $e');
+          }
+        }
+        // An Audiobookshelf read along found beside the primary EPUB, for a
+        // book opened from somewhere that only knew the primary.
+        final readAlong = ReadAlongFiles.fileFor(widget.itemId);
         if (readAlong != null && readAlong['ino'] != widget.ebookFile['ino']) {
           debugPrint('[EbookRouter] ${widget.itemId}: opening the read along EPUB ${readAlong['ino']} '
               'instead of ${widget.ebookFile['ino']}');

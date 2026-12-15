@@ -652,7 +652,7 @@ class _EpubViewerState extends State<EpubViewer> {
     int fontSize = displaySettings.fontSize;
 
     // Sideways swipes turn pages; a scrolling book has none to turn.
-    bool useCustomSwipe = Platform.isAndroid &&
+    bool useCustomSwipe = !kIsWeb && Platform.isAndroid &&
         !displaySettings.useSnapAnimationAndroid &&
         displaySettings.flow == EpubFlow.paginated;
 
@@ -672,7 +672,9 @@ class _EpubViewerState extends State<EpubViewer> {
 
     final bookSource = widget.epubSource.source;
     final started = DateTime.now();
-    if (bookSource != null) {
+    // Absorb patch: a browser cannot run the loopback server, so there the
+    // book goes into the page in pieces like one from a URL does.
+    if (bookSource != null && !kIsWeb) {
       // A local byte source (a file on disk or a held SAF descriptor) is served
       // to the page over loopback and fetched by the page itself: no Dart-side
       // copy, no base64, no bridge round trips.

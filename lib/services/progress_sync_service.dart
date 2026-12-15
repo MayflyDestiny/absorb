@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'api_service.dart';
 import 'download_service.dart';
+import 'local_session_service.dart';
 import 'playback_quiet_gate.dart';
 import 'scoped_prefs.dart';
 import 'sync_logic.dart';
@@ -27,6 +28,7 @@ class ProgressSyncService {
   bool _flushAgain = false;
   Completer<void>? _flushCompleter;
   bool _isFlushingOfflineListening = false;
+  bool _localSessionsUnsupported = false;
   int _consecutiveFailures = 0;
   static const _maxConsecutiveFailures = 10;
 
@@ -758,6 +760,58 @@ class ProgressSyncService {
     }
   }
 
+  static const _weekdays = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'
+  ];
+
+  Map<String, dynamic> _listeningSession({
+    required String itemId,
+    required String? episodeId,
+    required double currentTime,
+    required double duration,
+    required int seconds,
+    required DateTime now,
+  }) {
+    final started = now.subtract(Duration(seconds: seconds));
+    String two(int v) => v.toString().padLeft(2, '0');
+    return {
+      'id': LocalSessionService().newSessionId(),
+      'libraryItemId': itemId,
+      'episodeId': episodeId,
+      'mediaType': episodeId != null ? 'podcast' : 'book',
+      'duration': duration,
+      'startTime': currentTime - seconds < 0 ? 0.0 : currentTime - seconds,
+      'currentTime': currentTime,
+      'timeListening': seconds,
+      'startedAt': started.millisecondsSinceEpoch,
+      'updatedAt': now.millisecondsSinceEpoch,
+      'date': '${now.year}-${two(now.month)}-${two(now.day)}',
+      'dayOfWeek': _weekdays[now.weekday - 1],
+    };
+  }
+
+  /// The server lists a session under the names it carries, the way its own
+  /// sessions show an episode under the show.
+  Future<void> _addTitles(ApiService api, Map<String, dynamic> session) async {
+    try {
+      final item = await api.getLibraryItem(session['libraryItemId'] as String);
+      final media = item?['media'] as Map<String, dynamic>?;
+      final meta = media?['metadata'] as Map<String, dynamic>?;
+      final epId = session['episodeId'];
+      if (epId == null) {
+        session['displayTitle'] = meta?['title'];
+        session['displayAuthor'] = meta?['authorName'];
+        return;
+      }
+      final episode = (media?['episodes'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .where((e) => e['id'] == epId)
+          .firstOrNull;
+      session['displayTitle'] = episode?['title'];
+      session['displayAuthor'] = meta?['title'];
+    } catch (_) {}
+  }
+
   Future<bool> _flushOfflineListeningTimeInternal({required ApiService api}) async {
     // Guard against concurrent runs. Without this, "back online" triggers
     // both the external flushOfflineListeningTime and flushPendingSync's
@@ -874,6 +928,35 @@ class ProgressSyncService {
           final apiItemId = isCompound ? itemId.substring(0, 36) : itemId;
           final episodeId = isCompound ? itemId.substring(37) : null;
 
+          // Audiobookshelf closes every open session of this device when a
+          // new one starts, so opening one here cut off the stream the player
+          // had just started (GH #488). A phone-made session leaves it alone.
+          var sent = false;
+          if (!api.isBookOrbit && !_localSessionsUnsupported) {
+            final session = _listeningSession(
+              itemId: apiItemId,
+              episodeId: episodeId,
+              currentTime: currentTime,
+              duration: duration,
+              seconds: reported,
+              now: DateTime.now(),
+            );
+            await _addTitles(api, session);
+            final result = await api.syncLocalSession(session);
+            if (result.serverTooOld) {
+              _localSessionsUnsupported = true;
+            } else {
+              sent = result.ok;
+              if (!sent) {
+                debugPrint(
+                  '[Sync] Server did not take the offline listening for $itemId - keeping it',
+                );
+                _consecutiveFailures++;
+                break;
+              }
+            }
+          }
+          if (!sent) {
           // Caller-owned client: a playback start that lands mid-download
           // closes it (see [abortInFlightFlushForPlaybackStart]) so the
           // request stops taking the pipe from the start.
@@ -983,6 +1066,12 @@ class ProgressSyncService {
           // A successful session proves the server is reachable; don't let an
           // older failure keep the next flush in backoff.
           _consecutiveFailures = 0;
+          } else {
+            debugPrint(
+              '[Sync] Flushed ${reported}s offline listening for $itemId',
+            );
+            _consecutiveFailures = 0;
+          }
           // Subtract only what we actually synced. Any ticks added to the
           // key during the flush (e.g. a +60s tick that fired while the
           // server session was in flight) are preserved for the next run

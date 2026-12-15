@@ -5,6 +5,7 @@ import '../services/audio_player_service.dart';
 import '../services/sleep_timer_service.dart';
 import '../utils/app_platform.dart';
 import 'tints.dart';
+import 'tonal_book_theme.dart';
 
 // ═════════════════ SHARED SLEEP TIMER SHEET ═════════════════
 void showSleepTimerSheet(BuildContext context, Color accent) {
@@ -118,7 +119,7 @@ class _SleepTimerSheetState extends State<SleepTimerSheet>
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final accent = widget.accent;
+    final accent = popupAccent(context, widget.accent);
     final l = AppLocalizations.of(context)!;
 
     return ListenableBuilder(
@@ -834,9 +835,10 @@ class _SleepTimerSheetState extends State<SleepTimerSheet>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color:
-                selected ? accent.withValues(alpha: Tints.strong) : Colors.transparent,
+          decoration: popupControl(
+            context,
+            fill: selected ? accent.withValues(alpha: Tints.strong) : Colors.transparent,
+            on: selected,
             borderRadius: BorderRadius.circular(10),
           ),
           child: Row(
@@ -1656,15 +1658,16 @@ class _SleepTimerSheetState extends State<SleepTimerSheet>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: active
+          decoration: popupControl(
+            context,
+            fill: active
                 ? accent.withValues(alpha: Tints.strong)
                 : cs.onSurface.withValues(alpha: 0.06),
+            outline: active
+                ? accent.withValues(alpha: 0.4)
+                : cs.onSurface.withValues(alpha: 0.1),
+            on: active,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-                color: active
-                    ? accent.withValues(alpha: 0.4)
-                    : cs.onSurface.withValues(alpha: 0.1)),
           ),
           child: Text(
             label,

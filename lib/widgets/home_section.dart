@@ -12,6 +12,7 @@ import 'series_card.dart';
 import 'episode_list_sheet.dart';
 import 'books_sheet_shared.dart' show coverSizeScale;
 import '../utils/up_next.dart';
+import '../utils/local_path.dart';
 
 class HomeSection extends StatelessWidget {
   final String title;
@@ -476,7 +477,7 @@ class _EpisodeCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   if (coverUrl != null)
-                    coverUrl.startsWith('/')
+                    isLocalFilePath(coverUrl)
                         ? BlurPaddedCover(
                             blurChild: Image.file(File(coverUrl), fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) => const SizedBox.shrink()),

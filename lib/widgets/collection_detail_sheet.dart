@@ -25,6 +25,7 @@ import 'stackable_sheet.dart';
 import 'swipe_action.dart';
 import '../screens/app_shell.dart';
 import '../screens/smart_scope_editor_screen.dart';
+import '../utils/local_path.dart';
 
 class CollectionDetailSheet extends StatefulWidget {
   final String collectionId;
@@ -544,7 +545,7 @@ class _CollectionDetailSheetState extends State<CollectionDetailSheet> {
           leading: ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: coverUrl != null
-                ? (coverUrl.startsWith('/')
+                ? (isLocalFilePath(coverUrl)
                     ? Image.file(File(coverUrl), fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) => _placeholder(cs))
                     : CachedNetworkImage(imageUrl: coverUrl, fit: BoxFit.cover,
@@ -607,7 +608,7 @@ class _CollectionDetailSheetState extends State<CollectionDetailSheet> {
                     child: Stack(children: [
                       Positioned.fill(
                         child: coverUrl != null
-                            ? (coverUrl.startsWith('/')
+                            ? (isLocalFilePath(coverUrl)
                                 ? Image.file(File(coverUrl), fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) => _placeholder(cs))
                                 : CachedNetworkImage(imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet, 
@@ -750,7 +751,7 @@ class _CollectionDetailSheetState extends State<CollectionDetailSheet> {
                   child: Stack(children: [
                     Positioned.fill(
                       child: coverUrl != null
-                          ? (coverUrl.startsWith('/')
+                          ? (isLocalFilePath(coverUrl)
                               ? Image.file(File(coverUrl), fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => _placeholder(cs))
                               : CachedNetworkImage(imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet, 

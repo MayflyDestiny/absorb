@@ -749,6 +749,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get absorbingManageQueue => '收听列表';
 
   @override
+  String get absorbingPanelPin => '固定在播放器旁';
+
+  @override
+  String get absorbingPanelUnpin => '悬浮在播放器上方';
+
+  @override
+  String get miniPlayer => '迷你播放器';
+
+  @override
+  String get miniPlayerBack => '返回 Absorb';
+
+  @override
   String get desktopAbsorbingQueueHint => '在书籍或单集上使用「添加到收听中」即可加入这里，按此顺序播放。';
 
   @override
@@ -1438,6 +1450,48 @@ class AppLocalizationsZh extends AppLocalizations {
   String get flatBackgroundSubtitle => '页面背后不再有辉光。深色模式下 OLED 屏幕为纯黑色。';
 
   @override
+  String get appStyleLabel => '风格';
+
+  @override
+  String get appStyleGlow => '光晕';
+
+  @override
+  String get appStyleTonal => '色调';
+
+  @override
+  String get appStyleFlat => '纯平';
+
+  @override
+  String get appStyleGlowDescription => '灰色页面，顶部带柔和色彩光晕';
+
+  @override
+  String get appStyleTonalDescription => '页面、栏和弹窗都采用主题色';
+
+  @override
+  String get tonalStrengthLabel => '色调强度';
+
+  @override
+  String get windowBackground => '窗口背景';
+
+  @override
+  String get windowBackgroundSubtitle => '侧栏、标题栏和播放栏后方显示的内容';
+
+  @override
+  String get windowBackgroundSolid => '纯色';
+
+  @override
+  String get windowBackgroundMica => '云母';
+
+  @override
+  String get windowBackgroundFrosted => '磨砂';
+
+  @override
+  String get popupLook => '弹窗与面板';
+
+  @override
+  String get popupLookSubtitle => '磨砂会模糊弹窗、侧栏和媒体库标题栏后方的内容';
+
+  @override
   String get einkModeLabel => '电子墨水屏模式';
 
   @override
@@ -1548,6 +1602,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cardScrubbersLockedSubtitle => '仅显示进度，不可拖动';
+
+  @override
+  String get bookBarChapterMarks => '章节标记';
+
+  @override
+  String get bookBarChapterMarksSubtitle => '在整书进度条上显示各章节的结束位置';
+
+  @override
+  String get cardControlShapes => '控件外框';
+
+  @override
+  String get cardControlShapesSubtitle => '为卡片上的快进和章节按钮添加外框';
+
+  @override
+  String get cardTitleUnderCover => '封面下方标题';
+
+  @override
+  String get cardTitleUnderCoverSubtitle => '在卡片封面下方显示标题和作者';
+
+  @override
+  String get chapterButtonsOnBar => '章节栏上的章节按钮';
+
+  @override
+  String get chapterButtonsOnBarSubtitle => '将上一章和下一章放在章节栏两端';
+
+  @override
+  String get chapterButtonsOnBarHint => '为快进按钮腾出空间';
+
+  @override
+  String get chapterButtonsOnBarHintSubtitle => '章节按钮可以改放在章节栏两端';
+
+  @override
+  String get chapterButtonsOnBarHintAction => '移动它们';
 
   @override
   String get speedAdjustedTime => '变速后时间';
@@ -2411,6 +2498,192 @@ class AppLocalizationsZh extends AppLocalizations {
   String get breqShowHidden => '显示已隐藏';
 
   @override
+  String get yirShareYear => '分享你的年度';
+
+  @override
+  String get yirLayout => '布局';
+
+  @override
+  String get yirLayoutHighlights => '精选';
+
+  @override
+  String get yirLayoutCovers => '封面';
+
+  @override
+  String get yirLayoutTopBooks => '年度好书';
+
+  @override
+  String get yirLayoutMonths => '月份';
+
+  @override
+  String get yirShape => '形状';
+
+  @override
+  String get yirShapeSquare => '方形';
+
+  @override
+  String get yirShapeTall => '竖版';
+
+  @override
+  String get yirColor => '颜色';
+
+  @override
+  String get yirColorApp => '应用配色';
+
+  @override
+  String get yirLightBackground => '浅色背景';
+
+  @override
+  String get yirShow => '显示';
+
+  @override
+  String get yirShowSplit => '听读占比';
+
+  @override
+  String get yirShowMark => 'Absorb 名称';
+
+  @override
+  String get yirCount => '统计';
+
+  @override
+  String get yirCountAll => '全部';
+
+  @override
+  String get yirCountListening => '收听';
+
+  @override
+  String get yirCountReading => '阅读';
+
+  @override
+  String get yirCountPodcasts => '统计播客';
+
+  @override
+  String get yirShortBooks => '排除短篇书籍';
+
+  @override
+  String get yirShortBooksHelp => '本年度收听或阅读时长低于该值的书籍将被排除。';
+
+  @override
+  String get yirShortOff => '全部保留';
+
+  @override
+  String get yirHoursListened => '小时收听';
+
+  @override
+  String get yirHoursRead => '小时阅读';
+
+  @override
+  String get yirHoursBoth => '小时听读';
+
+  @override
+  String get yirBooksFinished => '读完书籍';
+
+  @override
+  String get yirDaysActive => '活跃天数';
+
+  @override
+  String get yirLongestStreak => '最长连续';
+
+  @override
+  String get yirTopMonth => '最佳月份';
+
+  @override
+  String get yirListened => '收听';
+
+  @override
+  String get yirTopAuthors => '最爱作者';
+
+  @override
+  String get yirTopBook => '年度之书';
+
+  @override
+  String get yirShare => '分享';
+
+  @override
+  String get yirSavePicture => '保存图片';
+
+  @override
+  String get yirSaved => '已保存到下载目录';
+
+  @override
+  String get yirPictureFailed => '无法生成图片';
+
+  @override
+  String get yirMissingWeeks => '部分周未加载，时长可能偏少。';
+
+  @override
+  String yirUnderMinutes(int n) {
+    return '$n 分钟以内';
+  }
+
+  @override
+  String yirUnderHours(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n 小时以内',
+      one: '1 小时以内',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirDays(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n 天',
+      one: '1 天',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirBooksFinishedCount(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '读完 $n 本书',
+      one: '读完 1 本书',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirDurH(int h) {
+    return '$h小时';
+  }
+
+  @override
+  String yirDurHM(int h, int m) {
+    return '$h小时$m分';
+  }
+
+  @override
+  String yirDurM(int m) {
+    return '$m分';
+  }
+
+  @override
+  String yirLoadFailed(int year) {
+    return '无法加载 $year 年';
+  }
+
+  @override
+  String yirNothing(int year) {
+    return '$year 年还没有记录';
+  }
+
+  @override
+  String get breqSort => '排序';
+
+  @override
+  String get breqSortStatus => '按状态';
+
+  @override
+  String get breqSortDate => '按日期';
+
+  @override
   String get breqHidden => '已隐藏';
 
   @override
@@ -2448,6 +2721,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get breqOpenBook => '打开图书';
+
+  @override
+  String get breqInLibraryAction => '已在媒体库中';
+
+  @override
+  String get breqInLibraryTitle => '已在媒体库中';
+
+  @override
+  String get breqInLibraryBody => '选择满足此请求的书籍。请求将关闭，其下载任务也会停止。';
+
+  @override
+  String get breqInLibraryNothing => '未找到书籍';
+
+  @override
+  String get breqInLibraryConfirm => '关闭请求';
+
+  @override
+  String get breqInLibraryToast => '请求已关闭';
 
   @override
   String get breqCancelConfirm => '取消此请求？正在进行的下载也会停止。';
@@ -3881,6 +4172,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chooseFolder => '选择文件夹';
 
   @override
+  String get openFolder => '打开文件夹';
+
+  @override
   String get chooseDownloadFolder => '选择下载文件夹';
 
   @override
@@ -4433,6 +4727,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sessionAdd => '添加会话';
+
+  @override
+  String sessionListenedFor(String duration) {
+    return '收听 $duration';
+  }
+
+  @override
+  String sessionReadFor(String duration) {
+    return '阅读 $duration';
+  }
 
   @override
   String get sessionStartLabel => '开始于';
@@ -10928,6 +11232,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerPageTurn => '翻页效果';
 
   @override
+  String get readerTurnInput => '翻页方式';
+
+  @override
+  String get readerTurnInputBoth => '点击和滑动';
+
+  @override
+  String get readerTurnInputTap => '点击';
+
+  @override
+  String get readerTurnInputSwipe => '滑动';
+
+  @override
   String get readerPageTurnNone => '无';
 
   @override
@@ -11021,6 +11337,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get readerAutoScrollStarted => '自动滚动已开始';
+
+  @override
+  String get readerAutoScrollLook => '自动滚动样式';
+
+  @override
+  String get readerAutoScrollLookHint =>
+      '滚动遮帘会从上到下将下一页覆盖到当前页。消隐墨迹会按你的阅读速度写入页面并在后方淡出。';
+
+  @override
+  String get readerAutoScrollLookBlind => '滚动遮帘';
 
   @override
   String get readerAutoScrollPaused => '已暂停 - 长按可停止';
@@ -11154,6 +11480,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerFontRemove => '移除下载';
 
   @override
+  String get readerServerFonts => '来自你的服务器';
+
+  @override
+  String get readerFontTooLarge => '字体过大，无法在阅读器中使用';
+
+  @override
   String readerFontDownloadFailed(String font) {
     return '无法下载 $font';
   }
@@ -11216,13 +11548,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backupAndSyncSubtitle => '备份文件并在多设备间同步设置';
-
-  @override
-  String get syncSettingsExperimental => '实验性';
-
-  @override
-  String get syncSettingsExperimentalBody =>
-      '同步功能还很新，仍在完善中。如果两台设备在离线期间各自修改了设置，其中一方可能会丢失更改。请保留一份备份文件作为安全副本。';
 
   @override
   String get syncSettingsNeedServer => '需要服务器？';
@@ -12128,6 +12453,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readAlongFollowSentence => '句子';
 
   @override
+  String get readAlongStyle => '高亮样式';
+
+  @override
+  String get readAlongStyleHint => '经典样式会在朗读时给文字着色。消隐墨迹会在朗读时将文字写到页面上并在后方淡出';
+
+  @override
+  String get readAlongStyleClassic => '经典';
+
+  @override
+  String get readAlongStyleInk => '消隐墨迹';
+
+  @override
   String get readAlongColor => '伴读颜色';
 
   @override
@@ -12677,6 +13014,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get coverSlotBook => '图书封面';
 
   @override
+  String get cardButtonShape => '按钮形状';
+
+  @override
+  String get cardButtonShapeSubtitle => '网格中的宽胶囊，或下方带名称的圆形按钮';
+
+  @override
+  String get cardButtonShapePills => '胶囊';
+
+  @override
+  String get cardButtonShapeRound => '圆形';
+
+  @override
   String get cardButtonFill => '按钮背景';
 
   @override
@@ -12690,10 +13039,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cardButtonFillSolid => '实心';
-
-  @override
-  String get loginBookOrbitPreview =>
-      'BookOrbit 支持目前还是新功能。播放、下载和浏览都已可用，但部分界面可能仍与 Audiobookshelf 相似。欢迎在 GitHub 上关注进展，也请告诉我们使用中发现的问题。';
 
   @override
   String get signedOutTapToSignIn => '已退出登录，点按重新登录。';
@@ -13057,7 +13402,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get boUserPasswordLink => '发送密码链接';
 
   @override
-  String get boUserPasswordLinkSubtitle => '用于设置新密码的链接，有效期 15 分钟';
+  String get boUserPasswordLinkSubtitle => '用于设置新密码的链接';
 
   @override
   String get boUserExternal => '该用户通过单点登录，密码在那里管理。';
@@ -13088,6 +13433,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String boUserLinkBody(String name) {
     return '将此链接分享给 $name，用于设置密码，有效期 15 分钟。';
+  }
+
+  @override
+  String boUserLinkBodyUntil(String name, String time) {
+    return '将此链接分享给 $name。对方可借此设置密码，有效期至 $time。';
   }
 
   @override
@@ -13135,6 +13485,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String boPasswordShareDescription(String username) {
     return '发送此链接，或让 $username 扫描二维码，即可设置密码并登录 Absorb。链接有效期 15 分钟。';
+  }
+
+  @override
+  String boPasswordShareDescriptionUntil(String username, String time) {
+    return '发送此链接或让 $username 扫描二维码来设置密码并登录 Absorb。有效期至 $time。';
   }
 
   @override
@@ -14081,6 +14436,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readAlongWhyNotMounted => 'BookOrbit 的伴读处理节点无法访问该媒体库的文件夹。';
 
   @override
+  String get readAlongWhyReadOnly => '该媒体库为只读，BookOrbit 无法为其添加跟读功能。';
+
+  @override
   String get readAlongWhyRunning => '这本书的伴读正在创建中。';
 
   @override
@@ -14516,6 +14874,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get fileInfoCopyPath => '复制路径';
+
+  @override
+  String get fileInfoSave => '保存副本';
+
+  @override
+  String get fileInfoSaveFailed => '无法保存文件';
 
   @override
   String get fileInfoDeleteTitle => '删除文件？';
@@ -15756,6 +16120,81 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cardBackgroundSolid => '纯色';
 
   @override
+  String get cardBackgroundTonal => '色调';
+
+  @override
+  String get watchVersionMismatchTitle => '手表与手机版本不一致';
+
+  @override
+  String get keyboardShortcuts => '键盘快捷键';
+
+  @override
+  String get shortcutPlayPause => '播放或暂停';
+
+  @override
+  String get shortcutSkip => '快退或快进';
+
+  @override
+  String get shortcutChapter => '上一章或下一章';
+
+  @override
+  String get shortcutTabs => '切换标签页';
+
+  @override
+  String get shortcutSearch => '搜索';
+
+  @override
+  String get shortcutBack => '返回';
+
+  @override
+  String get shortcutKeysPlayPause => '空格';
+
+  @override
+  String shortcutKeysSkip(String mod) {
+    return '$mod + 左方向键或右方向键';
+  }
+
+  @override
+  String shortcutKeysChapter(String mod) {
+    return '$mod + Shift + 左方向键或右方向键';
+  }
+
+  @override
+  String shortcutKeysTabs(String mod) {
+    return '$mod + 1 到 5';
+  }
+
+  @override
+  String shortcutKeysSearch(String mod) {
+    return '$mod + F';
+  }
+
+  @override
+  String shortcutKeysSettings(String mod) {
+    return '$mod + 逗号';
+  }
+
+  @override
+  String get shortcutKeysBack => 'Alt + 左方向键或鼠标返回键';
+
+  @override
+  String get watchVersionOlderBody =>
+      '手表上的 Absorb 版本低于手机。请在手表应用设置中开启自动更新，或安装新版手表应用。';
+
+  @override
+  String get watchVersionNewerBody =>
+      '手表上的 Absorb 版本高于手机。请更新手机上的 Absorb 使两者一致。';
+
+  @override
+  String get cardBackgroundHydroDip => '水染';
+
+  @override
+  String get cardBackgroundSoak => '浸润';
+
+  @override
+  String get cardBackgroundSoakIn => '渐进浸润';
+
+  @override
   String get cardSwipeStyle => '卡片滑动样式';
 
   @override
@@ -16257,6 +16696,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsGroupGlow => '辉光';
+
+  @override
+  String get settingsGroupStyle => '样式';
 
   @override
   String get glowStrengthLabel => '辉光强度';
