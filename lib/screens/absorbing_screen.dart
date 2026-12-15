@@ -106,6 +106,7 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
   // 当前窗口的邻居封面预热：滑到第 5/6 张前就把模糊图、清晰图和配色做好。
   final _prewarmedCoverIdentities = <String>{};
   bool _prewarmScheduled = false;
+  int _prewarmRun = 0;
   // Card the user is actually looking at. Kept across list removals so the
   // PageView's numeric page cannot silently slide onto a different book.
   String? _visibleCardKey;
@@ -271,9 +272,13 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     _loadQueueMode();
     _loadSwipeStyle();
     _loadDismissStyle();
-    // Capture the first card once it is on screen, so the first removal is as
-    // quick as every one after it.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _warmVisibleShot());
+    // Capture the first card once the startup work has settled, so the
+    // read-back does not fight the first frames for the raster thread.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) _warmVisibleShot();
+      });
+    });
   }
 
   Future<void> _restoreLastFinished() async {
@@ -386,8 +391,12 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     if (_prewarmScheduled || books.isEmpty) return;
     _prewarmScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Future<void>.delayed(const Duration(milliseconds: 1000), () {
+      Future<void>.delayed(const Duration(milliseconds: 1800), () {
         if (!mounted) return;
+        if (!TickerMode.of(context)) {
+          _prewarmScheduled = false;
+          return;
+        }
         final currentLib = context.read<LibraryProvider>();
         _prewarmAroundPage(_currentPrewarmPage(), books, currentLib);
       });
@@ -490,34 +499,32 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     List<Map<String, dynamic>> books,
     LibraryProvider lib,
   ) {
-    final brightness = Theme.of(context).brightness;
-    // 当前页本身由 main/card 自己负责，不重复。
-    // -2..+2：封面与模糊背景都提前就绪（1200px 封面解码后一张约 8 MB，
-    // 只留邻近几张）。
-    // +3..+6：只提前做模糊背景与配色（200px，一张约 0.2 MB），封面到滑过去
-    // 时再按正常渲染加载，避免一次挂太多大图。
-    for (final offset in [-2, -1, 1, 2, 3, 4, 5, 6]) {
+    unawaited(_runPrewarm(page, books, lib));
+  }
+
+  /// Prewarm the next cards one at a time, after the screen has settled:
+  /// doing eight covers at once at launch was the cold-start stutter.
+  Future<void> _runPrewarm(
+    int page,
+    List<Map<String, dynamic>> books,
+    LibraryProvider lib,
+  ) async {
+    final run = ++_prewarmRun;
+    for (final offset in const [1, 2]) {
+      if (run != _prewarmRun || !mounted) return;
       final i = page + offset;
-      if (i < 0 || i >= books.length) continue;
-      unawaited(_prewarmCoverForIndex(
-        i,
-        books,
-        lib,
-        brightness,
-        preloadCover: offset.abs() <= 2,
-      ));
+      if (i >= books.length) continue;
+      await _prewarmCoverForIndex(i, books, lib);
+      if (run != _prewarmRun || !mounted) return;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
     }
   }
 
-  /// 预热一张卡片的封面链路：清晰图进 image cache、模糊图进 CoverBlurCache、
-  /// 平均色/顶部亮度/配色写进 palette 缓存，卡片 init 时同步命中。
   Future<void> _prewarmCoverForIndex(
     int index,
     List<Map<String, dynamic>> books,
     LibraryProvider lib,
-    Brightness brightness, {
-    bool preloadCover = true,
-  }) async {
+  ) async {
     final book = books[index];
     final id = book['id'] as String?;
     if (id == null || id.isEmpty) return;
@@ -538,16 +545,15 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
             cacheKey: identity,
           );
     if (!mounted) return;
-    if (preloadCover) {
-      unawaited(precacheImage(provider, context, onError: (_, __) {}));
-    }
-    final lease = await CoverBlurCache.instance.acquire(provider, identity);
+    // Decode at 400px for the 200px blur instead of full 1200px: the blur
+    // hides detail anyway and this keeps the prewarm off the raster thread's
+    // critical path. A disk hit skips the provider entirely.
+    final lease = await CoverBlurCache.instance.acquire(
+      ResizeImage(provider, width: 400),
+      identity,
+    );
     if (lease == null) return;
     try {
-      final average = await averageCoverColor(lease.image);
-      if (average != null) {
-        CoverPaletteCache.instance.storeAverageColor(identity, average);
-      }
       final luminance = await topStripLuminance(lease.image);
       if (luminance != null) {
         CoverBlurCache.instance.rememberLuminance(identity, luminance);
@@ -556,16 +562,14 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     } finally {
       lease.release();
     }
-    final cached = CoverPaletteCache.instance.schemeFor(identity, brightness);
-    if (cached == null) {
-      try {
-        final scheme = await ColorScheme.fromImageProvider(
-          provider: provider,
-          brightness: brightness,
-        );
-        CoverPaletteCache.instance.storeScheme(identity, brightness, scheme);
-      } catch (_) {}
-    }
+    // Seed the accent cache too so the card skips its own palette pass when
+    // it scrolls in (and the app shell can reuse it next launch).
+    try {
+      final accent = await CoverAccents.seed(url, provider);
+      if (accent != null) {
+        CoverPaletteCache.instance.storeAccent(identity, accent);
+      }
+    } catch (_) {}
   }
 
   String _activePlaylistChipLabel(LibraryProvider lib, AppLocalizations l) {
@@ -1460,8 +1464,10 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
                                     controller: _pageController,
                                     scrollDirection: Axis.horizontal,
                                     clipBehavior: Clip.none,
-                                    // 提前构建邻页，滑动到下一张时卡片已经初始化过。
-                                    allowImplicitScrolling: true,
+                                    // 和上游一致：静止时不额外构建邻页，避免冷启动
+                                    // 一次初始化 3 张卡（每张都拉全量 item、做模糊和配色）；
+                                    // 邻页封面由 _prewarmAroundPage 低优先级提前准备。
+                                    allowImplicitScrolling: movingIdx > 0,
                                     onPageChanged: (i) {
                                       if (i >= 0 && i < books.length) {
                                         _visibleCardKey =

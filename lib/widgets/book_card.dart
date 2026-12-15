@@ -9,6 +9,7 @@ import '../services/ebook_cache.dart';
 import '../providers/library_provider.dart';
 import '../services/audio_player_service.dart';
 import '../services/download_service.dart';
+import '../services/serial_tracking_service.dart';
 import 'absorbing_shared.dart';
 import 'book_detail_sheet.dart';
 import 'episode_list_sheet.dart';
@@ -364,6 +365,10 @@ class BookCard extends StatelessWidget {
     bool hasEbook = false,
     bool readAlong = false,
   }) {
+    final isFollowed = (item['id'] as String? ?? '').length <= 36 &&
+        SerialTrackingService.instance.isFollowed(item['id'] as String? ?? '');
+    final followOffset = isFollowed ? 24.0 : 0.0;
+    final showFinished = isFinished && !isFollowed;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -413,15 +418,22 @@ class BookCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (isFinished)
+                  if (isFollowed)
                     Positioned(
                       top: 4,
+                      right: 4,
+                      child: CoverFollowingBadge(
+                          itemId: item['id'] as String? ?? ''),
+                    ),
+                  if (showFinished)
+                    Positioned(
+                      top: 4 + followOffset,
                       right: 4,
                       child: CoverFinishedBadge(isSkimmed: isSkimmed),
                     ),
                   if (isExplicit)
                     Positioned(
-                      top: (unfinishedCount > 0 ? 26 : 4) + (isFinished ? 24 : 0),
+                      top: (unfinishedCount > 0 ? 26 : 4) + followOffset + (showFinished ? 24 : 0),
                       right: 4,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),

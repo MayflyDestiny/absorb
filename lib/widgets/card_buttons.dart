@@ -335,6 +335,13 @@ class RoundButtonSlot extends InheritedWidget {
   bool updateShouldNotify(RoundButtonSlot old) => old.names != names;
 }
 
+/// Round buttons keep their circular outline whether or not the Expressive
+/// look is on; pill-grid buttons only take grouped corners under Expressive.
+BorderRadius _buttonCorners(BuildContext context, double radius) =>
+    (expressiveNotifier.value || RoundButtonSlot.maybeOf(context) != null)
+        ? cardButtonCorners(context, radius)
+        : BorderRadius.circular(radius);
+
 /// A ring just inside a round button's edge, [progress] of the way around
 /// from the top.
 class _RingDecoration extends Decoration {
@@ -425,9 +432,7 @@ class CardWideButton extends StatelessWidget {
           color: highlighted
               ? _buttonFill(context, cs, _inkAccent(accent), 0.1, 0.12)
               : _buttonFill(context, cs, cs.onSurface, 0.06, 0.03, neutral: true),
-          borderRadius: expressiveNotifier.value
-              ? cardButtonCorners(context, radius)
-              : BorderRadius.circular(radius),
+          borderRadius: _buttonCorners(context, radius),
           border: Border.all(
               color: highlighted
                   ? _buttonEdge(context, _inkAccent(accent), 0.3, 1.0)
@@ -574,9 +579,7 @@ class CardSleepButtonInline extends StatelessWidget {
               color: active
                   ? _buttonFill(context, cs, _inkAccent(accent), 0.1, 0.12)
                   : _buttonFill(context, cs, cs.onSurface, 0.06, 0.03, neutral: true),
-              borderRadius: expressiveNotifier.value
-                  ? cardButtonCorners(context, radius)
-                  : BorderRadius.circular(radius),
+              borderRadius: _buttonCorners(context, radius),
               border: Border.all(color: active
                   ? _buttonEdge(context, _inkAccent(accent), 0.3, 1.0)
                   : _buttonEdge(context, cs.onSurface, 0.08, 0.55)),
@@ -698,9 +701,7 @@ class CardDownloadButtonInline extends StatelessWidget {
               color: downloaded
                   ? _buttonFill(context, cs, dlGreen, 0.1, 0.12)
                   : _buttonFill(context, cs, cs.onSurface, 0.06, 0.03, neutral: true),
-              borderRadius: expressiveNotifier.value
-                  ? cardButtonCorners(context, radius)
-                  : BorderRadius.circular(radius),
+              borderRadius: _buttonCorners(context, radius),
               border: Border.all(color: downloaded
                   ? _buttonEdge(context, dlGreen, 0.3, 0.9)
                   : _buttonEdge(context, cs.onSurface, 0.08, 0.55)),
@@ -775,7 +776,8 @@ class CardBookmarkButtonInline extends StatefulWidget {
   final bool compact;
   final bool short;
   final bool iconsOnly;
-  const CardBookmarkButtonInline({super.key, required this.player, required this.accent, required this.isActive, required this.itemId, this.episodeId, this.large = false, this.compact = false, this.short = false, this.iconsOnly = false});
+  final bool syncBookmarks;
+  const CardBookmarkButtonInline({super.key, required this.player, required this.accent, required this.isActive, required this.itemId, this.episodeId, this.large = false, this.compact = false, this.short = false, this.iconsOnly = false, this.syncBookmarks = true});
 
   // Podcast bookmarks are keyed 'showId-episodeId' so each episode keeps its
   // own; books use the plain itemId.
@@ -791,6 +793,7 @@ class _CardBookmarkButtonInlineState extends State<CardBookmarkButtonInline> {
   Future<void> _syncThenLoadCount() async {
     // Show local count immediately
     _loadCount();
+    if (!widget.syncBookmarks) return;
     // Then sync with server and update. The player's api is null when no book
     // is loaded (browsing a not-playing book), so fall back to the signed-in
     // one - server bookmarks should appear either way. Episode bookmarks never
@@ -831,9 +834,7 @@ class _CardBookmarkButtonInlineState extends State<CardBookmarkButtonInline> {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: _buttonFill(context, cs, cs.onSurface, 0.06, 0.03, neutral: true),
-          borderRadius: expressiveNotifier.value
-              ? cardButtonCorners(context, radius)
-              : BorderRadius.circular(radius),
+          borderRadius: _buttonCorners(context, radius),
           border: Border.all(color: _buttonEdge(context, cs.onSurface, 0.08, 0.55)),
         ),
         child: cp || widget.iconsOnly
@@ -969,9 +970,7 @@ class _CardSpeedButtonInlineState extends State<CardSpeedButtonInline> {
             height: h,
             decoration: BoxDecoration(
               color: _buttonFill(context, cs, cs.onSurface, 0.06, 0.03, neutral: true),
-              borderRadius: expressiveNotifier.value
-                  ? cardButtonCorners(context, radius)
-                  : BorderRadius.circular(radius),
+              borderRadius: _buttonCorners(context, radius),
               border: Border.all(color: _buttonEdge(context, cs.onSurface, 0.08, 0.55)),
             ),
             child: content,
@@ -1072,10 +1071,10 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
         const SizedBox(height: 12),
         // About taps and long presses, so not on a TV.
         if (!AppPlatform.isTv)
-        const FeatureHint(
+        FeatureHint(
           prefKey: 'hint_speed_presets',
-          message: 'Tap + to save the current speed as a preset. Long-press a chip to remove it.',
-          padding: EdgeInsets.fromLTRB(0, 0, 0, 12),
+          message: l.speedPresetsHint,
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
         ),
         Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
           ..._presets.map((s) {
@@ -2065,6 +2064,8 @@ class CardActionDelegate {
   final bool showChaptersAction;
   /// The desktop player, which always carries More among its buttons.
   final bool desktopRow;
+  /// Settings preview copy: read-only visuals, no bookmark network sync.
+  final bool preview;
   /// Round buttons with their names under them in place of the pill grid.
   final bool roundButtons;
   /// What the chapters button does in place of opening the chapters sheet.
@@ -2109,6 +2110,7 @@ class CardActionDelegate {
     required this.buttonOrder,
     this.showChaptersAction = true,
     this.desktopRow = false,
+    this.preview = false,
     this.roundButtons = false,
     this.onChaptersTap,
     this.chaptersTapGroup,
@@ -2339,6 +2341,7 @@ class CardActionDelegate {
         'speed' => l.speed,
         'sleep' => l.timer,
         'bookmarks' => l.bookmarks,
+        'chapterskip' => l.chapterSkipShort,
         'details' => l.details,
         'equalizer' => l.equalizerShort,
         'cast' => l.cast,
@@ -2503,9 +2506,7 @@ class CardActionDelegate {
               color: castActive
                   ? _buttonFill(slotContext, cs, _inkAccent(accent), 0.1, 0.12)
                   : _buttonFill(slotContext, cs, cs.onSurface, 0.06, 0.03, neutral: true),
-              borderRadius: expressiveNotifier.value
-                  ? cardButtonCorners(slotContext, radius)
-                  : BorderRadius.circular(radius),
+              borderRadius: _buttonCorners(slotContext, radius),
               border: Border.all(color: castActive
                   ? _buttonEdge(slotContext, _inkAccent(accent), 0.3, 1.0)
                   : _buttonEdge(slotContext, cs.onSurface, 0.08, 0.55)),
@@ -2573,6 +2574,7 @@ class CardActionDelegate {
             player: player, accent: accent,
             isActive: isActive, itemId: itemId, episodeId: _bookmarkEpisodeId,
             large: large, compact: compact, short: short, iconsOnly: iconsOnly,
+            syncBookmarks: !preview,
           ),
         );
       case 'chapterskip':
@@ -2582,7 +2584,7 @@ class CardActionDelegate {
             future: ChapterSkipSettings.loadForItem(episodeKeyFor(itemId, _bookmarkEpisodeId)),
             builder: (_, snap) => CardWideButton(
               icon: Icons.skip_next_rounded,
-              label: compact ? l.chapterSkipShort : l.chapterSkipTitle,
+              label: (compact || short) ? l.chapterSkipShort : l.chapterSkipTitle,
               accent: accent, isActive: true, alwaysEnabled: true,
               large: large, compact: compact, iconsOnly: iconsOnly,
               highlighted: snap.data?.enabled == true,
@@ -2702,7 +2704,10 @@ class CardActionDelegate {
       case 'ebook':
         return CardWideButton(
           icon: isEbookPdf ? Icons.picture_as_pdf_rounded : Icons.menu_book_rounded,
-          label: 'Read',
+          // Localized through the key the detail sheet and downloads already
+          // use - upstream shipped this new pill with a hardcoded English
+          // 'Read', so every non-English locale showed it untranslated.
+          label: l.readEbook,
           accent: accent, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
           // The card handles the no-ebook case itself (it retries the item
           // fetch before toasting).
@@ -2925,7 +2930,7 @@ class CardActionDelegate {
       case 'ebook':
         return MoreMenuItem(
           icon: isEbookPdf ? Icons.picture_as_pdf_rounded : Icons.menu_book_rounded,
-          label: 'Read', accent: accent,
+          label: l.readEbook, accent: accent,
           onTap: () {
             Navigator.pop(ctx);
             onEbookTap?.call();

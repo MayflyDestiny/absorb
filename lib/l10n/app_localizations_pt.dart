@@ -664,6 +664,95 @@ class AppLocalizationsPt extends AppLocalizations {
   String get notStarted => 'Not Started';
 
   @override
+  String get serialFollowing => 'Following';
+
+  @override
+  String get serialFollow => 'Follow Updates';
+
+  @override
+  String get serialUnfollow => 'Unfollow Updates';
+
+  @override
+  String get serialFollowedToast => 'Following updates for this book';
+
+  @override
+  String get serialUnfollowedToast => 'Stopped following updates';
+
+  @override
+  String get serialBadgeFollowing => 'Following';
+
+  @override
+  String get serialCaughtUpLabel => 'Up to Date';
+
+  @override
+  String get serialCaughtUpToast =>
+      'You\'re up to date — waiting for new chapters';
+
+  @override
+  String get serialFollowFinishedClearedToast =>
+      'Following — finished state cleared';
+
+  @override
+  String get serialFinishedDisabledToast =>
+      'Followed books can\'t be marked finished. Unfollow first.';
+
+  @override
+  String get serialCaughtUpActionTitle => 'Tap play when caught up';
+
+  @override
+  String get serialCaughtUpReplayLast => 'Replay last chapter';
+
+  @override
+  String get serialCaughtUpShowHint => 'Show waiting hint';
+
+  @override
+  String get serialKeepFinishedTitle => 'Keep finished books in Absorbing';
+
+  @override
+  String get serialKeepFinishedOnSubtitle =>
+      'On - finished books stay in Absorbing until you remove them';
+
+  @override
+  String get serialKeepFinishedOffSubtitle =>
+      'Off - finished books are removed from Absorbing';
+
+  @override
+  String get serialSettingsTitle => 'Serial updates';
+
+  @override
+  String get serialSettingsSubtitle =>
+      'Resume position after updates and caught-up behavior';
+
+  @override
+  String get serialResumePositionTitle => 'Resume after updates';
+
+  @override
+  String get serialResumeFirstNewChapter => 'First new chapter';
+
+  @override
+  String get serialResumeLastOldChapter => 'Last old chapter';
+
+  @override
+  String serialNewChapters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new chapters',
+      one: '1 new chapter',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get serialHasUpdate => 'New chapters';
+
+  @override
+  String get serialUpdateContinue => 'Updated · Continue Listening';
+
+  @override
+  String get libraryNoFollowingBooks => 'No followed books yet';
+
+  @override
   String get downloaded => 'Downloaded';
 
   @override

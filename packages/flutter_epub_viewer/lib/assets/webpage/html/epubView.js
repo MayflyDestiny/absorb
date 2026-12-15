@@ -3303,19 +3303,36 @@ function readerPageInfo() {
     var rtl = m.settings && m.settings.direction === "rtl";
     var probe = rtl ? c.right - 1 : c.left + 1;
     var views = m.views.all();
+    // In the continuous manager adjacent chapters sit in the same row, and
+    // a chapter can be scrolled a hair short of the next boundary when a
+    // page turn lands. Pick the view covering most of the container rather
+    // than the first one touching the probe, or the old chapter's last page
+    // wins at the handoff.
+    var view = null, rect = null, bestOverlap = 0;
     for (var i = 0; i < views.length; i++) {
       var v = views[i];
       if (!v || !v.element || !v.section) continue;
       var b = v.element.getBoundingClientRect();
-      if (b.left <= probe && b.right > probe) {
-        var delta = m.layout.delta || b.width || 1;
-        var pageWidth = m.layout.pageWidth || delta;
-        var divisor = m.layout.divisor || 1;
-        var into = rtl ? b.right - probe : probe - b.left;
-        var total = Math.max(1, Math.ceil(b.width / delta) * divisor);
-        var page = Math.min(total, Math.floor(into / pageWidth) + 1);
-        return { page: page, total: total, href: v.section.href || '', index: v.section.index };
+      if (!(b.width > 0) || !(b.height > 0)) continue;
+      var overlap = Math.min(b.right, c.right) - Math.max(b.left, c.left);
+      if (overlap <= 0) continue;
+      if (!view || overlap > bestOverlap) {
+        view = v;
+        rect = b;
+        bestOverlap = overlap;
       }
+    }
+    if (view) {
+      var delta = m.layout.delta || rect.width || 1;
+      var pageWidth = m.layout.pageWidth || delta;
+      var divisor = m.layout.divisor || 1;
+      var into = rtl ? rect.right - probe : probe - rect.left;
+      var total = Math.max(1, Math.ceil(rect.width / delta - 1e-6) * divisor);
+      // Floor with a little slack: sub-pixel scroll rounding otherwise
+      // leaves the count on the previous page now and then.
+      var slack = Math.min(4, Math.max(1, pageWidth * 0.005));
+      var page = Math.max(1, Math.min(total, Math.floor((into + slack) / pageWidth) + 1));
+      return { page: page, total: total, href: view.section.href || '', index: view.section.index };
     }
   } catch (e) {}
   return null;

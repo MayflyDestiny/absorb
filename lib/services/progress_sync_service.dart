@@ -8,6 +8,7 @@ import 'download_service.dart';
 import 'local_session_service.dart';
 import 'playback_quiet_gate.dart';
 import 'scoped_prefs.dart';
+import 'serial_tracking_service.dart';
 import 'sync_logic.dart';
 
 /// Manages local progress storage and server sync.
@@ -93,6 +94,7 @@ class ProgressSyncService {
       'timestamp': DateTime.now().millisecondsSinceEpoch,
     };
     await ScopedPrefs.setString('progress_$itemId', jsonEncode(data));
+    SerialTrackingService.instance.markProgress(itemId, currentTime, duration);
     if (_staysOnPhone(itemId)) return;
 
     final pendingList = await ScopedPrefs.getStringList('pending_syncs');

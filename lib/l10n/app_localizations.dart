@@ -1278,6 +1278,156 @@ abstract class AppLocalizations {
   /// **'Not Started'**
   String get notStarted;
 
+  /// No description provided for @serialFollowing.
+  ///
+  /// In en, this message translates to:
+  /// **'Following'**
+  String get serialFollowing;
+
+  /// No description provided for @serialFollow.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow Updates'**
+  String get serialFollow;
+
+  /// No description provided for @serialUnfollow.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfollow Updates'**
+  String get serialUnfollow;
+
+  /// No description provided for @serialFollowedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Following updates for this book'**
+  String get serialFollowedToast;
+
+  /// No description provided for @serialUnfollowedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped following updates'**
+  String get serialUnfollowedToast;
+
+  /// No description provided for @serialBadgeFollowing.
+  ///
+  /// In en, this message translates to:
+  /// **'Following'**
+  String get serialBadgeFollowing;
+
+  /// No description provided for @serialCaughtUpLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Up to Date'**
+  String get serialCaughtUpLabel;
+
+  /// No description provided for @serialCaughtUpToast.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re up to date — waiting for new chapters'**
+  String get serialCaughtUpToast;
+
+  /// No description provided for @serialFollowFinishedClearedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Following — finished state cleared'**
+  String get serialFollowFinishedClearedToast;
+
+  /// No description provided for @serialFinishedDisabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Followed books can\'t be marked finished. Unfollow first.'**
+  String get serialFinishedDisabledToast;
+
+  /// No description provided for @serialCaughtUpActionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap play when caught up'**
+  String get serialCaughtUpActionTitle;
+
+  /// No description provided for @serialCaughtUpReplayLast.
+  ///
+  /// In en, this message translates to:
+  /// **'Replay last chapter'**
+  String get serialCaughtUpReplayLast;
+
+  /// No description provided for @serialCaughtUpShowHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Show waiting hint'**
+  String get serialCaughtUpShowHint;
+
+  /// No description provided for @serialKeepFinishedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep finished books in Absorbing'**
+  String get serialKeepFinishedTitle;
+
+  /// No description provided for @serialKeepFinishedOnSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'On - finished books stay in Absorbing until you remove them'**
+  String get serialKeepFinishedOnSubtitle;
+
+  /// No description provided for @serialKeepFinishedOffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Off - finished books are removed from Absorbing'**
+  String get serialKeepFinishedOffSubtitle;
+
+  /// No description provided for @serialSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Serial updates'**
+  String get serialSettingsTitle;
+
+  /// No description provided for @serialSettingsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume position after updates and caught-up behavior'**
+  String get serialSettingsSubtitle;
+
+  /// No description provided for @serialResumePositionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume after updates'**
+  String get serialResumePositionTitle;
+
+  /// No description provided for @serialResumeFirstNewChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'First new chapter'**
+  String get serialResumeFirstNewChapter;
+
+  /// No description provided for @serialResumeLastOldChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Last old chapter'**
+  String get serialResumeLastOldChapter;
+
+  /// No description provided for @serialNewChapters.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 new chapter} other{{count} new chapters}}'**
+  String serialNewChapters(int count);
+
+  /// No description provided for @serialHasUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'New chapters'**
+  String get serialHasUpdate;
+
+  /// No description provided for @serialUpdateContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Updated · Continue Listening'**
+  String get serialUpdateContinue;
+
+  /// No description provided for @libraryNoFollowingBooks.
+  ///
+  /// In en, this message translates to:
+  /// **'No followed books yet'**
+  String get libraryNoFollowingBooks;
+
   /// No description provided for @downloaded.
   ///
   /// In en, this message translates to:

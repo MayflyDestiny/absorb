@@ -2429,9 +2429,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         if (localProgress != null && (localProgress - serverProgress).abs() < 0.005) return;
         debugPrint('[EbookReader] taking the server percent item=${widget.itemId} '
             'pct=$serverProgress (no CFI)');
-        _initialCfi = null;
-        _progress = serverProgress;
-        _pendingPercentJump = serverProgress;
+        _applyServerSpot(location: null, progress: serverProgress);
         return;
       }
       if (local?['ebookLocation'] == loc) return;
@@ -2440,12 +2438,43 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           0;
       debugPrint('[EbookReader] taking the server position item=${widget.itemId} '
           '(phone had ${local?['ebookLocation'] == null ? 'none' : 'another'})');
-      lib.applyLocalEbookProgress(widget.itemId, location: loc, progress: progress);
-      _initialCfi = null;
-      _pendingPercentJump = null;
-      _loadInitialLocation();
+      _applyServerSpot(location: loc, progress: progress);
     } catch (e) {
       debugPrint('[EbookReader] server position check failed: $e');
+    }
+  }
+
+  /// Applies a server-side ebook place once it arrives. Opening no longer
+  /// waits for the server: a cached book shows the phone's place at once, and
+  /// a newer server place moves the reader only if the user hasn't started
+  /// reading from the local one.
+  void _applyServerSpot({required String? location, required double progress}) {
+    if (!mounted || !_holdOpenSpot) return;
+    final lib = context.read<LibraryProvider>();
+    if (location != null) {
+      lib.applyLocalEbookProgress(widget.itemId, location: location, progress: progress);
+      if (_didLoadRescue || _didInitViewer) {
+        _progress = progress;
+        _epubController?.display(cfi: location);
+      } else {
+        setState(() {
+          _initialCfi = location;
+          _pendingPercentJump = null;
+          _progress = progress;
+        });
+      }
+      return;
+    }
+    if (progress <= 0 || progress >= 1) return;
+    if (_didInitViewer && _locationsReady) {
+      _pendingPercentJump = null;
+      _progress = progress;
+      _epubController?.toProgressPercentage(progress);
+    } else {
+      setState(() {
+        _pendingPercentJump = progress;
+        _progress = progress;
+      });
     }
   }
 
@@ -2470,6 +2499,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           'cached=${await isEbookCached(widget.itemId, widget.ebookFile)} playing=$playing');
       // Asked while the file downloads, so a slow answer costs no extra wait.
       final serverSpot = _otherAccount ? null : _pullServerPosition(api);
+      if (serverSpot != null) unawaited(serverSpot);
       // Offline, the copy already on the device (cache or export) is used
       // as-is - no version refetch, no server attempt at all.
       final offline = context.read<LibraryProvider>().isOffline;
@@ -2524,7 +2554,6 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         // or read action, because the block cache is not a copy the lists
         // know. The resolver's own call below registers a downloaded book.
         if (onDevice) unawaited(_rememberForOffline(api));
-        await serverSpot;
         // Read while the book wrongly counted as another account's (its
         // account's address changed before downloads followed it): carry on
         // from the spot kept on the phone, which then goes to the server.
@@ -2787,41 +2816,47 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     ''');
   }
 
+  void _applyPageInfo(Map<String, dynamic> data) {
+    if (!mounted) return;
+    final page = (data['page'] as num?)?.toInt() ?? 0;
+    final total = (data['total'] as num?)?.toInt() ?? 0;
+    final href = data['href'] as String? ?? '';
+    // Resolve the current section to its chapter title; keep the last one
+    // if this section isn't in the TOC.
+    final chapter = href.isNotEmpty
+        ? (_chapterForHref(href) ?? _currentChapterTitle)
+        : _currentChapterTitle;
+    // Brief total=0 reports happen at chapter handoffs; keep the last
+    // valid count visible rather than blanking the indicator.
+    if (total == 0 && _chapterPageTotal > 0) return;
+    if (page != _chapterPage ||
+        total != _chapterPageTotal ||
+        chapter != _currentChapterTitle) {
+      setState(() {
+        _chapterPage = page;
+        _chapterPageTotal = total;
+        _currentChapterTitle = chapter;
+      });
+    }
+  }
+
   void _setupPageInfoHandler() {
     _epubController?.webViewController?.addJavaScriptHandler(
       handlerName: 'pageInfo',
       callback: (args) {
         if (!mounted || args.isEmpty) return;
-        final data = args[0] as Map<String, dynamic>?;
-        if (data == null) return;
-        final page = data['page'] as int? ?? 0;
-        final total = data['total'] as int? ?? 0;
-        final href = data['href'] as String? ?? '';
-        // Resolve the current section to its chapter title; keep the last one
-        // if this section isn't in the TOC.
-        final chapter = href.isNotEmpty
-            ? (_chapterForHref(href) ?? _currentChapterTitle)
-            : _currentChapterTitle;
-        // Brief total=0 reports happen at chapter handoffs; keep the last
-        // valid count visible rather than blanking the indicator.
-        if (total == 0 && _chapterPageTotal > 0) return;
-        if (page != _chapterPage ||
-            total != _chapterPageTotal ||
-            chapter != _currentChapterTitle) {
-          setState(() {
-            _chapterPage = page;
-            _chapterPageTotal = total;
-            _currentChapterTitle = chapter;
-          });
-        }
+        final data = args[0];
+        if (data is Map) _applyPageInfo(Map<String, dynamic>.from(data));
       },
     );
     _epubController?.webViewController?.evaluateJavascript(
-      source: '''
+      source: r'''
         (function() {
-          rendition.on('relocated', function(location) {
+          var gen = 0;
+          function send(myGen, location, allowFallback) {
+            if (myGen !== gen) return;
             var info = (typeof readerPageInfo === 'function') ? readerPageInfo() : null;
-            if (!info && location && location.start && location.start.displayed) {
+            if (!info && allowFallback && location && location.start && location.start.displayed) {
               info = {
                 page: location.start.displayed.page,
                 total: location.start.displayed.total,
@@ -2829,6 +2864,16 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
               };
             }
             if (info) window.flutter_inappwebview.callHandler('pageInfo', info);
+          }
+          rendition.on('relocated', function(location) {
+            var myGen = ++gen;
+            send(myGen, location, true);
+            // The manager's layout can settle a frame or two after relocated
+            // (especially at a chapter handoff); read again once it has.
+            requestAnimationFrame(function() {
+              send(myGen, location, false);
+              setTimeout(function() { send(myGen, location, false); }, 120);
+            });
           });
         })();
       ''',
@@ -3268,42 +3313,25 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
 
   void _showChapterList() {
     final cs = Theme.of(context).colorScheme;
-    // Open with the list parked on the chapter the reader is actually in,
-    // instead of the top of the book every time.
-    final currentTitle = _currentChapterTitle?.trim();
-    final currentIdx = (currentTitle == null || currentTitle.isEmpty)
+    // Same placement as upstream: a fixed row height lets the list open with
+    // the current chapter second from the top before its rows are built.
+    const rowHeight = 48.0;
+    final current = _currentChapterTitle == null
         ? -1
-        : _chapters.indexWhere((c) => c.title.trim() == currentTitle);
-    final currentKey = GlobalKey(debugLabel: 'reader-chapter-current');
-    final chapterScroll = ScrollController();
-    // The menu builds on the frame after showAdaptiveActionMenu; jump once its
-    // rows are laid out. The list is built lazily, so the current chapter's row
-    // may not exist yet when it sits far down: jump near it by fraction first,
-    // then align exactly once its row has been built.
-    if (currentIdx >= 0) {
+        : _chapters.indexWhere((c) => c.title.trim() == _currentChapterTitle);
+    final scroll = ScrollController();
+    void place(int triesLeft) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          void align() {
-            final rowCtx = currentKey.currentContext;
-            if (rowCtx != null) {
-              Scrollable.ensureVisible(rowCtx, alignment: 0.12);
-            }
-          }
-
-          align();
-          if (currentKey.currentContext != null ||
-              !chapterScroll.hasClients) {
-            return;
-          }
-          final pos = chapterScroll.position;
-          if (_chapters.isEmpty || pos.maxScrollExtent <= 0) return;
-          final estimate =
-              (currentIdx / _chapters.length) * pos.maxScrollExtent;
-          chapterScroll.jumpTo(estimate.clamp(0.0, pos.maxScrollExtent));
-          WidgetsBinding.instance.addPostFrameCallback((_) => align());
-        });
+        if (!scroll.hasClients) {
+          if (triesLeft > 0) place(triesLeft - 1);
+          return;
+        }
+        final target = max(0, current - 1) * rowHeight;
+        scroll.jumpTo(min(target, scroll.position.maxScrollExtent));
       });
     }
+
+    if (current > 1) place(3);
     showAdaptiveActionMenu(
       context: context,
       backgroundColor: cs.surface,
@@ -3321,17 +3349,14 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
             ),
             Flexible(
               child: ListView.builder(
-                controller: chapterScroll,
+                controller: scroll,
                 shrinkWrap: true,
+                itemExtent: rowHeight,
                 itemCount: _chapters.length,
                 itemBuilder: (ctx, i) {
                   final ch = _chapters[i];
-                  // The chapter being read stands out: accent color, a play
-                  // marker and the badge - the list previously gave no sign
-                  // of where the reader actually was.
-                  final isCurrent = i == currentIdx;
+                  final isCurrent = i == current;
                   return ListTile(
-                    key: i == currentIdx ? currentKey : null,
                     leading: isCurrent
                         ? Icon(Icons.play_arrow_rounded,
                             size: 20, color: cs.primary)
@@ -3358,7 +3383,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           ],
         ),
       ),
-    ).whenComplete(chapterScroll.dispose);
+    ).whenComplete(scroll.dispose);
   }
 
   void _showSettingsSheet() {

@@ -638,6 +638,83 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notStarted => '未开始';
 
   @override
+  String get serialFollowing => '追更';
+
+  @override
+  String get serialFollow => '追更';
+
+  @override
+  String get serialUnfollow => '取消追更';
+
+  @override
+  String get serialFollowedToast => '已加入追更';
+
+  @override
+  String get serialUnfollowedToast => '已取消追更';
+
+  @override
+  String get serialBadgeFollowing => '追更中';
+
+  @override
+  String get serialCaughtUpLabel => '已追到最新';
+
+  @override
+  String get serialCaughtUpToast => '已追到最新，等待更新';
+
+  @override
+  String get serialFollowFinishedClearedToast => '已加入追更，已完成状态已取消';
+
+  @override
+  String get serialFinishedDisabledToast => '追更中的书籍不能标记为已完成，请先取消追更';
+
+  @override
+  String get serialCaughtUpActionTitle => '已追到最新时点击播放';
+
+  @override
+  String get serialCaughtUpReplayLast => '从最后一章开头重播';
+
+  @override
+  String get serialCaughtUpShowHint => '显示等待更新提示';
+
+  @override
+  String get serialKeepFinishedTitle => '播完后保留在正在收听';
+
+  @override
+  String get serialKeepFinishedOnSubtitle => '开启 - 听完的书仍留在正在收听，直到手动移除';
+
+  @override
+  String get serialKeepFinishedOffSubtitle => '关闭 - 听完后从正在收听移除';
+
+  @override
+  String get serialSettingsTitle => '追更设置';
+
+  @override
+  String get serialSettingsSubtitle => '更新后的续播位置与收尾行为';
+
+  @override
+  String get serialResumePositionTitle => '更新后续播位置';
+
+  @override
+  String get serialResumeFirstNewChapter => '新章第一章';
+
+  @override
+  String get serialResumeLastOldChapter => '旧章最后一章';
+
+  @override
+  String serialNewChapters(int count) {
+    return '更新 $count 章';
+  }
+
+  @override
+  String get serialHasUpdate => '有更新';
+
+  @override
+  String get serialUpdateContinue => '有更新，继续收听';
+
+  @override
+  String get libraryNoFollowingBooks => '还没有追更的书';
+
+  @override
   String get downloaded => '已下载';
 
   @override
@@ -1853,7 +1930,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chapterSkipOutro => '跳过片尾';
 
   @override
-  String get chapterSkipShort => '跳过片头/片尾';
+  String get chapterSkipShort => '跳过头尾';
 
   @override
   String get chapterSkipSheetTitle => '章节跳过';

@@ -8,6 +8,7 @@ import 'cover_badges.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../services/audio_player_service.dart';
+import '../services/serial_tracking_service.dart';
 import '../services/download_service.dart';
 import 'author_books_sheet.dart';
 import 'book_detail_sheet.dart';
@@ -47,6 +48,10 @@ class BookResultTile extends StatelessWidget {
     final isDownloaded = itemId != null && DownloadService().isDownloaded(itemId);
     final isFinished = itemId != null && lib.getProgressData(itemId)?['isFinished'] == true;
     final isSkimmed = itemId != null && lib.getProgressData(itemId)?['skimmed'] == true;
+    final isFollowed = itemId != null &&
+        itemId.length <= 36 &&
+        SerialTrackingService.instance.isFollowed(itemId);
+    final showFinished = isFinished && !isFollowed;
 
     String? coverUrl;
     final bookOrbitApi = context.read<AuthProvider>().apiService;
@@ -112,14 +117,19 @@ class BookResultTile extends StatelessWidget {
                             style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.w600)),
                         ),
                       ),
-                    if (isFinished)
+                    if (isFollowed)
                       Positioned(
                         top: 3, right: 3,
+                        child: CoverFollowingBadge(itemId: itemId),
+                      ),
+                    if (showFinished)
+                      Positioned(
+                        top: (isFollowed ? 24 : 3), right: 3,
                         child: CoverFinishedBadge(isSkimmed: isSkimmed),
                       ),
                     if (isExplicit)
                       Positioned(
-                        top: isFinished ? 21 : 3, right: 3,
+                        top: 3 + (isFollowed ? 21 : 0) + (showFinished ? 21 : 0), right: 3,
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
                           decoration: BoxDecoration(

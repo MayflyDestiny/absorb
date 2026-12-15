@@ -22,6 +22,7 @@ import '../services/chromecast_service.dart';
 import '../services/bookmark_service.dart';
 import '../services/metadata_override_service.dart';
 import '../services/session_cache.dart';
+import '../services/playback_manifest.dart';
 import '../services/socket_service.dart';
 import '../services/book_search_index.dart';
 import '../services/home_widget_service.dart';
@@ -39,6 +40,7 @@ import '../services/ebook_progress_store.dart';
 import '../services/screen_wake.dart';
 import '../services/up_next_narration.dart';
 import '../services/narrated_books.dart';
+import '../services/serial_tracking_service.dart';
 
 part '_lp_state.dart';
 part '_lp_core.dart';
@@ -52,6 +54,84 @@ class LibraryProvider extends ChangeNotifier
 
   Future<void> waitForActiveAccountReady() =>
       _accountReadyCompleter?.future ?? Future.value();
+
+  void _handleSerialBookCaughtUp(
+      String itemId, double position, double duration) {
+    SerialTrackingService.instance.markCaughtUp(itemId);
+    final existing = Map<String, dynamic>.from(_progressMap[itemId] ?? {});
+    final dur = duration > 0
+        ? duration
+        : ((existing['duration'] as num?)?.toDouble() ?? 0);
+    final pos = dur > 0 ? position.clamp(0.0, dur).toDouble() : position;
+    existing['currentTime'] = pos;
+    existing['duration'] = dur;
+    existing['progress'] = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
+    existing['isFinished'] = false;
+    existing.remove('finishedAt');
+    _progressMap[itemId] = existing;
+    _locallyFinishedItems.remove(itemId);
+    _localProgressOverrides.remove(itemId);
+    _resetItems.remove(itemId);
+    if (dur > 0) {
+      unawaited(ProgressSyncService()
+          .deleteLocal(itemId)
+          .then((_) => ProgressSyncService().cacheServerProgress(
+                itemId: itemId,
+                currentTime: pos,
+                duration: dur,
+                isFinished: false,
+                overridePending: true,
+              )));
+    }
+    final navigator = rootNavigatorKey.currentState;
+    if (navigator != null) {
+      final l = AppLocalizations.of(navigator.context);
+      if (l != null) {
+        showNavigatorOverlayToast(navigator, l.serialCaughtUpToast,
+            icon: Icons.notifications_active_rounded);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Enabling follow on an already-finished book clears the finished state
+  /// (locally and on the server) while keeping the saved spot at the end, and
+  /// brings the book back into Absorbing.
+  void clearFinishedForSerialFollow(
+      String itemId, Map<String, dynamic>? item, double duration) {
+    final info = SerialTrackingService.instance.infoFor(itemId);
+    final end = (info?.contentEnd ?? 0) > 0 ? info!.contentEnd : duration;
+    final pos = end > 1 ? end - 1.0 : end;
+    // Clear the visible finished state and put the card back in Absorbing
+    // right away; the server unfinish runs behind it.
+    final existing = Map<String, dynamic>.from(_progressMap[itemId] ?? {});
+    existing['currentTime'] = pos;
+    existing['duration'] = end;
+    existing['progress'] = end > 0 ? (pos / end).clamp(0.0, 1.0) : 0.0;
+    existing['isFinished'] = false;
+    existing.remove('finishedAt');
+    _progressMap[itemId] = existing;
+    _locallyFinishedItems.remove(itemId);
+    _localProgressOverrides.remove(itemId);
+    _resetItems.remove(itemId);
+    unawaited(retainSerialInAbsorbing(itemId, item));
+    notifyListeners();
+    unawaited(_clearFinishedForSerialGrowth(
+      itemId,
+      item,
+      resumeAt: pos,
+      contentEnd: end,
+    ));
+  }
+
+  void observeSerialItem(String itemId, Map<String, dynamic> item,
+      {String source = 'detail'}) {
+    unawaited(SerialTrackingService.instance.ensureLoaded());
+    _applySerialObservedItem(itemId, item, source: source);
+  }
+
+  bool isSerialInitialized(String itemId) =>
+      SerialTrackingService.instance.infoFor(itemId) != null;
 
   void _completeAccountLoad(int generation) {
     if (generation != _accountLoadGeneration) return;
@@ -79,8 +159,18 @@ class LibraryProvider extends ChangeNotifier
     // Flutter UI wasn't foregrounded yet (e.g. Android Auto cold-start,
     // where updateAuth may not run until much later).
     AudioPlayerService.setOnBookFinishedCallback(markFinishedLocally);
+    AudioPlayerService.setOnSerialCaughtUpCallback(_handleSerialBookCaughtUp);
     AudioPlayerService.onAppPlay = (itemId) => unawaited(UpNextNarration.instance.checkOnPlay(this, itemId));
     AudioPlayerService.setOnAutoQueueAdvancedCallback((oldItemId) {
+      // A followed book that ran out of chapters stays caught-up, not finished.
+      if (oldItemId.length <= 36 &&
+          SerialTrackingService.instance.isFollowed(oldItemId)) {
+        final pd = _progressMap[oldItemId];
+        final dur = (pd?['duration'] as num?)?.toDouble() ?? 0;
+        final pos = dur > 1 ? dur - 1.0 : dur;
+        _handleSerialBookCaughtUp(oldItemId, pos, dur);
+        return;
+      }
       // Pre-buffer auto-advance already loaded and started the next item.
       // Mark the old one finished WITHOUT triggering normal auto-advance
       // (which would call playItem again and rebuild the source).
@@ -88,6 +178,7 @@ class LibraryProvider extends ChangeNotifier
     });
     AudioPlayerService.setOnPeekNextItemCallback(peekNextQueueItemForPreBuffer);
     AudioPlayerService.setOnWillAutoAdvanceCallback(willAutoAdvanceAfterFinish);
+    AudioPlayerService.itemUpdatedAtLookup = itemUpdatedAt;
     AudioPlayerService.setOnPlayStartedCallback((key, duration) async {
       await _prepareAbsorbingForPlayback(key, duration);
       if (AppPlatform.lacksDownloads) return;
@@ -202,6 +293,7 @@ class LibraryProvider extends ChangeNotifier
       _accountReadyCompleter = Completer<void>();
 
       if (isNewUser || isFreshLogin) {
+        unawaited(SerialTrackingService.instance.reloadForAccount());
         _libraries = [];
         _librariesFromCache = false;
         _selectedLibraryId = null;

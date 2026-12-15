@@ -70,17 +70,42 @@ class CoverBlurCache {
     _latestIdentity = meta.lastIdentity;
     _playingItemKey = meta.playing;
     _playingIdentity = meta.playingIdentity;
-    // main 只带 now-playing + 最后浏览这两张；其余交给首屏的滑动窗口预热，
-    // 避免启动阶段把 6 个槽位都占满。
-    final identities = <String>{
-      if (_playingIdentity != null) _playingIdentity!,
-      if (_latestIdentity != null) _latestIdentity!,
-    };
+    // Bring back the now-playing / last-viewed covers plus the recent cards
+    // the list/card page remembered too, so first-frame leases hit memory
+    // instead of waiting for the disk read after the page is already up.
+    final identities = <String>[];
+    void add(String? identity) {
+      if (identity != null && identity.isNotEmpty && !identities.contains(identity)) {
+        identities.add(identity);
+      }
+    }
+    add(_playingIdentity);
+    add(_latestIdentity);
+    // Only the few covers the first frame actually paints; neighbours load
+    // their own disk copy asynchronously when their card is built, so the
+    // process isn't stuck decoding eight PNGs before runApp.
+    for (final entry in meta.items.entries.toList().reversed) {
+      if (identities.length >= 3) break;
+      add(entry.value);
+    }
     for (final identity in identities) {
       if (_entries.containsKey(identity)) continue;
       final image = await _loadFromDisk(identity);
       if (image != null) _storeIfAbsent(identity, image);
     }
+  }
+
+  /// Lease a bitmap straight from the disk cache when it isn't in memory yet.
+  /// Cards use this for their own cover identity so the placeholder can show
+  /// the previous session's blurred cover even before the clear cover image
+  /// has resolved.
+  Future<CoverBlurLease?> leaseFromDisk(String identity) async {
+    final held = lease(identity);
+    if (held != null) return held;
+    final image = await _loadFromDisk(identity);
+    if (image == null) return null;
+    _storeIfAbsent(identity, image);
+    return lease(identity);
   }
 
   /// 同步取 [preloadLatest] 留下的、且属于 [itemKey] 的那张模糊图。
@@ -140,10 +165,14 @@ class CoverBlurCache {
       _playingIdentity = identity;
     }
     final meta = await _readLatestMeta();
-    final items = <String, String>{...?meta?.items, itemKey: identity};
+    final items = <String, String>{...?meta?.items};
+    // Re-insert so the newest entry is also the most recent in map order.
+    items.remove(itemKey);
+    items[itemKey] = identity;
     while (items.length > 30) {
       items.remove(items.keys.first);
     }
+    _itemIdentities = Map<String, String>.of(items);
     final file = await _metaFile();
     if (file == null) return;
     try {

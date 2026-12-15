@@ -36,6 +36,10 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
   String _dismissStyle = 'classic';
   String _mode = 'swipe';
   bool _stylesLoaded = false;
+  bool _routeSettled = false;
+  bool _showBack = false;
+  int _demoRun = 0;
+  Animation<double>? _routeAnimation;
   final GlobalKey _frontCardKey = GlobalKey(debugLabel: 'preview-front');
   final GlobalKey _backCardKey = GlobalKey(debugLabel: 'preview-back');
 
@@ -47,7 +51,32 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final anim = ModalRoute.of(context)?.animation;
+    if (!identical(anim, _routeAnimation)) {
+      _routeAnimation?.removeStatusListener(_onRouteStatus);
+      _routeAnimation = anim;
+      _routeAnimation?.addStatusListener(_onRouteStatus);
+      _routeSettled = anim == null || anim.status == AnimationStatus.completed;
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.completed) {
+      if (!_routeSettled) setState(() => _routeSettled = true);
+    } else if (status == AnimationStatus.reverse) {
+      _demoRun++;
+      _demo.stop();
+      _demo.value = 0;
+      if (_showBack) setState(() => _showBack = false);
+    }
+  }
+
+  @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
     PlayerSettings.settingsChanged.removeListener(_onSettingsChanged);
     _demo.dispose();
     super.dispose();
@@ -81,15 +110,16 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
   }
 
   void _play(String mode) {
+    final run = ++_demoRun;
     _mode = mode;
     _demo.stop();
-    _demo.forward(from: 0).whenComplete(() {
-      if (!mounted) return;
-      Future<void>.delayed(const Duration(milliseconds: 360), () {
-        if (mounted && !_demo.isAnimating && _demo.value >= 1) {
-          _demo.reverse();
-        }
-      });
+    if (!_showBack) setState(() => _showBack = true);
+    _demo.forward(from: 0).whenComplete(() async {
+      if (!mounted || run != _demoRun) return;
+      await Future<void>.delayed(const Duration(milliseconds: 360));
+      if (!mounted || run != _demoRun || _demo.isAnimating || _demo.value < 1) return;
+      await _demo.reverse();
+      if (mounted && run == _demoRun) setState(() => _showBack = false);
     });
   }
 
@@ -281,6 +311,26 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final panel = BoxDecoration(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+    );
+    // Building the real cards during the route push transition made opening
+    // this page hitch. Wait until the route has settled, then mount the cards.
+    if (!_routeSettled) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: panel,
+          child: Center(
+            child: Icon(Icons.style_rounded,
+                size: 36, color: cs.onSurfaceVariant.withValues(alpha: 0.25)),
+          ),
+        ),
+      );
+    }
     final lib = context.watch<LibraryProvider>();
     final player = AudioPlayerService();
     final books = buildAbsorbingList(
@@ -304,7 +354,9 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
             player: player,
             preview: true,
           );
-    final back = backItem == null
+    // The back card is only visible while a swipe or dismiss demo plays;
+    // keeping it out of the idle tree halves the preview's build and paint cost.
+    final back = (!_showBack || backItem == null)
         ? null
         : AbsorbingCard(
             key: _backCardKey,
@@ -316,11 +368,7 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
       child: Container(
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
-        ),
+        decoration: panel,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -338,34 +386,36 @@ class _AbsorbingCardPreviewState extends State<AbsorbingCardPreview>
                           size: 40, color: cs.onSurfaceVariant))
                   : FittedBox(
                       fit: BoxFit.contain,
-                      child: SizedBox(
-                        width: cardWidth,
-                        height: cardHeight,
-                        child: IgnorePointer(
-                          child: ExcludeSemantics(
-                            child: AnimatedBuilder(
-                              animation: _demo,
-                              builder: (context, _) {
-                                if (_mode == 'swipe' &&
-                                    _swipeStyle == 'carousel' &&
-                                    back != null) {
-                                  return _carouselSwipeStage(front, back,
-                                      cardWidth, cardHeight, _demo.value);
-                                }
-                                if (_mode == 'swipe' && back != null) {
-                                  return _swipeStage(front, back, cardWidth,
-                                      cardHeight, _demo.value);
-                                }
-                                return Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (back != null)
-                                      _backDismiss(back, _demo.value),
-                                    _frontDismiss(front, cardWidth, cardHeight,
-                                        _demo.value),
-                                  ],
-                                );
-                              },
+                      child: RepaintBoundary(
+                        child: SizedBox(
+                          width: cardWidth,
+                          height: cardHeight,
+                          child: IgnorePointer(
+                            child: ExcludeSemantics(
+                              child: AnimatedBuilder(
+                                animation: _demo,
+                                builder: (context, _) {
+                                  if (_mode == 'swipe' &&
+                                      _swipeStyle == 'carousel' &&
+                                      back != null) {
+                                    return _carouselSwipeStage(front, back,
+                                        cardWidth, cardHeight, _demo.value);
+                                  }
+                                  if (_mode == 'swipe' && back != null) {
+                                    return _swipeStage(front, back, cardWidth,
+                                        cardHeight, _demo.value);
+                                  }
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (back != null)
+                                        _backDismiss(back, _demo.value),
+                                      _frontDismiss(front, cardWidth, cardHeight,
+                                          _demo.value),
+                                    ],
+                                  );
+                                },
+                              ),
                             ),
                           ),
                         ),

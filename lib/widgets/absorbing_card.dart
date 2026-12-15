@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import '../services/cover_blur_cache.dart';
+import '../services/cover_palette_cache.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cached_network_image_platform_interface/cached_network_image_platform_interface.dart'
@@ -20,8 +21,11 @@ import '../services/audio_player_service.dart';
 import '../services/download_service.dart';
 import '../services/mini_window.dart';
 import 'absorbing_shared.dart';
+import 'cover_badges.dart';
 import 'ebook_router.dart';
 import 'overlay_toast.dart';
+import '../services/chapter_cache.dart';
+import '../services/serial_tracking_service.dart';
 import '../services/ebook_cache.dart';
 import '../services/find_in_ebook.dart';
 import '../services/lyrics_service.dart';
@@ -205,11 +209,18 @@ class AbsorbingCardState extends State<AbsorbingCard>
   bool _isStarting = false;
   List<dynamic>? _fetchedChapters;
   Map<String, dynamic>? _fetchedEbookFile;
+  int? _cachedChaptersUpdatedAt;
+  bool _ebookKnownFromCache = false;
   // Server-change tick last acted on, so a same-id item_updated (e.g. an ebook
   // file added to this book) re-runs the full-item fetch. The card is kept
   // alive with a stable key, so without this it never picks up a server change.
   int? _lastSeenUpdatedAt;
   bool _refetchingItem = false;
+  // Deferred refill of the expanded item while playback owns the pipe: the
+  // background channel answers null instead of queueing behind audio, and a
+  // bounded retry picks it up once the pipe is free again.
+  Timer? _itemFetchRetryTimer;
+  int _itemFetchRetries = 0;
   StreamSubscription<Duration>? _chapterTrackSub;
   int _lastChapterIdx = -1;
   ui.Image? _blurredCover; // Precached blurred background
@@ -272,7 +283,19 @@ class AbsorbingCardState extends State<AbsorbingCard>
     return mounted ? AppLocalizations.of(context)!.unknown : 'Unknown';
   }
   String get _author => _metadata['authorName'] as String? ?? '';
-  double get _duration => (_media['duration'] as num?)?.toDouble() ?? 0;
+  double get _duration {
+    final mediaDuration = (_media['duration'] as num?)?.toDouble() ?? 0;
+    if (_isPodcastEpisode) return mediaDuration;
+    var chaptersEnd = 0.0;
+    for (final ch in _chapters) {
+      if (ch is! Map) continue;
+      final end = (ch['end'] as num?)?.toDouble() ?? 0;
+      if (end > chaptersEnd) chaptersEnd = end;
+    }
+    final serialEnd =
+        SerialTrackingService.instance.infoFor(_itemId)?.contentEnd ?? 0;
+    return math.max(mediaDuration, math.max(chaptersEnd, serialEnd));
+  }
   Map<String, dynamic>? get _ebookFile =>
       (_media['ebookFile'] as Map<String, dynamic>?) ?? _fetchedEbookFile;
   String? get _ebookExt {
@@ -280,6 +303,13 @@ class AbsorbingCardState extends State<AbsorbingCard>
     return ext.isEmpty ? null : ext;
   }
   List<dynamic> get _chapters {
+    // While loaded, the player holds the freshest chapter list (it adopts
+    // server updates live); keep a copy so the card still shows the last
+    // chapter after the player clears its state on completion.
+    if (_isActive && widget.player.chapters.isNotEmpty) {
+      _fetchedChapters = widget.player.chapters;
+      return widget.player.chapters;
+    }
     // Prefer fetched chapters (from full item or episode), fall back to inline data
     if (_fetchedChapters != null && _fetchedChapters!.isNotEmpty) return _fetchedChapters!;
     final inline = _media['chapters'] as List<dynamic>? ?? [];
@@ -287,8 +317,6 @@ class AbsorbingCardState extends State<AbsorbingCard>
     // For podcast episodes, chapters live on the episode object
     final epChapters = _recentEpisode?['chapters'] as List<dynamic>? ?? [];
     if (epChapters.isNotEmpty) return epChapters;
-    // For active podcast episodes, chapters come from the playback session
-    if (_isActive && widget.player.chapters.isNotEmpty) return widget.player.chapters;
     return [];
   }
   bool get _isActive {
@@ -328,11 +356,18 @@ class AbsorbingCardState extends State<AbsorbingCard>
             : _isActive
                 ? widget.player.speed
                 : _savedSpeed;
+    final serial = SerialTrackingService.instance;
+    final serialCaughtUp = !_isPodcastEpisode &&
+        serial.isFollowed(_itemId) &&
+        serial.isCaughtUp(_itemId) &&
+        !serial.hasPendingUpdate(_itemId);
     final double currentPosition;
     if (_isCastingThis) {
       currentPosition = cast.castPosition.inMilliseconds / 1000.0;
     } else if (_isActive) {
       currentPosition = widget.player.position.inMilliseconds / 1000.0;
+    } else if (serialCaughtUp) {
+      currentPosition = totalDuration > 1 ? totalDuration - 1 : totalDuration;
     } else {
       final lib = context.read<LibraryProvider>();
       final progress = _episodeId == null
@@ -471,6 +506,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     NativeTabBar.active.addListener(_onLookChanged);
     _colorSettings.addListener(_onColorSettings);
     _reloadButtonOrder();
+    SerialTrackingService.instance.addListener(_onSerialChanged);
     if (AppPlatform.isTv && _fullScreen) {
       // Opened as the player on its own: the remote starts on play.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -480,23 +516,42 @@ class AbsorbingCardState extends State<AbsorbingCard>
     // AbsorbingScreen 已经把邻近卡片的模糊图预热进 CoverBlurCache（上一次
     // 会话的由 app_shell 记录并预加载）。initState 里同步取一次租约，首帧
     // 就是模糊背景，而不是先占位再等一次异步渲染。
-    final initialIdentity = _currentCoverIdentity();
+    final lib = context.read<LibraryProvider>();
+    final initialUrl =
+        lib.getCoverUrl(_itemId, width: 1200, updatedAt: _coverUpdatedAt(lib));
+    final initialIdentity = _coverIdentity(initialUrl, lib);
     if (initialIdentity != null) {
       final cached = CoverBlurCache.instance.lease(initialIdentity);
       if (cached != null) {
         _blurLease = cached;
         _blurredCover = cached.image;
         _blurredCoverIdentity = initialIdentity;
+      } else if (initialUrl != null && initialUrl.isNotEmpty) {
+        // Fresh process: the blurred bitmap may already be on disk from the
+        // last session. Read it now instead of waiting for the clear cover
+        // to finish decoding first, so the card doesn't sit on a dark/title
+        // placeholder.
+        _pendingBlurIdentity = initialIdentity;
+        final ImageProvider provider = isLocalFilePath(initialUrl)
+            ? FileImage(File(initialUrl))
+            : CachedNetworkImageProvider(
+                imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet,
+                initialUrl,
+                headers: lib.mediaHeaders,
+                cacheKey: initialIdentity,
+              );
+        unawaited(_precacheBlur(provider, initialIdentity));
       }
     }
     // 占位层：app_shell 已把上次会话的模糊封面记到本 item 名下并预加载进
-    // 内存；同步取租约让占位层第一帧就是模糊封面，没有才异步读盘。
+    // 内存；同步取租约让占位层第一帧就是模糊封面，没有才异步读盘（先按
+    // 本卡片自己的 identity 读，未记过也不至于退回标题首字占位）。
     final latestPlaceholder =
         CoverBlurCache.instance.cachedLatestLeaseFor(_lyricsKey);
     if (latestPlaceholder != null) {
       _placeholderBlurLease = latestPlaceholder;
     } else {
-      unawaited(_loadPlaceholderBlur());
+      unawaited(_loadPlaceholderBlur(initialIdentity));
     }
     _registerShown();
     if (_fullScreen) {
@@ -508,6 +563,12 @@ class AbsorbingCardState extends State<AbsorbingCard>
   }
 
   void _onSpeedMaybeChanged() => _loadSavedSpeed();
+
+  void _onSerialChanged() {
+    if (!mounted) return;
+    if (_chapters.isEmpty) unawaited(_fetchChaptersIfNeeded());
+    setState(() {});
+  }
 
   /// Which library this card's item belongs to, for the per-library cover
   /// shape. The absorbing shelf item can be a lean/synthetic map without a
@@ -606,24 +667,147 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (mounted) setState(() {});
   }
 
-  Future<void> _fetchChaptersIfNeeded() async {
-    // Skip when the inline item already has both chapters and ebookFile
+  /// Paint the real chapter title and the chapter-scoped bar on the first
+  /// frame of a cold start.
+  ///
+  /// The shelf item is a minified entity and carries no `media.chapters`, so
+  /// an inactive card falls back to the book title and the whole-book span:
+  /// that is why the continue-listening card showed the book name and total
+  /// progress until the multi-MB expanded item came back over the wire.
+  /// `ChapterCache` holds just that list (a few KB) from the last fetch or
+  /// playback, so reading it back restores the fork's disk-first behaviour
+  /// without decoding the full item.
+  Future<void> _hydrateChaptersFromDisk() async {
+    // Podcast chapters belong to the episode, not the item: the cache holds
+    // the item's own list and must never stand in for one of its episodes.
+    if (_episodeId != null) return;
+    if (_chapters.isNotEmpty && _ebookFile != null) return;
+    final api = context.read<AuthProvider>().apiService;
+    ChapterCacheMeta? meta;
+    try {
+      meta = await ChapterCache.readMeta(_itemId);
+    } catch (_) {}
+    if (!mounted) return;
+    if (meta != null) {
+      if (_chapters.isEmpty && meta.chapters.isNotEmpty) {
+        _applyChapters(meta.chapters);
+      }
+      _cachedChaptersUpdatedAt = meta.updatedAt;
+      if (meta.ebookKnown) {
+        _ebookKnownFromCache = true;
+        final ef = meta.ebookFile;
+        if (ef != null && _ebookFile == null && mounted) {
+          setState(() => _fetchedEbookFile = ef);
+        }
+      }
+    }
+    if (widget.preview) return;
+    if (_chapters.isNotEmpty && _ebookKnownFromCache) return;
+    // Cache miss (a copy written before the chapter cache existed, or one
+    // invalidated by an item_updated): the full item on disk still has the
+    // list. Large payloads decode off the UI isolate.
+    Map<String, dynamic>? full;
+    try {
+      full = await api?.getCachedLibraryItem(_itemId);
+    } catch (_) {}
+    if (!mounted || full == null) return;
+    final media = full['media'] as Map<String, dynamic>? ?? {};
+    if (_chapters.isEmpty) {
+      final chapters = media['chapters'] as List<dynamic>? ?? const [];
+      if (chapters.isNotEmpty) _applyChapters(chapters);
+    }
+    if (_ebookFile == null) {
+      final ef = resolveEbookFile(full);
+      if (ef != null && mounted) setState(() => _fetchedEbookFile = ef);
+    }
+    _cachedChaptersUpdatedAt ??= (full['updatedAt'] as num?)?.toInt();
+    _ebookKnownFromCache = true;
+  }
+
+  void _applyChapters(List<dynamic> chapters) {
+    setState(() => _fetchedChapters = chapters);
+    // The active card's player may have restored paused with no chapter list
+    // of its own, or still hold the pre-update list after a server chapter
+    // edit; hand the fresh list over either way.
+    if (_isActive) {
+      widget.player.adoptServerChapters(chapters);
+    }
+  }
+
+  /// The background channel skips (returns null) while audio owns the pipe or
+  /// another card's transfer is running, so come back once it settles. Five
+  /// seconds apart for up to five minutes - a chapter seek restarts the
+  /// settle window, so a longer gap would miss every pause. Chapters already
+  /// painted from disk; this only fills the ebook file and any chapter edit
+  /// made after the cache was written.
+  void _scheduleItemFetchRetry() {
+    if (!mounted || _itemFetchRetries >= 60) return;
+    _itemFetchRetryTimer?.cancel();
+    _itemFetchRetryTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      _itemFetchRetries++;
+      unawaited(_fetchChaptersIfNeeded());
+    });
+  }
+
+  Future<void> _fetchChaptersIfNeeded({
+    bool prioritize = false,
+    bool force = false,
+  }) async {
     final inlineEbook = _media['ebookFile'] as Map<String, dynamic>?;
-    if (_chapters.isNotEmpty && inlineEbook != null) return;
-    // Fetch full item to fill in whatever's missing
+    if (!force) {
+      await _hydrateChaptersFromDisk();
+      // The settings preview is not the live card: read local data if present,
+      // but don't start background item transfers or their retry timers.
+      if (widget.preview) return;
+      // Skip when the inline item already has both chapters and ebookFile
+      if (_chapters.isNotEmpty && inlineEbook != null) return;
+      // Chapters + ebook availability from the on-disk cache cover what the
+      // card paints, as long as neither the shelf item nor the provider's
+      // revision tick is newer. Pulling the multi-MB full item again every
+      // cold start was the stutter source.
+      final shelfTs = (widget.item['updatedAt'] as num?)?.toInt();
+      final providerTs = context.read<LibraryProvider>().itemUpdatedAt(_itemId);
+      int? newestTs;
+      for (final t in [shelfTs, providerTs]) {
+        if (t != null && (newestTs == null || t > newestTs)) newestTs = t;
+      }
+      final cachedTs = _cachedChaptersUpdatedAt;
+      if (_chapters.isNotEmpty &&
+          _ebookKnownFromCache &&
+          (newestTs == null || cachedTs == null || cachedTs >= newestTs)) {
+        return;
+      }
+    } else if (widget.preview) {
+      return;
+    }
+    // Fetch full item to fill in whatever's missing / whatever changed.
     final auth = context.read<AuthProvider>();
     final api = auth.apiService;
     if (api == null) return;
     try {
-      final fullItem = await api.getLibraryItem(_itemId);
-      if (fullItem != null && mounted) {
+      // Automatic fills use the low-priority channel rather than
+      // getLibraryItem: a card's expanded item is multi-MB, and three cards
+      // fetching at once owned the pipe while audio was starting (3.4 + 6.6 +
+      // 2.9MB in the field log). That path serializes transfers and yields to
+      // playback; a user-initiated Read or a server-change refresh waits for
+      // the item instead.
+      final fullItem = (prioritize || force)
+          ? await api.getLibraryItem(_itemId)
+          : await api.fetchLibraryItemBackground(_itemId);
+      if (fullItem == null) {
+        if (!force) _scheduleItemFetchRetry();
+        return;
+      }
+      _itemFetchRetries = 0;
+      if (mounted) {
         final media = fullItem['media'] as Map<String, dynamic>? ?? {};
         // Cache ebookFile if the inline item didn't have it. resolveEbookFile
         // also covers supplementary-only books (audiobooks-only libraries
         // never set media.ebookFile).
-        if (inlineEbook == null) {
+        if (inlineEbook == null || force) {
           final ef = resolveEbookFile(fullItem);
-          if (ef != null) setState(() => _fetchedEbookFile = ef);
+          setState(() => _fetchedEbookFile = ef);
         }
         // Books: chapters at media level
         var chapters = media['chapters'] as List<dynamic>? ?? [];
@@ -637,12 +821,10 @@ class AbsorbingCardState extends State<AbsorbingCard>
             }
           }
         }
+        _cachedChaptersUpdatedAt = (fullItem['updatedAt'] as num?)?.toInt();
+        _ebookKnownFromCache = true;
         if (chapters.isNotEmpty) {
-          setState(() => _fetchedChapters = chapters);
-          // If this is the active item and player has no chapters, update them
-          if (_isActive && widget.player.chapters.isEmpty) {
-            widget.player.updateChapters(chapters);
-          }
+          _applyChapters(chapters);
         }
       }
     } catch (_) {}
@@ -658,17 +840,27 @@ class AbsorbingCardState extends State<AbsorbingCard>
   void _maybeRefetchOnServerChange(LibraryProvider lib) {
     final ts = lib.itemUpdatedAt(_itemId);
     if (ts == _lastSeenUpdatedAt) return;
+    final firstTick = _lastSeenUpdatedAt == null;
     _lastSeenUpdatedAt = ts;
+    if (firstTick &&
+        (ts == null ||
+            (_cachedChaptersUpdatedAt != null &&
+                ts <= _cachedChaptersUpdatedAt!))) {
+      return;
+    }
     // The cover may have changed server-side. Drop the cached provider and
     // accent scheme so they re-derive from the new cache-busted URL (the
     // blurred background already re-derives itself on URL change in build).
     _coverProvider = null;
     _rawCoverScheme = null;
-    if (_ebookFile != null || _refetchingItem) return;
+    if (widget.preview || _refetchingItem) return;
     _refetchingItem = true;
+    _ebookKnownFromCache = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        await _fetchChaptersIfNeeded();
+        // A newer revision may have added chapters, not just an ebook: always
+        // pull the fresh item instead of stopping at the old ebook check.
+        await _fetchChaptersIfNeeded(force: true);
       } finally {
         _refetchingItem = false;
       }
@@ -784,8 +976,11 @@ class AbsorbingCardState extends State<AbsorbingCard>
   }
 
   /// 占位模糊图不在内存里时从磁盘读（上次会话落盘的那张）。
-  Future<void> _loadPlaceholderBlur() async {
-    final lease = await CoverBlurCache.instance.latestLeaseFor(_lyricsKey);
+  Future<void> _loadPlaceholderBlur([String? fallbackIdentity]) async {
+    var lease = await CoverBlurCache.instance.latestLeaseFor(_lyricsKey);
+    if (lease == null && fallbackIdentity != null) {
+      lease = await CoverBlurCache.instance.leaseFromDisk(fallbackIdentity);
+    }
     if (!mounted || _blurLease != null || _placeholderBlurLease != null) {
       lease?.release();
       return;
@@ -913,8 +1108,10 @@ class AbsorbingCardState extends State<AbsorbingCard>
     _colorSettings.removeListener(_onColorSettings);
     ChromecastService().removeListener(_onCastChanged);
     DownloadService().removeListener(_onDownloadChanged);
+    SerialTrackingService.instance.removeListener(_onSerialChanged);
     widget.player.removeListener(_onSpeedMaybeChanged);
     _chapterTrackSub?.cancel();
+    _itemFetchRetryTimer?.cancel();
     _discardBlurredCover();
     _placeholderBlurLease?.release();
     _edgeBarExpanded.dispose();
@@ -965,9 +1162,13 @@ class AbsorbingCardState extends State<AbsorbingCard>
   void _pickCoverPaletteColor(ImageProvider provider, String coverIdentity) {
     if (_paletteFor == coverIdentity) return;
     _paletteFor = coverIdentity;
-    _coverPaletteColor = CoverAccents.known(coverIdentity);
+    _coverPaletteColor = CoverAccents.known(coverIdentity) ??
+        CoverPaletteCache.instance.accentFor(coverIdentity);
     if (_coverPaletteColor != null) return;
     CoverAccents.seed(coverIdentity, provider).then((color) {
+      if (color != null) {
+        CoverPaletteCache.instance.storeAccent(coverIdentity, color);
+      }
       if (!mounted || _paletteFor != coverIdentity || color == null) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _paletteFor == coverIdentity) setState(() => _coverPaletteColor = color);
@@ -977,7 +1178,10 @@ class AbsorbingCardState extends State<AbsorbingCard>
 
   void _onCoverLoaded(ImageProvider provider, String coverIdentity) {
     if (_currentCoverIdentity() != coverIdentity) return;
-    debugPrint('[Card] cover resolved $coverIdentity');
+    // No logging here on purpose: this runs from the image builder on every
+    // build of the card, and a field log showed it producing 5k lines in three
+    // minutes (the card row rebuilding per frame) - enough logcat I/O to hold
+    // the UI thread by itself.
     _pickCoverPaletteColor(provider, coverIdentity);
     if (_coverProviderIdentity != coverIdentity) {
       _rawCoverScheme = null;
@@ -1031,6 +1235,13 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (_rawCoverScheme != null && _coverBrightness == brightness && _coverTrue == trueColors) return;
     _coverBrightness = brightness;
     _coverTrue = trueColors;
+    if (!trueColors) {
+      final cached = CoverPaletteCache.instance.schemeFor(coverIdentity, brightness);
+      if (cached != null) {
+        _rawCoverScheme = cached;
+        return;
+      }
+    }
     // True cover colors builds from the cover's own accent; the softer default
     // keeps Material's read of the whole image.
     final Future<ColorScheme?> scheme = trueColors
@@ -1040,6 +1251,9 @@ class AbsorbingCardState extends State<AbsorbingCard>
     scheme
         .then((s) {
           if (s == null) return;
+          if (!trueColors) {
+            CoverPaletteCache.instance.storeScheme(coverIdentity, brightness, s);
+          }
           if (mounted &&
               _coverProviderIdentity == coverIdentity &&
               _coverBrightness == brightness) {
@@ -1061,12 +1275,14 @@ class AbsorbingCardState extends State<AbsorbingCard>
   void _adoptBlurLease(CoverBlurLease lease, String coverIdentity) {
     final oldLease = _blurLease;
     final oldImage = _blurLease == null ? _blurredCover : null;
-    var luminance = CoverBlurCache.instance.luminanceOf(coverIdentity);
+    var luminance = CoverBlurCache.instance.luminanceOf(coverIdentity) ??
+        CoverPaletteCache.instance.luminanceFor(coverIdentity);
     if (luminance == null) {
       // 预热没算过亮度的，现算并记回缓存，下一个持有者直接用。
       unawaited(topStripLuminance(lease.image).then((v) {
         if (v != null) {
           CoverBlurCache.instance.rememberLuminance(coverIdentity, v);
+          CoverPaletteCache.instance.storeLuminance(coverIdentity, v);
         }
         if (mounted &&
             _blurredCoverIdentity == coverIdentity &&
@@ -1076,11 +1292,17 @@ class AbsorbingCardState extends State<AbsorbingCard>
         }
       }).catchError((_) {}));
     }
+    final isNewCover = _blurredCoverIdentity != coverIdentity;
     _blurLease = lease;
     _blurredCover = lease.image;
     _blurredCoverIdentity = coverIdentity;
     _pendingBlurIdentity = null;
     _coverTopLuminance = luminance;
+    if (isNewCover && !widget.preview) {
+      // Remember this card's cover so the next cold start can bring its blur
+      // back from disk before the first frame.
+      unawaited(CoverBlurCache.instance.rememberLatest(_lyricsKey, coverIdentity));
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       oldLease?.release();
@@ -1257,6 +1479,12 @@ class AbsorbingCardState extends State<AbsorbingCard>
     } else {
       bookProgress = progress;
     }
+
+    final serialInfo = _isPodcastEpisode
+        ? null
+        : SerialTrackingService.instance.infoFor(_itemId);
+    final serialHasUpdate = serialInfo != null &&
+        SerialTrackingService.instance.hasPendingUpdate(_itemId);
 
     // Alpha diagnostic: fires only when a state-shape transition happens
     // (not on every position tick), to confirm why a card's progress bar
@@ -1743,6 +1971,63 @@ class AbsorbingCardState extends State<AbsorbingCard>
                                     forKey: _lyricsKey,
                                     surface: cs.surface,
                                     onSurface: cs.onSurface),
+                                if (!widget.preview && !_isPodcastEpisode)
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: CoverFollowingBadge(
+                                      itemId: _itemId,
+                                      fontSize: 12,
+                                      backgroundOpacity: 0.76,
+                                    ),
+                                  ),
+                                                // New-chapter badge: tapping
+                                // jumps straight to the first new chapter.
+                                if (serialHasUpdate && !widget.preview && !_isActive)
+                                  Positioned(
+                                    top: 36,
+                                    right: 8,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () => _resumeSerialUpdate(serialInfo),
+                                      child: Container(
+                                        constraints: const BoxConstraints(maxWidth: 132),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: accent,
+                                          borderRadius: BorderRadius.circular(12),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withValues(alpha: 0.25),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.notifications_active_rounded,
+                                                size: 12, color: cs.onPrimary),
+                                            const SizedBox(width: 4),
+                                            Flexible(
+                                              child: Text(
+                                                _serialBadgeLabel(serialInfo, l),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: cs.onPrimary,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
@@ -2168,7 +2453,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (ebookFile == null) {
       // The initState fetch is one-shot and can fail silently (network blip),
       // so give it another chance before declaring there's no ebook.
-      await _fetchChaptersIfNeeded();
+      await _fetchChaptersIfNeeded(prioritize: true);
       ebookFile = _ebookFile;
     }
     if (!mounted) return;
@@ -2183,7 +2468,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     var ebookFile = _ebookFile;
     ebookFile ??= await cachedEbookFileFor(_itemId);
     if (ebookFile == null) {
-      await _fetchChaptersIfNeeded();
+      await _fetchChaptersIfNeeded(prioritize: true);
       ebookFile = _ebookFile;
     }
     if (!mounted) return;
@@ -2199,7 +2484,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     var ebookFile = _ebookFile;
     ebookFile ??= await cachedEbookFileFor(_itemId);
     if (ebookFile == null) {
-      await _fetchChaptersIfNeeded();
+      await _fetchChaptersIfNeeded(prioritize: true);
       ebookFile = _ebookFile;
     }
     if (!mounted) return;
@@ -2210,6 +2495,14 @@ class AbsorbingCardState extends State<AbsorbingCard>
     final cast = ChromecastService();
     final chapters = _isCastingThis ? cast.castingChapters : (_isActive ? widget.player.chapters : _chapters);
     if (chapters.isEmpty) return -1;
+    if (!_isPodcastEpisode) {
+      final serial = SerialTrackingService.instance;
+      if (serial.isFollowed(_itemId) &&
+          serial.isCaughtUp(_itemId) &&
+          !serial.hasPendingUpdate(_itemId)) {
+        return chapters.length - 1;
+      }
+    }
     double pos;
     if (_isCastingThis) {
       pos = cast.castPosition.inMilliseconds / 1000.0;
@@ -2525,26 +2818,140 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (error != null && mounted) showErrorToast(context, error);
   }
 
+  double _lastChapterStartReplay() {
+    final fromTrack =
+        SerialTrackingService.instance.lastChapterStartFor(_itemId);
+    if (fromTrack != null) return fromTrack;
+    var best = 0.0;
+    for (final ch in _chapters) {
+      if (ch is! Map) continue;
+      final start = (ch['start'] as num?)?.toDouble() ?? 0;
+      if (start > best) best = start;
+    }
+    return best;
+  }
+
+  String _serialBadgeLabel(SerialTrack? info, AppLocalizations l) {
+    if (info == null) return l.serialHasUpdate;
+    if (info.wasFinished) return l.serialUpdateContinue;
+    if (info.pendingChapters > 0) return l.serialNewChapters(info.pendingChapters);
+    return l.serialHasUpdate;
+  }
+
+  Future<void> _resumeSerialUpdate(SerialTrack? info) async {
+    final serial = SerialTrackingService.instance;
+    final lib = context.read<LibraryProvider>();
+    final saved = lib.getSavedAudioPosition(_itemId);
+    final fromLast = PlayerSettings.serialResumeMode == 'lastOldChapter';
+    final selected = serial.pendingStartFor(_itemId,
+        fromLastOldChapter: fromLast);
+    final start = (info != null &&
+            serial.hasPendingUpdate(_itemId) &&
+            saved > info.resumeAt + 2)
+        ? saved
+        : selected;
+    final startAt = start > 0 ? start : null;
+    final error = await _start(
+      startTime: startAt,
+      forceStartTime: startAt != null,
+    );
+    if (error != null && mounted) showErrorToast(context, error);
+  }
+
   /// Starts this book and gives back what went wrong, if anything did.
-  Future<String?> _start() async {
+  Future<String?> _start({
+    double? startTime,
+    bool forceStartTime = false,
+  }) async {
     if (_isStarting) return null;
     // If we're casting this book, don't start local playback
     final cast = ChromecastService();
     if (cast.isCasting && cast.castingItemId == _itemId) return null;
+    if (!_isPodcastEpisode) {
+      final serial = SerialTrackingService.instance;
+      final info = serial.infoFor(_itemId);
+      if (info != null &&
+          serial.isFollowed(_itemId) &&
+          info.caughtUp &&
+          !serial.hasPendingUpdate(_itemId) &&
+          PlayerSettings.serialCaughtUpAction == 'showHint') {
+        if (mounted) {
+          final l = AppLocalizations.of(context)!;
+          showOverlayToast(context, l.serialCaughtUpToast,
+              icon: Icons.notifications_active_rounded);
+        }
+        return null;
+      }
+    }
     setState(() => _isStarting = true);
     final auth = context.read<AuthProvider>();
     final api = auth.apiService;
-    if (api == null) { setState(() => _isStarting = false); return null; }
+    if (api == null) {
+      setState(() => _isStarting = false);
+      return null;
+    }
+    var playStart = startTime;
+    var playForce = forceStartTime;
+    var playDuration = _effectiveDuration;
+    if (!_isPodcastEpisode) {
+      final serial = SerialTrackingService.instance;
+      final info = serial.infoFor(_itemId);
+      if (info != null) {
+        if (info.contentEnd > playDuration) playDuration = info.contentEnd;
+        final caughtUp = serial.isFollowed(_itemId) &&
+            info.caughtUp &&
+            !serial.hasPendingUpdate(_itemId);
+        if (!playForce && caughtUp) {
+          playStart = _lastChapterStartReplay();
+          playForce = true;
+        } else if (!playForce &&
+            serial.hasPendingUpdate(_itemId) &&
+            info.resumeAt > 0) {
+          final lib = context.read<LibraryProvider>();
+          final saved = lib.getSavedAudioPosition(_itemId);
+          final nearEnd = saved > 0 && saved >= info.resumeAt - 60;
+          final alreadyInNew = saved > info.resumeAt + 2;
+          if (nearEnd && !alreadyInNew) {
+            final fromLast =
+                PlayerSettings.serialResumeMode == 'lastOldChapter';
+            final start = info.pendingStart(fromLastOldChapter: fromLast);
+            playStart = start > 0 ? start : info.resumeAt;
+            playForce = true;
+          }
+        }
+      }
+    }
+    // The spinner means "ready when you hear it", not "the start call has
+    // returned". A start can spend seconds on bookkeeping after the first
+    // second of audio (a session refresh, an item fetch), and the button used
+    // to keep spinning over audible playback for exactly that long.
+    unawaited(_clearStartingWhenAudible());
     final error = await widget.player.playItem(
       api: api, itemId: _itemId, title: _title, author: _author,
-      coverUrl: _coverUrl, totalDuration: _effectiveDuration, chapters: _chapters,
+      coverUrl: _coverUrl, totalDuration: playDuration, chapters: _chapters,
       episodeId: _episodeId,
       episodeTitle: _recentEpisode?['title'] as String?,
       libraryId: _resolveLibraryId(),
+      startTime: playStart ?? 0,
+      forceStartTime: playForce,
       fromUi: true,
     );
     if (mounted) setState(() => _isStarting = false);
     return error;
+  }
+
+  /// Drop the start spinner as soon as the book is actually playing. The
+  /// `playItem` await below still clears it (including on error); this only
+  /// stops the spinner from outliving the audio.
+  Future<void> _clearStartingWhenAudible() async {
+    for (var i = 0; i < 40; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (!mounted || !_isStarting) return;
+      if (_isActive && widget.player.isPlaying) {
+        setState(() => _isStarting = false);
+        return;
+      }
+    }
   }
 
   Future<void> _removeFromAbsorbing() async {
@@ -2748,6 +3155,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     iconsOnly: _iconsOnly,
     moreInline: _moreInline,
     buttonOrder: _buttonOrder,
+    preview: widget.preview,
     desktopRow: widget.presentation == AbsorbingCardPresentation.desktop,
     roundButtons: _roundButtons,
     // On the desktop player the chapters button opens the page's own list.

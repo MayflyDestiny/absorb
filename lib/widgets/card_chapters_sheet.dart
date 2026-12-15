@@ -7,6 +7,7 @@ import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../screens/app_shell.dart';
 import '../services/audio_player_service.dart';
+import '../services/serial_tracking_service.dart';
 import '../services/chapter_lookup.dart';
 import '../services/chromecast_service.dart';
 import '../utils/series_id.dart';
@@ -28,14 +29,32 @@ void showChaptersSheet({
   required AudioPlayerService player,
   String? itemId,
 }) {
-  if (chapters.isEmpty) return;
+  // The player holds the freshest chapter list while this book is loaded
+  // (server updates are adopted live); prefer it over the card's snapshot.
+  final liveChapters = (itemId != null &&
+          player.currentItemId == itemId &&
+          player.currentEpisodeId == null &&
+          player.chapters.isNotEmpty)
+      ? player.chapters
+      : chapters;
+  if (liveChapters.isEmpty) return;
 
   int currentIdx = -1;
-  for (int i = 0; i < chapters.length; i++) {
-    final ch = chapters[i] as Map<String, dynamic>;
-    final start = (ch['start'] as num?)?.toDouble() ?? 0;
-    final end = (ch['end'] as num?)?.toDouble() ?? 0;
-    if (currentPosition >= start && currentPosition < end) { currentIdx = i; break; }
+  final serial = itemId == null ? null : SerialTrackingService.instance.infoFor(itemId);
+  final caughtUp = itemId != null &&
+      serial != null &&
+      SerialTrackingService.instance.isFollowed(itemId) &&
+      serial.caughtUp &&
+      !serial.hasPendingUpdate;
+  if (caughtUp) {
+    currentIdx = liveChapters.length - 1;
+  } else {
+    for (int i = 0; i < liveChapters.length; i++) {
+      final ch = liveChapters[i] as Map<String, dynamic>;
+      final start = (ch['start'] as num?)?.toDouble() ?? 0;
+      final end = (ch['end'] as num?)?.toDouble() ?? 0;
+      if (currentPosition >= start && currentPosition < end) { currentIdx = i; break; }
+    }
   }
 
   final sheetController = DraggableScrollableController();
@@ -67,7 +86,7 @@ void showChaptersSheet({
                 sc: sc,
                 accent: accent,
                 tt: tt,
-                chapters: chapters,
+                chapters: liveChapters,
                 totalDuration: totalDuration,
                 isPlaybackActive: isPlaybackActive,
                 isCastingThis: isCastingThis,
@@ -294,7 +313,12 @@ class _ChaptersSheetBodyState extends State<_ChaptersSheetBody> {
     if (!mounted) return;
     if (index < 0) return;
     if (_anchorNow(index)) return;
-    if (!widget.sc.hasClients) return;
+    if (!widget.sc.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _anchorAtTop(index);
+      });
+      return;
+    }
     final pos = widget.sc.position;
     final vpos = _visiblePositionOf(index);
     // Rows are uniform ([itemExtent] == [_rowHeight], measured in the same
@@ -459,9 +483,18 @@ class _ChaptersSheetBodyState extends State<_ChaptersSheetBody> {
     final activeIdx = widget.isPlaybackActive && !widget.isCastingThis
         ? widget.player.currentChapterIndex
         : null;
-    final isCurrent = widget.isPlaybackActive &&
-        (activeIdx != null ? activeIdx == idx : pos >= start && pos < end);
-    final isFinished = widget.isPlaybackActive && pos >= end;
+    final restingIdx = !widget.isPlaybackActive &&
+            !widget.isCastingThis &&
+            widget.initialIndex >= 0
+        ? widget.initialIndex
+        : null;
+    final isCurrent = restingIdx != null
+        ? idx == restingIdx
+        : widget.isPlaybackActive &&
+            (activeIdx != null ? activeIdx == idx : pos >= start && pos < end);
+    final isFinished = restingIdx != null
+        ? idx < restingIdx
+        : widget.isPlaybackActive && pos >= end;
     final pct = widget.totalDuration > 0
         ? (end / widget.totalDuration * 100).round()
         : 0;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../services/player_settings.dart';
+import '../services/serial_tracking_service.dart';
 
 /// State banner across the bottom of cover art: a finished check + "Finished"
 /// (green, or "Skimmed" in amber for a BookOrbit book marked skimmed) and a
@@ -129,6 +130,64 @@ class CoverStateBadges extends StatelessWidget {
         const SizedBox(width: 3),
         Text(label, style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: color)),
       ],
+    );
+  }
+}
+
+/// Muted blue-gray "追更中" badge shown on a followed book's cover. It mirrors
+/// [CoverFinishedBadge]'s text pill format, padding, radius and typography so
+/// the two corner badges line up in the library. Listens to
+/// [SerialTrackingService] itself so every cover updates the moment follow is
+/// toggled without rebuilding the whole grid.
+class CoverFollowingBadge extends StatelessWidget {
+  final String itemId;
+  final double fontSize;
+  /// Background alpha; the Absorbing card passes a lower value so the badge
+  /// sits a little lighter over its cover while library covers stay solid.
+  final double backgroundOpacity;
+
+  const CoverFollowingBadge({
+    super.key,
+    required this.itemId,
+    this.fontSize = 9,
+    this.backgroundOpacity = 0.92,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: SerialTrackingService.instance,
+      builder: (context, _) {
+        if (itemId.length > 36 ||
+            !SerialTrackingService.instance.isFollowed(itemId)) {
+          return const SizedBox.shrink();
+        }
+        final l = AppLocalizations.of(context)!;
+        final iconSize = fontSize <= 9 ? 11.0 : fontSize + 2;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(
+            color: const Color(0xFF4E647A).withValues(alpha: backgroundOpacity),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.notifications_active_rounded,
+                  size: iconSize, color: Colors.white),
+              const SizedBox(width: 3),
+              Text(
+                l.serialBadgeFollowing,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

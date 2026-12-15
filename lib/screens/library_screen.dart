@@ -16,6 +16,7 @@ import '../services/socket_service.dart';
 import '../services/download_service.dart';
 import '../services/audio_player_service.dart';
 import '../services/json_file_cache.dart';
+import '../services/serial_tracking_service.dart';
 import '../widgets/tints.dart';
 import '../widgets/absorb_page_header.dart';
 import '../widgets/library_picker_sheet.dart';
@@ -211,6 +212,7 @@ enum LibraryFilter {
   notStarted,
   downloaded,
   subscribed,
+  following,
   inASeries,
   hasEbook,
   noEbook,
@@ -1212,6 +1214,7 @@ class LibraryScreenState extends State<LibraryScreen>
       }
     });
     PlayerSettings.settingsChanged.addListener(_onSettingsChanged);
+    SerialTrackingService.instance.addListener(_onSerialTrackingChanged);
   }
 
   // SWR paints stale data at cold start. A timer fires ~1.5s later and quietly
@@ -1239,6 +1242,35 @@ class LibraryScreenState extends State<LibraryScreen>
       _refreshLists();
     });
   }
+
+  void _sortFollowingItems(List<Map<String, dynamic>> items) {
+    final serial = SerialTrackingService.instance;
+    int updatedAtOf(Map<String, dynamic> item) {
+      final id = item['id'] as String? ?? '';
+      final live = serial.infoFor(id)?.updatedAt ?? 0;
+      final mapTs = (item['updatedAt'] as num?)?.toInt() ?? 0;
+      return live > mapTs ? live : mapTs;
+    }
+    items.sort((a, b) {
+      final ia = serial.infoFor(a['id'] as String? ?? '');
+      final ib = serial.infoFor(b['id'] as String? ?? '');
+      final pa = ia != null && ia.hasPendingUpdate ? 0 : 1;
+      final pb = ib != null && ib.hasPendingUpdate ? 0 : 1;
+      if (pa != pb) return pa.compareTo(pb);
+      final ca = ia?.changedAt ?? 0;
+      final cb = ib?.changedAt ?? 0;
+      if (pa == 0 && ca != cb) return cb.compareTo(ca);
+      final ua = updatedAtOf(a);
+      final ub = updatedAtOf(b);
+      if (ua != ub) return ub.compareTo(ua);
+      final ta = ((a['media'] as Map?)?['metadata'] as Map?)?['title'] as String? ?? '';
+      final tb = ((b['media'] as Map?)?['metadata'] as Map?)?['title'] as String? ?? '';
+      return ta.toLowerCase().compareTo(tb.toLowerCase());
+    });
+  }
+
+  bool _isFollowingItem(Map<String, dynamic> item) =>
+      SerialTrackingService.instance.isFollowed(item['id'] as String? ?? '');
 
   /// Load a fresh page and merge with existing items, preserving Map identity
   /// to avoid UI flicker. Only clears if the server returns an empty first page
@@ -1352,7 +1384,8 @@ class LibraryScreenState extends State<LibraryScreen>
     );
     final filterDownloaded = _filter == LibraryFilter.downloaded;
     final filterSubscribed = _filter == LibraryFilter.subscribed;
-    final useClientFilter = filterDownloaded || filterSubscribed;
+    final filterFollowing = _filter == LibraryFilter.following && !lib.isPodcastLibrary;
+    final useClientFilter = filterDownloaded || filterSubscribed || filterFollowing;
     final fetchAll = _sort == LibrarySort.random || useClientFilter;
 
     if (fetchAll) {
@@ -1390,6 +1423,7 @@ class LibraryScreenState extends State<LibraryScreen>
               continue;
             if (filterSubscribed && !lib.isPodcastSubscribed(id ?? ''))
               continue;
+            if (filterFollowing && !_isFollowingItem(r)) continue;
             if (_hideEbookOnly && PlayerSettings.isEbookOnly(r)) continue;
             freshItems.add(r);
           }
@@ -1398,8 +1432,24 @@ class LibraryScreenState extends State<LibraryScreen>
         if (fetchPage * fetchLimit >= total) break;
       }
       if (mounted && gen == _loadGeneration) {
-        _mergeItems(freshItems, total);
-        _writeItemsCache();
+        if (filterFollowing) {
+          _sortFollowingItems(freshItems);
+          _mergeItems(freshItems, freshItems.length);
+          final kept = _items.where(_isFollowingItem).toList();
+          _sortFollowingItems(kept);
+          setState(() {
+            _items
+              ..clear()
+              ..addAll(kept);
+            _totalItems = kept.length;
+            _hasMore = false;
+            _isLoadingPage = false;
+          });
+          _writeItemsCache();
+        } else {
+          _mergeItems(freshItems, total);
+          _writeItemsCache();
+        }
       }
     } else {
       // Normal pagination: merge first page, append subsequent pages
@@ -1761,6 +1811,20 @@ class LibraryScreenState extends State<LibraryScreen>
     });
   }
 
+  void _onSerialTrackingChanged() {
+    if (!mounted || _currentTab != 0 || _filter != LibraryFilter.following) {
+      return;
+    }
+    final kept = _items.where(_isFollowingItem).toList();
+    _sortFollowingItems(kept);
+    setState(() {
+      _items
+        ..clear()
+        ..addAll(kept);
+      _totalItems = kept.length;
+    });
+  }
+
   void _onLibraryChanged() {
     if (!mounted) return;
     final lib = context.read<LibraryProvider>();
@@ -1889,6 +1953,7 @@ class LibraryScreenState extends State<LibraryScreen>
     _tabTransition.dispose();
     _tabSlide.dispose();
     PlayerSettings.settingsChanged.removeListener(_onSettingsChanged);
+    SerialTrackingService.instance.removeListener(_onSerialTrackingChanged);
     try {
       final lib = context.read<LibraryProvider>();
       lib.removeListener(_onLibraryChanged);
@@ -2169,7 +2234,8 @@ lib.registerHasCoverFromItem(id, r);
 
     final filterDownloaded = _filter == LibraryFilter.downloaded;
     final filterSubscribed = _filter == LibraryFilter.subscribed;
-    final useClientFilter = filterDownloaded || filterSubscribed;
+    final filterFollowing = _filter == LibraryFilter.following && !lib.isPodcastLibrary;
+    final useClientFilter = filterDownloaded || filterSubscribed || filterFollowing;
     final fetchAll = _sort == LibrarySort.random || useClientFilter;
 
     if (fetchAll) {
@@ -2205,6 +2271,7 @@ lib.registerHasCoverFromItem(id, r);
               continue;
             if (filterSubscribed && !lib.isPodcastSubscribed(id ?? ''))
               continue;
+            if (filterFollowing && !_isFollowingItem(r)) continue;
             if (_hideEbookOnly && PlayerSettings.isEbookOnly(r)) continue;
             _items.add(r);
           }
@@ -2214,8 +2281,16 @@ lib.registerHasCoverFromItem(id, r);
       }
       if (mounted && gen == _loadGeneration) {
         setState(() {
-          _totalItems = useClientFilter ? _items.length : total;
-          if (_sort == LibrarySort.random) _items.shuffle(Random(_randomSeed));
+          if (filterFollowing) {
+            _items.removeWhere((item) => !_isFollowingItem(item));
+            _sortFollowingItems(_items);
+            _totalItems = _items.length;
+          } else {
+            _totalItems = useClientFilter ? _items.length : total;
+          }
+          if (_sort == LibrarySort.random && !filterFollowing) {
+            _items.shuffle(Random(_randomSeed));
+          }
           _hasMore = false;
           _isLoadingPage = false;
         });
@@ -2367,12 +2442,17 @@ lib.registerHasCoverFromItem(id, r);
       });
     }
 
-    // Sort alphabetically by title for a clean offline view
-    items.sort((a, b) {
-      final ta = ((a['media'] as Map)['metadata'] as Map)['title'] as String;
-      final tb = ((b['media'] as Map)['metadata'] as Map)['title'] as String;
-      return ta.toLowerCase().compareTo(tb.toLowerCase());
-    });
+    if (_filter == LibraryFilter.following && !isPodcast) {
+      items.removeWhere((item) => !_isFollowingItem(item));
+      _sortFollowingItems(items);
+    } else {
+      // Sort alphabetically by title for a clean offline view
+      items.sort((a, b) {
+        final ta = ((a['media'] as Map)['metadata'] as Map)['title'] as String;
+        final tb = ((b['media'] as Map)['metadata'] as Map)['title'] as String;
+        return ta.toLowerCase().compareTo(tb.toLowerCase());
+      });
+    }
 
     setState(() {
       _items.clear();
@@ -3607,6 +3687,7 @@ lib.registerHasCoverFromItem(id, r);
     LibraryFilter.notStarted => l.notStarted,
     LibraryFilter.downloaded => l.downloaded,
     LibraryFilter.subscribed => l.episodeListSubscribedChip,
+    LibraryFilter.following => l.serialFollowing,
     LibraryFilter.inASeries => l.libraryTabSeries,
     LibraryFilter.hasEbook => l.hasEbook,
     LibraryFilter.noEbook => l.noEbook,
@@ -4723,7 +4804,9 @@ lib.registerHasCoverFromItem(id, r);
         final visibleCount = _visibleLibraryItems(lib).length;
         countText = l.libraryBooksCount(
           visibleCount,
-          _filter == LibraryFilter.subscribed ? visibleCount : _totalItems,
+          _filter == LibraryFilter.subscribed || _filter == LibraryFilter.following
+              ? visibleCount
+              : _totalItems,
         );
         break;
     }

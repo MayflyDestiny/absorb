@@ -7,8 +7,12 @@ import 'user_account_service.dart';
 /// so the app can start playback immediately on cold start without waiting for
 /// a `startPlaybackSession` network call.
 ///
-/// The session ID itself is NOT cached - that's created fresh in the background
-/// on every play. Only the parts needed to build the AudioSource are stored.
+/// It also keeps the playback session's id. Audio URLs for a direct-play
+/// session are addressed as `/public/session/<id>/track/<n>`, where the id
+/// itself is the credential: nothing in the source expires, so an hourly token
+/// rotation no longer rebuilds the player mid-book. The id is only valid while
+/// the server still holds that session - a start that finds it dead (server
+/// restart, session closed elsewhere) drops it and asks for a fresh one.
 ///
 /// Per-user scoped via active account prefix so accounts don't share caches.
 class SessionCache {
@@ -72,6 +76,8 @@ class SessionCache {
     required double totalDuration,
     bool serverOrder = false,
     int? playMethod,
+    String? sessionId,
+    int? tracksSavedAt,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -80,11 +86,21 @@ class SessionCache {
         'chapters': chapters,
         'totalDuration': totalDuration,
         'savedAt': DateTime.now().millisecondsSinceEpoch,
+        // When the track list itself was taken (savedAt is bumped every time
+        // the session id is refreshed with the same tracks, so it cannot date
+        // the tracks). Callers re-saving cached tracks pass the old stamp.
+        'tracksSavedAt':
+            tracksSavedAt ?? DateTime.now().millisecondsSinceEpoch,
         // audioTracks came from a full server session, so their index fields
         // are the authoritative public-session track indexes (not local list
         // positions). Only such a cache may drive a tokenless start.
         'serverOrder': serverOrder,
         if (playMethod != null) 'playMethod': playMethod,
+        // Only a direct-play session's id addresses `/public/session/<id>/`.
+        // The id is the credential: it is not derived from the access token,
+        // so it survives token rotation.
+        if (sessionId != null && sessionId.isNotEmpty && playMethod == 0)
+          'sessionId': sessionId,
       };
       await prefs.setString(_key(itemId, episodeId), jsonEncode(data));
     } catch (e) {
@@ -105,6 +121,30 @@ class SessionCache {
     } catch (e) {
       debugPrint('[SessionCache] Failed to load: $e');
       return null;
+    }
+  }
+
+  /// Keep the cached tracks but drop the session id, after the server side of
+  /// that session is known to be gone (it was closed, or a request for one of
+  /// its tracks failed). The tracks themselves stay valid: they carry file
+  /// identities, not credentials.
+  static Future<void> forgetSession({
+    required String itemId,
+    String? episodeId,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _key(itemId, episodeId);
+      final raw = prefs.getString(key);
+      if (raw == null) return;
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic> || !data.containsKey('sessionId')) {
+        return;
+      }
+      data.remove('sessionId');
+      await prefs.setString(key, jsonEncode(data));
+    } catch (e) {
+      debugPrint('[SessionCache] Failed to forget session: $e');
     }
   }
 

@@ -27,6 +27,8 @@ import 'android_auto_service.dart';
 import 'notification_cover.dart';
 import 'chromecast_service.dart';
 import 'chapter_cache.dart';
+import 'ebook_cache.dart';
+import 'serial_tracking_service.dart';
 import 'chapter_lookup.dart';
 import 'playback_manifest.dart';
 import 'playback_quiet_gate.dart';
@@ -1793,6 +1795,8 @@ class AudioPlayerService extends ChangeNotifier {
   /// Register via [setOnBookFinishedCallback]. Used by LibraryProvider to
   /// update local finished state immediately without waiting for a server refresh.
   static void Function(String itemId)? _onBookFinishedCallback;
+  static void Function(String itemId, double position, double duration)?
+      _onSerialCaughtUpCallback;
   // Buffers the most recent completion key when the callback fires before
   // LibraryProvider is ready to handle it (e.g. Android Auto cold-start).
   // LibraryProvider calls [drainPendingBookFinished] once its absorbing cache
@@ -1802,8 +1806,19 @@ class AudioPlayerService extends ChangeNotifier {
   /// A book started or resumed from the app's own controls.
   static void Function(String itemId)? onAppPlay;
 
+  /// LibraryProvider's per-item server revision tick (updatedAt), wired at
+  /// provider construction. Lets the player notice a server update for the
+  /// book it is playing even when the socket event was missed (pull refresh /
+  /// background catch-up), and verify the book really ended before finishing.
+  static int? Function(String itemId)? itemUpdatedAtLookup;
+
   static void setOnBookFinishedCallback(void Function(String itemId)? cb) {
     _onBookFinishedCallback = cb;
+  }
+
+  static void setOnSerialCaughtUpCallback(
+      void Function(String itemId, double position, double duration)? cb) {
+    _onSerialCaughtUpCallback = cb;
   }
 
   // Pre-buffer callback. AudioPlayerService asks LibraryProvider for the next
@@ -1952,20 +1967,10 @@ class AudioPlayerService extends ChangeNotifier {
   List<String> _activeStreamUrls = const [];
   Map<String, String> _activeStreamHeaders = const {};
 
-  /// Play method (0 = direct play, 1 = transcode, 2 = HLS) the active source
-  /// was built with. Kept so a later rebuild of the same book can address the
-  /// same session the same way: the tokenless `/public/session/<id>/track/<n>`
-  /// form only exists for direct play.
-  int? _activePlayMethod;
-
   /// True when the active source's URLs carry a `?token=` that a rotation will
   /// kill. Precomputed in [_captureStreamUrls] for the position tick.
   bool _activeSourceTokened = false;
 
-  /// True when [_lastSourceTracks] is in the server's own order (index column
-  /// 1..N), i.e. when `/public/session/<id>/track/<n>` addresses the same file
-  /// the timeline thinks it does. Set by [_buildTrackOffsets].
-  bool _sourceTracksServerOrdered = false;
   List<String> get activeStreamUrls => _activeStreamUrls;
   Map<String, String> get activeStreamHeaders => _activeStreamHeaders;
   bool _isOfflineMode = false;
@@ -2200,7 +2205,7 @@ class AudioPlayerService extends ChangeNotifier {
   // Track-relative last position per source index, so a 401 on a file can be
   // retried on that file instead of wherever ExoPlayer auto-advanced to.
   final Map<int, double> _lastTrackPositions = {};
-  bool _tokenlessUpgradeInFlight = false;
+  bool _upcomingTokensRefreshing = false;
   // Duration of each tracked track, kept alongside the starts so a partial
   // download (missing files => gaps in the timeline) can still tell where a
   // track ends rather than assuming track i ends where track i+1 begins.
@@ -2916,6 +2921,58 @@ class AudioPlayerService extends ChangeNotifier {
     return true;
   }
 
+  /// Pull the fresh chapter list for [itemId] when it is the loaded book.
+  /// Called when any list/pull-refresh/socket revision tick advances, so the
+  /// live chapter sheet / notification / playback follow server chapter edits
+  /// without an app restart. Coalesces concurrent refreshes per item.
+  Future<void> refreshChaptersFromServerIfCurrent(String itemId) {
+    if (_currentItemId != itemId || _currentEpisodeId != null) {
+      return Future.value();
+    }
+    final api = _api;
+    if (api == null || _offline) return Future.value();
+    final running = _chapterRefreshInFlight;
+    if (running != null && _chapterRefreshItemId == itemId) return running;
+    _chapterRefreshItemId = itemId;
+    late final Future<void> future;
+    future = _refreshChaptersFromServer(itemId, api).whenComplete(() {
+      if (identical(_chapterRefreshInFlight, future)) {
+        _chapterRefreshInFlight = null;
+        _chapterRefreshItemId = null;
+      }
+    });
+    _chapterRefreshInFlight = future;
+    return future;
+  }
+
+  Future<void> _refreshChaptersFromServer(String itemId, ApiService api) async {
+    try {
+      final item = await api.getLibraryItem(itemId);
+      if (item == null || _currentItemId != itemId || _currentEpisodeId != null) {
+        return;
+      }
+      SerialTrackingService.instance.observeItem(
+        itemId,
+        item,
+        hasProgress: true,
+        isFinished: false,
+      );
+      final media = item['media'];
+      final raw = media is Map ? media['chapters'] : null;
+      if (raw is List && raw.isNotEmpty) {
+        final changed = adoptServerChapters(raw);
+        if (changed) {
+          debugPrint(
+            '[Player] Adopted ${raw.length} updated chapters for $itemId',
+          );
+          unawaited(alignChaptersWithTracksIfStale());
+        }
+      }
+    } catch (e) {
+      debugPrint('[Player] Chapter refresh for $itemId failed: $e');
+    }
+  }
+
   /// Replaces the chapter list in place (an item refresh that added chapters
   /// server-side while the book is loaded). Upstream's card calls this; the
   /// queue hand-off is the same one our own chapter loads use.
@@ -3023,6 +3080,11 @@ class AudioPlayerService extends ChangeNotifier {
   void _maybePreloadNextBook() {
     if (_nextBookPreloading) return;
     if (_preloadedNextBook != null) return;
+    if (_currentEpisodeId == null &&
+        _currentItemId != null &&
+        SerialTrackingService.instance.isFollowed(_currentItemId!)) {
+      return;
+    }
     // Never pull the next book's audio while offline (manual or dropped).
     if (_offline) return;
     if (_activeConcatSource == null) return;
@@ -3920,20 +3982,6 @@ class AudioPlayerService extends ChangeNotifier {
       for (final t in audioTracks)
         ((t as Map<String, dynamic>)['duration'] as num?)?.toDouble() ?? 0,
     ];
-    // Whether this list is in the SERVER's own order, which is what
-    // `/public/session/<id>/track/<n>` addresses. The index column running
-    // 1..N in order proves it; a locally sorted or partial list does not, and
-    // swapping such a source onto a new session's positional URLs would play
-    // the wrong file for every chapter. Computed here because this is the one
-    // place every source build passes through (and it is already O(n)).
-    _sourceTracksServerOrdered = true;
-    for (var i = 0; i < audioTracks.length; i++) {
-      final t = audioTracks[i] as Map<String, dynamic>;
-      if (((t['index'] as num?)?.toInt() ?? -1) != i + 1) {
-        _sourceTracksServerOrdered = false;
-        break;
-      }
-    }
     if (absoluteStarts != null && absoluteStarts.length == audioTracks.length) {
       _trackStartOffsets = [...absoluteStarts];
     } else {
@@ -4078,7 +4126,6 @@ class AudioPlayerService extends ChangeNotifier {
     }
     _activeStreamUrls = urls;
     _activeStreamHeaders = Map<String, String>.from(api.playbackSessionHeaders);
-    _activePlayMethod = playMethod;
     // Read by the position tick, so it is computed once per capture instead of
     // scanning a few thousand URLs five times a second.
     _activeSourceTokened = urls.any((u) => u.contains('token='));
@@ -5593,6 +5640,7 @@ class AudioPlayerService extends ChangeNotifier {
           itemId,
           (cached?['updatedAt'] as num?)?.toInt(),
           chapters,
+          ebookFile: resolveEbookFile(cached),
         ));
       }
     }
@@ -5883,6 +5931,17 @@ class AudioPlayerService extends ChangeNotifier {
     _chapters = chapters;
     _shortLocalDurationSec = null; // re-evaluated per source in _playFromLocal
     _handler?.updateChaptersQueue(chapters);
+    final providerRevision = itemUpdatedAtLookup?.call(itemId);
+    final snapshotRevision = (itemSnapshot?['updatedAt'] as num?)?.toInt();
+    if (episodeId == null) {
+      _sourceItemUpdatedAt = providerRevision;
+      _sourceChaptersMaybeStale = providerRevision != null &&
+          snapshotRevision != null &&
+          providerRevision > snapshotRevision;
+    } else {
+      _sourceItemUpdatedAt = null;
+      _sourceChaptersMaybeStale = false;
+    }
     // Cold-restart gap: minified shelf cards and chapterless session blobs
     // both arrive with no chapters, which leaves chapter switching dead until
     // the network copy of the item lands (tens of seconds on a weak link).
@@ -6116,17 +6175,53 @@ class AudioPlayerService extends ChangeNotifier {
       // have a session cache pay for no extra read.
       // Cheapest first: the session cache (a /play response's track list), the
       // manifest (file ids only, written whenever the item itself was cached),
-      // then the whole disk item. All three build direct file URLs, so none of
-      // them needs a playback session. The label rides into the start trace so
-      // a slow start can be attributed to the path that produced it.
-      Map<String, dynamic>? cachedSession;
-      var cacheSource = 'cached-session';
-      cachedSession = await SessionCache.load(
+      // then the whole disk item. All three describe the files in the server's
+      // own order with 1-based indexes, so any of them can be addressed as
+      // `/public/session/<id>/track/<n>` once a session id is known.
+      Map<String, dynamic>? cachedSession =
+          await SessionCache.load(
         itemId: itemId,
         episodeId: episodeId,
       );
+      if (cachedSession != null && episodeId == null) {
+        // The cached track list is only trustworthy while it still matches the
+        // item's current files. A stale one (episodes added on the server while
+        // this cache kept the old count) is how playback hit the old end and
+        // reported the book finished while chapters continued past it.
+        final manifest = await PlaybackManifest.load(
+          itemId,
+          newerThanUpdatedAt: (itemSnapshot?['updatedAt'] as num?)?.toInt(),
+        );
+        final manifestFiles = manifest?['files'] as List<dynamic>?;
+        final matches = _tracksMatchFiles(
+          cachedSession['audioTracks'] as List<dynamic>?,
+          manifestFiles,
+        );
+        if (matches == false) {
+          final manifestSavedAt = (manifest?['savedAt'] as num?)?.toInt() ?? 0;
+          final tracksSavedAt =
+              (cachedSession['tracksSavedAt'] as num?)?.toInt();
+          // Legacy entries have no tracksSavedAt: old builds bumped savedAt
+          // every time the session id was refreshed with the same tracks, so
+          // it cannot date them - the manifest wins whenever the files differ.
+          if (tracksSavedAt == null || manifestSavedAt >= tracksSavedAt) {
+            debugPrint(
+              '[CacheTrace] cached tracks stale vs manifest item=$itemId '
+              'tracks=${(cachedSession['audioTracks'] as List?)?.length ?? 0} '
+              'files=${manifestFiles?.length ?? 0} - rebuilding from manifest',
+            );
+            unawaited(SessionCache.clear(itemId: itemId, episodeId: episodeId));
+            cachedSession = null;
+          } else {
+            debugPrint(
+              '[CacheTrace] cached tracks newer than manifest item=$itemId '
+              'tracksSavedAt=$tracksSavedAt manifestSavedAt=$manifestSavedAt - '
+              'keeping',
+            );
+          }
+        }
+      }
       if (cachedSession == null) {
-        cacheSource = 'manifest';
         cachedSession = await _sessionShapeFromManifest(
           itemId,
           episodeId,
@@ -6134,7 +6229,6 @@ class AudioPlayerService extends ChangeNotifier {
         );
       }
       if (cachedSession == null) {
-        cacheSource = 'item-cache';
         cachedSession = await _sessionShapeFromCachedItem(
           itemId,
           episodeId,
@@ -6142,72 +6236,129 @@ class AudioPlayerService extends ChangeNotifier {
         );
       }
       if (cachedSession != null) {
-        // A session cache can outlive a server-side re-upload or the auth
-        // token used by its direct file URLs. Starting from it then costs a
-        // 401 + a fresh /play body before audio. Invalidate it up front when
-        // the item changed after the save, or when the cache is old enough
-        // that a tokened file URL is no longer trustworthy.
+        // Two different kinds of staleness, two different answers. A server
+        // side re-upload (the item changed after the save) invalidates the
+        // file list itself, so the whole cache goes. Age only invalidates the
+        // SESSION: the files do not move, but the server may have closed or
+        // restarted that session by now. Dropping just the id keeps the start
+        // instant - it reads the tracks from cache and asks only for a new id.
         final savedAt = (cachedSession['savedAt'] as num?)?.toInt();
         final itemUpdatedAt = (itemSnapshot?['updatedAt'] as num?)?.toInt();
         final nowMs = DateTime.now().millisecondsSinceEpoch;
-        const maxSessionCacheAge = Duration(minutes: 45);
-        final tooOld =
-            savedAt != null && nowMs - savedAt > maxSessionCacheAge.inMilliseconds;
+        const maxSessionIdAge = Duration(minutes: 45);
+        final sessionTooOld = savedAt != null &&
+            nowMs - savedAt > maxSessionIdAge.inMilliseconds;
         final itemChanged = savedAt != null &&
             itemUpdatedAt != null &&
             itemUpdatedAt > savedAt + 60000;
-        if (tooOld || itemChanged) {
+        if (itemChanged) {
           debugPrint(
-            '[CacheTrace] session cache stale item=$itemId '
-            'savedAt=$savedAt itemUpdatedAt=$itemUpdatedAt '
-            'ageMs=${nowMs - savedAt} '
-            '${itemChanged ? 'item-changed' : 'expired'}',
+            '[CacheTrace] cached files changed server-side item=$itemId '
+            'savedAt=$savedAt itemUpdatedAt=$itemUpdatedAt - refetching',
           );
           unawaited(SessionCache.clear(itemId: itemId, episodeId: episodeId));
           cachedSession = null;
+        } else if (sessionTooOld && cachedSession['sessionId'] != null) {
+          debugPrint(
+            '[CacheTrace] cached session is old item=$itemId '
+            'ageMs=${nowMs - savedAt} - keeping the tracks, asking for a '
+            'fresh id',
+          );
+          unawaited(SessionCache.forgetSession(
+            itemId: itemId,
+            episodeId: episodeId,
+          ));
+          cachedSession = Map<String, dynamic>.from(cachedSession)
+            ..remove('sessionId');
         }
       }
-      // Prefer a tokenless start when the cached track list came from a full
-      // server session: its index fields are the server's own order. This
-      // avoids both the seek-time source rebuild and token expiry without
-      // downloading the full /play body again.
-      //
-      // The capability answer decides between a credential-free start and one
-      // that has to be re-signed every hour of listening (0.18-0.72s of
-      // silence each time, measured). A server whose version was never seen
-      // this install would otherwise be guessed as "too old" forever, so ask
-      // /status once - it needs no auth and returns ~200 bytes.
+      if (cachedSession != null) {
+        // Older caches numbered the server-ordered tracks from 0. They are
+        // still the server's order (only the offset differs); lift them to
+        // 1..N so the tokenless check accepts them instead of leaving the
+        // session on tokened URLs that pay a rebuild on every token rotation.
+        final rawTracks = cachedSession['audioTracks'] as List<dynamic>?;
+        final ordered = rawTracks == null
+            ? null
+            : _serverOrderedTracks(rawTracks);
+        if (ordered != null && !identical(ordered, rawTracks)) {
+          cachedSession = Map<String, dynamic>.from(cachedSession)
+            ..['audioTracks'] = ordered;
+        }
+      }
+      // Credential-free start, the way the official apps do it: every audio
+      // URL is `/public/session/<id>/track/<n>`, where the unguessable session
+      // id is the credential. Nothing in that source expires, so an hourly
+      // token rotation has nothing to re-sign and the book never rebuilds
+      // mid-play. The id travels with the cached tracks; a start that has no id
+      // pays for a presence head (headers and the first few KB, never the
+      // body), then caches what it learned for every later start.
       var tokenlessCacheHandled = false;
-      if (cachedSession != null &&
-          cacheSource == 'cached-session' &&
-          _canUseCachedTokenless(cachedSession)) {
-        await api.ensureServerVersionKnown();
+      // The URL form depends on whether this server has the public-session
+      // endpoint, and a cold start can reach this point while the last-known
+      // version is still being read from prefs. Returns at once when it is
+      // already in memory; bounded when it is not, so an unreachable /status
+      // cannot hold the start.
+      if (cachedSession != null) {
+        await api.ensureServerVersionLoaded();
       }
       if (cachedSession != null &&
-          cacheSource == 'cached-session' &&
-          api.supportsPublicSessionTracks &&
-          _canUseCachedTokenless(cachedSession) &&
           !_offline &&
           !_manualOffline &&
           !ChromecastService().isCasting &&
-          !(loadOnly && _currentItemId != null && _currentItemId != itemId)) {
-        // A background expanded-item fetch is multi-MB and would compete with
-        // the first tokenless audio bytes.
-        if (inFlightItemFetch != null) {
-          api.cancelBackgroundItemTransfer(itemId);
+          api.supportsPublicSessionTracks &&
+          _canUseCachedTokenless(cachedSession)) {
+        String? tokenlessSessionId =
+            (cachedSession['sessionId'] as String?)?.trim();
+        if (tokenlessSessionId != null && tokenlessSessionId.isEmpty) {
+          tokenlessSessionId = null;
         }
-        _fullSessionInFlight++;
-        String? tokenlessSessionId;
-        try {
-          tokenlessSessionId = await _openPresenceSession(
-            api,
-            itemId,
-            episodeId,
-          );
-        } finally {
-          if (_fullSessionInFlight > 0) _fullSessionInFlight--;
+        if (tokenlessSessionId == null &&
+            _playbackSessionId != null &&
+            !_sessionClosing &&
+            sameItem &&
+            _activeStreamUrls.isNotEmpty &&
+            _activeStreamUrls.first.contains('/public/session/')) {
+          // Still on this same book, and the live source really is addressed
+          // by that session's public tracks: reuse it. `sameItem` was captured
+          // before `_currentItemId` was overwritten, so a switch to another
+          // book never reuses the previous session, and the URL check keeps a
+          // transcode session (one HLS manifest, no per-track addresses) from
+          // being mistaken for a direct-play one.
+          tokenlessSessionId = _playbackSessionId;
+        }
+        if (tokenlessSessionId == null) {
+          // Ask for an id with a presence head: headers and the first chunk
+          // only, the multi-MB body is dropped. Works on uncompressed servers
+          // too - the field server answers in 0.3-0.8s for both URL forms, so
+          // the tokenless source is ready before the first audio byte. The cap
+          // keeps a slow link from holding the start; it falls back to the
+          // tokened cached start and learns the id in the background.
+          if (inFlightItemFetch != null) {
+            api.cancelBackgroundItemTransfer(itemId);
+          }
+          _fullSessionInFlight++;
+          try {
+            tokenlessSessionId = await _openPresenceSession(
+              api,
+              itemId,
+              episodeId,
+              timeout: _presenceStartCap,
+            );
+          } finally {
+            if (_fullSessionInFlight > 0) _fullSessionInFlight--;
+          }
         }
         if (tokenlessSessionId != null) {
+          // The pipe belongs to the first audio bytes now: a multi-MB item
+          // fetch started by a card must not queue in front of them.
+          if (inFlightItemFetch != null) {
+            api.cancelBackgroundItemTransfer(itemId);
+          }
+          debugPrint(
+            '[Player] Credential-free start: session '
+            '${tokenlessSessionId.substring(0, 8)}',
+          );
           result = await _playFromSessionCache(
             api,
             itemId,
@@ -6229,14 +6380,22 @@ class AudioPlayerService extends ChangeNotifier {
           if (result == null) {
             tokenlessCacheHandled = true;
           } else {
-            // The presence session did not yield a playable source; close it
-            // and let the normal cached/full fallback take over.
+            // The session did not yield a playable source; close it and let
+            // the normal cached/full fallback take over. The id came from the
+            // cache or from a fresh presence head, so drop it there too - a
+            // closed id must never be handed to the next start.
             unawaited(api.closePlaybackSession(tokenlessSessionId));
+            _forgetCachedSession(itemId, episodeId);
           }
         }
       }
-      if (cachedSession != null) {
-        if (!tokenlessCacheHandled) {
+      if (tokenlessCacheHandled) {
+        // The credential-free start above already owns playback. Without this
+        // branch the `else` below ran a SECOND start on top of it - an item
+        // fetch plus a tokened source - which rebuilt the player while audio
+        // was playing and left the card's start flag (the play button's
+        // spinner) set until that redundant start finished.
+      } else if (cachedSession != null) {
         // The cached start is instant; the item fetch is not needed.
         if (inFlightItemFetch != null) api.cancelBackgroundItemTransfer(itemId);
         // Race the real session against the cache. When the server answers
@@ -6368,7 +6527,6 @@ class AudioPlayerService extends ChangeNotifier {
             );
           }
         }
-      }
       } else {
         // A cold continue-listening entry has no disk session or item. When
         // the screen that started the play already holds the item (the card
@@ -6384,9 +6542,15 @@ class AudioPlayerService extends ChangeNotifier {
           if (inFlightItemFetch != null) {
             api.cancelBackgroundItemTransfer(itemId);
           }
-          // The snapshot already carries the tracks. Do not start /play here:
-          // one source path at a time, and the background refresh can open the
-          // session after audio has started.
+          // Ask for a session id with a presence head (bounded) so the source
+          // is credential-free from its first byte on servers that expose
+          // public session tracks.
+          final tokenlessId = await _presenceSessionIdForStart(
+            api,
+            itemId,
+            episodeId,
+            snapshotSession,
+          );
           result = await _playFromSessionCache(
             api,
             itemId,
@@ -6403,7 +6567,13 @@ class AudioPlayerService extends ChangeNotifier {
             null,
             null,
             loadOnly,
+            tokenlessId,
           );
+          if (tokenlessId != null &&
+              (result != null || _playbackSessionId != tokenlessId)) {
+            unawaited(api.closePlaybackSession(tokenlessId));
+            if (result != null) _forgetCachedSession(itemId, episodeId);
+          }
           // Snapshot shaped but unusable (e.g. no playable URL): fall back to
           // the normal server path sequentially, never alongside the source.
           if (result == 'cache-miss') {
@@ -7586,13 +7756,47 @@ class AudioPlayerService extends ChangeNotifier {
             // Relative on purpose: buildTrackUrl re-signs the token on every
             // start, so a rotated token can never be baked in here.
             'contentUrl': '/api/items/$itemId/file/${files[i]['ino']}',
-            'index': i,
+            // 1-based, matching the session's own track numbers: the manifest
+            // is written in `audioFiles` index order, so a position IS the
+            // server's `/public/session/<id>/track/<n>` index.
+            'index': i + 1,
             'duration': (files[i]['duration'] as num?)?.toDouble() ?? 0,
           },
       ],
       if (chapters.isNotEmpty) 'chapters': chapters,
       'totalDuration': (manifest['totalDuration'] as num?)?.toDouble() ?? 0,
+      // The manifest's own write time dates the files it describes, so a
+      // later item refresh (new episodes) still wins over this cache.
+      'tracksSavedAt':
+          (manifest['savedAt'] as num?)?.toInt() ??
+              DateTime.now().millisecondsSinceEpoch,
     };
+  }
+
+  static final RegExp _fileInoPattern = RegExp(r'/file/([^/?#]+)');
+
+  /// Whether [tracks] describe the same files, in the same order, as the
+  /// manifest's `files` list. Null when no comparison exists (empty lists or
+  /// tracks that are not per-file URLs, e.g. a transcode HLS manifest).
+  static bool? _tracksMatchFiles(
+    List<dynamic>? tracks,
+    List<dynamic>? files,
+  ) {
+    if (tracks == null || tracks.isEmpty || files == null || files.isEmpty) {
+      return null;
+    }
+    if (tracks.length != files.length) return false;
+    for (var i = 0; i < tracks.length; i++) {
+      final t = tracks[i];
+      if (t is! Map<String, dynamic>) return null;
+      final url = t['contentUrl'] as String? ?? '';
+      final ino = _fileInoPattern.firstMatch(url)?.group(1);
+      if (ino == null || ino.isEmpty) return null;
+      final f = files[i];
+      if (f is! Map<String, dynamic>) return null;
+      if (f['ino']?.toString() != ino) return false;
+    }
+    return true;
   }
 
   /// Shape a library-item payload into the `{'audioTracks': [...]}` form the
@@ -7622,11 +7826,15 @@ class AudioPlayerService extends ChangeNotifier {
         for (var i = 0; i < tracks.length; i++)
           {
             'contentUrl': tracks[i].source,
-            'index': i,
+            // Same 1-based numbering as the manifest shape: `tracksFromItem`
+            // sorts `audioFiles` by their own index, so the list position is
+            // the server's session track number.
+            'index': i + 1,
             'duration': tracks[i].duration,
           },
       ],
       if (itemChapters.isNotEmpty) 'chapters': itemChapters,
+      'tracksSavedAt': DateTime.now().millisecondsSinceEpoch,
     };
   }
 
@@ -7819,6 +8027,10 @@ class AudioPlayerService extends ChangeNotifier {
         );
       }
       _buildTrackOffsets(audioTracks);
+      _activeTracksSavedAt =
+          (cached['tracksSavedAt'] as num?)?.toInt() ??
+          (cached['savedAt'] as num?)?.toInt() ??
+          DateTime.now().millisecondsSinceEpoch;
       var source = _buildTrackSource(
         api,
         audioTracks,
@@ -7964,7 +8176,16 @@ class AudioPlayerService extends ChangeNotifier {
           'cached start, before play',
         );
       }
-      _cachedStartReconcileGeneration = playbackGeneration;
+      // Hold local/server progress writes until the background refresh answers,
+      // so a cross-device position cannot be overwritten by this phone's
+      // older one. Only a tokened start opens that refresh. A credential-free
+      // start has no pending session to reconcile - setting the flag there
+      // left it set for the whole generation (nothing clears it) and every
+      // position save below was skipped: the book resumed at the position from
+      // the last tokened start, and the server never learned the new one.
+      if (!tokenless) {
+        _cachedStartReconcileGeneration = playbackGeneration;
+      }
       if (loadOnly) {
         // A prewarm must load the source and stop there. Starting the engine
         // made a "silent" prewarm play the book the moment the app returned to
@@ -7975,6 +8196,15 @@ class AudioPlayerService extends ChangeNotifier {
         );
       } else if (!_pauseRequested) {
         _enginePlayAfterLoad();
+        // Audio is running here, so this phone's position is the truth again:
+        // drop the reconcile hold now rather than when the deferred session
+        // refresh lands. With that refresh pushed back 10s to keep its body off
+        // the first bytes, a pause+exit inside the window would otherwise save
+        // nothing and the next cold start resumed at the previous session's
+        // position.
+        if (_cachedStartReconcileGeneration == playbackGeneration) {
+          _cachedStartReconcileGeneration = null;
+        }
       }
       _scheduleAudioDiagnostics('cached-session');
       notifyListeners();
@@ -7991,6 +8221,8 @@ class AudioPlayerService extends ChangeNotifier {
             totalDuration: totalDuration,
             serverOrder: true,
             playMethod: 0,
+            sessionId: tokenlessSessionId,
+            tracksSavedAt: _activeTracksSavedAt,
           ),
         );
       }
@@ -8007,24 +8239,29 @@ class AudioPlayerService extends ChangeNotifier {
       final sleepTimer = SleepTimerService();
       sleepTimer.resetDismiss();
       sleepTimer.checkAutoSleep();
-      // A tokenless source already owns its live session. Opening a full /play
-      // here would close it and download the track list again.
+      // A credential-free source already owns its live session. Asking again
+      // would open a second one and download a track list nobody needs.
       if (!tokenless) {
-        // Refresh server session in background - gets fresh session ID and
-        // handles cross-client progress sync without blocking start.
+        // This start runs on tokened URLs, so it has no session id yet. Get
+        // one for the NEXT start - but not before the first bytes: on an
+        // uncompressed server that request's body is several MB (9.6MB on a
+        // 2326-file book) and it competes with exactly the audio the listener
+        // is waiting for. Ten seconds in, the opening file is buffered.
         final progressKey = episodeIdAtStart != null
             ? '$itemId-$episodeIdAtStart'
             : itemId;
-        _refreshServerSession(
-          api,
-          itemId,
-          episodeIdAtStart: episodeIdAtStart,
-          progressKey: progressKey,
-          localTimestampAtStart: localTimestampAtStart,
-          localTimeAtStart: startTime,
-          playbackGeneration: playbackGeneration,
-          pendingSession: pendingSession,
-        );
+        Future<void>.delayed(_refreshSessionDelay, () {
+          _refreshServerSession(
+            api,
+            itemId,
+            episodeIdAtStart: episodeIdAtStart,
+            progressKey: progressKey,
+            localTimestampAtStart: localTimestampAtStart,
+            localTimeAtStart: startTime,
+            playbackGeneration: playbackGeneration,
+            pendingSession: pendingSession,
+          );
+        });
       }
       return null;
     } catch (e, stack) {
@@ -8123,13 +8360,12 @@ class AudioPlayerService extends ChangeNotifier {
   /// The cached list has to be in the SERVER's order: `/public/session/<id>/
   /// track/<n>` is 1-based over the session's own track order, while both the
   /// playback timeline and the chapter mapping are built from LIST order.
-  /// A cache saved from a full server session records that in `serverOrder`;
-  /// caches written before that flag existed can prove the same thing from the
-  /// `index` column itself (1..N, in order) - which is the number the URL
-  /// builder puts in the path anyway. A list re-sorted locally (by filename,
-  /// say) fails that check and stays on tokened URLs, because addressing a new
-  /// session by a stranger's index is exactly how a chapter gains a one-track
-  /// offset ("the card says 183, the audio is 182").
+  /// The `index` column proves it: 1..N in order is exactly the number the URL
+  /// builder puts in the path. A list re-sorted locally (by filename, say), a
+  /// partial list, or a cache written by a build that numbered locally shaped
+  /// lists from 0 all fail that check and stay on tokened URLs - addressing a
+  /// session by a stranger's index is how a chapter gains a one-track offset
+  /// ("the card says 183, the audio is 182").
   bool _canUseCachedTokenless(Map<String, dynamic> cached) {
     final playMethod = (cached['playMethod'] as num?)?.toInt();
     if (playMethod != null && playMethod != 0) return false;
@@ -8145,15 +8381,17 @@ class AudioPlayerService extends ChangeNotifier {
         return false;
       }
     }
-    final serverOrder = cached['serverOrder'] == true;
     for (var i = 0; i < tracks.length; i++) {
       final raw = tracks[i];
       if (raw is! Map<String, dynamic>) return false;
       final index = (raw['index'] as num?)?.toInt();
-      if (index == null) return false;
-      // Old caches carry no flag: an index column running 1..N in order IS the
-      // server's order, so the same mapping is safe.
-      if (!serverOrder && index != i + 1) return false;
+      // The index column must run 1..N in order. That is the number the URL
+      // builder puts in `/track/<n>`, so it is the whole proof - and it is
+      // checked even on a cache that claims `serverOrder`, because an older
+      // build wrote locally shaped lists (0-based) under that flag. A list
+      // whose numbers do not start at 1 or skip falls back to tokened URLs
+      // rather than playing the neighbour of every chapter.
+      if (index != i + 1) return false;
     }
     return true;
   }
@@ -8161,20 +8399,51 @@ class AudioPlayerService extends ChangeNotifier {
   Future<String?> _openPresenceSession(
     ApiService api,
     String itemId,
-    String? episodeId,
-  ) async {
+    String? episodeId, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
     final client = http.Client();
     try {
       return await api.startPlaybackSessionPresence(
         itemId,
         client,
         episodeId: episodeId,
+        timeout: timeout,
       );
     } catch (e) {
       debugPrint('[Player] Presence head failed: $e');
       return null;
     } finally {
       client.close();
+    }
+  }
+
+  /// Presence-head session id for a start that already shaped usable
+  /// per-file tracks but has no live session id. Null when public session
+  /// tracks are unavailable, offline/casting, or the head misses the start
+  /// cap (the caller then falls back to the tokened cached start).
+  Future<String?> _presenceSessionIdForStart(
+    ApiService api,
+    String itemId,
+    String? episodeId,
+    Map<String, dynamic> shape,
+  ) async {
+    if (_offline || _manualOffline || ChromecastService().isCasting) {
+      return null;
+    }
+    await api.ensureServerVersionLoaded();
+    if (!api.supportsPublicSessionTracks) return null;
+    if (!_canUseCachedTokenless(shape)) return null;
+    _fullSessionInFlight++;
+    try {
+      return await _openPresenceSession(
+        api,
+        itemId,
+        episodeId,
+        timeout: _presenceStartCap,
+      );
+    } finally {
+      if (_fullSessionInFlight > 0) _fullSessionInFlight--;
     }
   }
 
@@ -8207,9 +8476,66 @@ class AudioPlayerService extends ChangeNotifier {
         );
         return;
       }
-      // Cached starts carry tokenized direct-file URLs. Open the full session
-      // anyway (upstream's slow-server path): its own audioTracks are the
-      // authoritative order for the tokenless swap at the next pause/seek.
+      // This start could not be credential-free (no cached session id, or an
+      // old server), so it is running on tokenized direct-file URLs.
+      //
+      // An uncompressed server builds its whole /play body before the first
+      // byte (measured 9.6MB on a 2326-file book). This refresh only needs the
+      // session id - the track order is already the one the playing source was
+      // built from - so ask for the head and drop the connection. Nothing here
+      // touches the playing source; the cache written below is what makes the
+      // NEXT start credential-free.
+      if (api.serverCompressionSupported == false) {
+        _fullSessionInFlight++;
+        try {
+          final id = await _openPresenceSession(
+            api,
+            itemId,
+            episodeIdAtStart,
+            timeout: const Duration(seconds: 25),
+          );
+          if (id == null) {
+            debugPrint('[Player] Background session id request failed');
+            return;
+          }
+          if (_playbackGeneration != playbackGeneration ||
+              _currentItemId != itemId ||
+              _currentEpisodeId != episodeIdAtStart) {
+            unawaited(api.closePlaybackSession(id));
+            return;
+          }
+          _playbackSessionId = id;
+          final tracks = _lastSourceTracks == null
+              ? null
+              : _serverOrderedTracks(_lastSourceTracks!);
+          final perFile = tracks != null &&
+              tracks.isNotEmpty &&
+              ((tracks.first as Map<String, dynamic>)['contentUrl']
+                          as String? ??
+                      '')
+                  .contains('/file/');
+          if (perFile) {
+            unawaited(SessionCache.save(
+              itemId: itemId,
+              episodeId: episodeIdAtStart,
+              audioTracks: tracks,
+              chapters: _chapters,
+              totalDuration: _totalDuration,
+              serverOrder: true,
+              playMethod: 0,
+              sessionId: id,
+              tracksSavedAt: _activeTracksSavedAt,
+            ));
+          }
+          debugPrint(
+            '[Player] Session id ${id.substring(0, 8)} captured without '
+            'downloading /play - the next start is credential-free',
+          );
+        } finally {
+          if (_fullSessionInFlight > 0) _fullSessionInFlight--;
+        }
+        return;
+      }
       _fullSessionInFlight++;
       final progressRequest = api.getItemProgress(progressKey);
       // The race in playItem may already have a POST in flight - consume it
@@ -8266,15 +8592,17 @@ class AudioPlayerService extends ChangeNotifier {
           totalDuration: sessionDur > 0 ? sessionDur : _totalDuration,
           serverOrder: true,
           playMethod: playMethod,
+          sessionId: sessionData['id'] as String?,
         );
         if (playMethod == 0) {
-          // The cache now carries the server's authoritative track order.
-          // Keep the current tokenized source running and let the NEXT start
-          // build a tokenless source from it: no seek-time 1122-track rebuild
-          // and no 15s swap on a slow link.
+          // The cache now carries the session id and the server's own track
+          // order, so the NEXT start is credential-free from its first frame
+          // and never pays a re-sign. This source keeps whatever it started
+          // with - an in-place swap mid-play is the one thing that used to
+          // cost audio.
           debugPrint(
-            '[StreamUpgrade] Server-order cache seeded - next start will be '
-            'tokenless; keeping the current source (no swap now)',
+            '[Player] Session cache seeded with id=${_playbackSessionId} - '
+            'next start is credential-free',
           );
         } else {
           // Old/transcode session: keep upstream's swap behavior.
@@ -8376,10 +8704,24 @@ class AudioPlayerService extends ChangeNotifier {
       if (prefetchedItem != null) api.cancelBackgroundItemTransfer(itemId);
       return _abandonStart(api, null, 'item-only, after fetch');
     }
+    if (item != null) {
+      SerialTrackingService.instance.observeItem(
+        itemId,
+        item,
+        hasProgress: true,
+        isFinished: false,
+      );
+    }
     final shaped = item == null
         ? null
         : _sessionShapeFromItem(progressKey, item, api);
     if (shaped != null) {
+      final tokenlessId = await _presenceSessionIdForStart(
+        api,
+        itemId,
+        splitEpisodeKey(progressKey).episodeId,
+        shaped,
+      );
       final result = await _playFromSessionCache(
         api,
         itemId,
@@ -8396,8 +8738,18 @@ class AudioPlayerService extends ChangeNotifier {
         null,
         null,
         loadOnly,
+        tokenlessId,
       );
-      if (result == null) return null;
+      if (result == null) {
+        if (tokenlessId != null && _playbackSessionId != tokenlessId) {
+          unawaited(api.closePlaybackSession(tokenlessId));
+        }
+        return null;
+      }
+      if (tokenlessId != null) {
+        unawaited(api.closePlaybackSession(tokenlessId));
+        _forgetCachedSession(itemId, splitEpisodeKey(progressKey).episodeId);
+      }
       if (_startSuperseded(playbackGeneration)) {
         return _abandonStart(api, null, 'item-only, after source');
       }
@@ -8899,6 +9251,7 @@ class AudioPlayerService extends ChangeNotifier {
         totalDuration: totalDuration,
         serverOrder: true,
         playMethod: sessionPlayMethod,
+        sessionId: ownSessionId,
       );
       return null;
     } catch (e, stack) {
@@ -9083,7 +9436,8 @@ class AudioPlayerService extends ChangeNotifier {
       for (var i = 0; i < resolved.length; i++)
         {
           'contentUrl': resolved[i].source,
-          'index': i,
+          // 1-based, matching the server's session track numbering.
+          'index': i + 1,
           'duration': resolved[i].duration,
         },
     ];
@@ -9161,6 +9515,7 @@ class AudioPlayerService extends ChangeNotifier {
           _buildTrackSource(api, audioTracks, itemId);
       var source = buildSource();
       _buildTrackOffsets(audioTracks);
+      _activeTracksSavedAt = DateTime.now().millisecondsSinceEpoch;
       _captureStreamUrls(audioTracks, api);
 
       // Finalize the landing position BEFORE loading the source so it starts
@@ -9310,6 +9665,8 @@ class AudioPlayerService extends ChangeNotifier {
         audioTracks: audioTracks,
         chapters: chapters,
         totalDuration: totalDuration,
+        serverOrder: true,
+        playMethod: 0,
       );
       return null;
     } catch (e, stack) {
@@ -10259,20 +10616,27 @@ class AudioPlayerService extends ChangeNotifier {
   // enough that a slow reverse proxy doesn't make press-play feel laggy.
   static const _sessionRaceWindow = Duration(milliseconds: 700);
 
-  // A fresh session whose tokenless URLs the playing source should adopt at
-  // the next pause or seek - the two moments a source rebuild is inaudible.
-  // Set whenever a session is (re)created behind an already-playing source:
-  // cached fast-starts, sync-tick recreations, resume recreations. One-shot.
+  /// How long a start may wait for a session id before it falls back to the
+  /// cached (tokened) source. The presence head answers with headers and the
+  /// first few KB - a healthy server needs 100-300ms, the field server 1.3s -
+  /// and a start that waits longer than this has stopped being instant, so the
+  /// background refresh takes over and the next start is tokenless instead.
+  static const _presenceStartCap = Duration(milliseconds: 1500);
+
+  /// How long a tokened start waits before asking the server for a session id.
+  /// The request's body is multi-MB on an uncompressed server, and the id it
+  /// learns is only needed by the NEXT start, so it never runs while the first
+  /// bytes are still being pulled.
+  static const _refreshSessionDelay = Duration(seconds: 10);
+
+  // A fresh session whose URLs the playing source should adopt at the next
+  // pause or seek - the two moments a source rebuild is inaudible. Set when a
+  // session is (re)created behind an already-playing source because the one it
+  // was playing from is gone (sync-tick recreations, resume recreations, the
+  // dead-source recovery). One-shot.
   Map<String, dynamic>? _pendingSessionUpgrade;
   int _pendingUpgradeGeneration = -1;
 
-  // One-shot per playback generation: a start that landed on tokened URLs
-  // swaps onto the credential-free public session URLs shortly after it begins
-  // playing, instead of waiting for the hourly token rotation to force the same
-  // rebuild mid-sentence. [_earlySwapPending] keeps the position tick from
-  // queueing the same timer on every event.
-  int _earlySwapGeneration = -1;
-  bool _earlySwapPending = false;
 
   /// A token rotation re-mints the children AHEAD of the playing one in place,
   /// but the playing one cannot be replaced without rebuilding the source, so
@@ -10299,8 +10663,8 @@ class AudioPlayerService extends ChangeNotifier {
     );
   }
 
-  /// Swap the playing source onto [_pendingSessionUpgrade]'s tokenless session
-  /// URLs. Called only from moments where playback is already interrupted
+  /// Swap the playing source onto [_pendingSessionUpgrade]'s session URLs.
+  /// Called only from moments where playback is already interrupted
   /// (paused, or mid-seek), so the rebuild rides inside that interruption.
   /// Returns true when the swap happened and already landed at
   /// [seekToSeconds] (or the current position); the caller must then skip its
@@ -10329,6 +10693,11 @@ class AudioPlayerService extends ChangeNotifier {
         tracks.isEmpty) {
       // Session got replaced or closed since it was stashed - a swap onto its
       // URLs would point at a dead session.
+      debugPrint(
+        '[StreamUpgrade] Session swap dropped: '
+        '${sessionId == null ? 'session id missing' : 'session changed or closed'} '
+        'since it was stashed',
+      );
       _pendingSessionUpgrade = null;
       return false;
     }
@@ -10435,25 +10804,36 @@ class AudioPlayerService extends ChangeNotifier {
 
   static const _swapLoadTimeout = Duration(seconds: 15);
 
-  /// Called after any token rotation. Long-lived track URLs keep the token
-  /// they were built with, so swap the source onto the current session's
-  /// tokenless public URLs before the next file request can 401.
+  /// Called after any token rotation.
+  ///
+  /// A credential-free source (the normal case) returns at the first check:
+  /// its URLs carry no token, so nothing expires and nothing is rebuilt. Only
+  /// the fallback sources - an old server, or a start that could not learn a
+  /// session id - still carry one, and they re-mint it here.
   void _onApiTokenRefreshed() {
-    if (_api == null || _playbackSessionId == null) return;
+    if (_api == null) return;
     if (_activeStreamUrls.isEmpty ||
         !_activeStreamUrls.any((u) => u.contains('token='))) {
       return;
     }
-    if (_localSessionMode || _isOfflineMode || _knownOffline || _manualOffline) {
-      return;
-    }
+    if (_isOfflineMode || _knownOffline || _manualOffline) return;
     if (ChromecastService().isCasting) return;
+    // A token is baked into a live URL, so arm its re-sign first. That includes
+    // the direct-file fallback: it reports through the local-session model but
+    // still streams tokened `/file/` URLs, and returning early on
+    // _localSessionMode left it with no defense except a 401 and a retry.
     _armCurrentFileRemint();
-    if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
-      Future<void>.delayed(const Duration(seconds: 3), _maybeUpgradeTokenless);
+    if (_playbackSessionId == null || _localSessionMode) {
+      // No server session to move onto - the re-sign above is the whole
+      // defense. A downloaded source never reaches here: its URLs carry no
+      // token, so the early return above already stopped it.
       return;
     }
-    unawaited(_upgradeSourceToTokenlessSession());
+    if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
+      Future<void>.delayed(const Duration(seconds: 3), _maybeRefreshUpcomingTokens);
+      return;
+    }
+    unawaited(_refreshUpcomingTokens());
   }
 
   void _armCurrentFileRemint() {
@@ -10476,103 +10856,17 @@ class AudioPlayerService extends ChangeNotifier {
     _currentFileNeedsRemint = true;
     _remintGeneration = _playbackGeneration;
     debugPrint(
-      '[StreamUpgrade] Playing file still carries the old token - '
-      'will re-sign it before its buffer runs out',
+      '[StreamUpgrade] Playing file still carries the old token - will re-sign '
+      'it before its buffer runs out',
     );
   }
 
-  /// The session a tokenless swap would use: the one already open for this
-  /// playback, addressed by `/public/session/<id>/track/<n>`. Null whenever the
-  /// swap would merely re-bake a token (no session id, old server, transcode
-  /// session) or when there is nothing left to swap away from.
-  ///
-  /// Verified against a 2.38.0 server: those URLs answer a plain GET with 206
-  /// and `audio/mpeg` with NO credential at all, so a rotation can never strand
-  /// the playing file.
-  Map<String, dynamic>? _tokenlessSwapDescriptor() {
-    final api = _api;
-    final sessionId = _playbackSessionId;
-    final tracks = _lastSourceTracks;
-    if (api == null || sessionId == null || tracks == null || tracks.isEmpty) {
-      return null;
-    }
-    if (!api.supportsPublicSessionTracks) return null;
-    // Only a per-file direct-play session has `/track/<n>` addresses. A
-    // transcode session is one HLS manifest whose child playlist is already
-    // positional, and pointing the player at a track that does not exist fails
-    // the load after the old source is gone. An explicit non-zero play method
-    // settles it; otherwise the track list itself has to look per-file. (The
-    // cached fast-start knows it started tokened but not the method, so this
-    // second test is what lets that start upgrade at all.)
-    if (_activePlayMethod != null && _activePlayMethod != 0) return null;
-    // The swap addresses the new session positionally, so the list it replaces
-    // must be in the same order (or every chapter after this one plays its
-    // neighbour's file).
-    if (!_sourceTracksServerOrdered) return null;
-    if (tracks.length < 2) return null;
-    final first = tracks.first;
-    if (first is! Map<String, dynamic>) return null;
-    if (!(first['contentUrl'] as String? ?? '').contains('/file/')) return null;
-    if (_localSessionMode || _isOfflineMode || _knownOffline || _manualOffline) {
-      return null;
-    }
-    if (ChromecastService().isCasting) return null;
-    if (_activeStreamUrls.isEmpty || !_activeSourceTokened) return null;
-    return {'id': sessionId, 'audioTracks': tracks, 'playMethod': 0};
-  }
-
-  /// Rebuild the playing source onto tokenless session URLs through the same
-  /// pause/seek swap path the background session refresh uses. Returns true
-  /// when the swap landed; the caller then owns no further re-signing.
-  Future<bool> _swapToTokenlessNow({required bool resumeAfter}) async {
-    final session = _tokenlessSwapDescriptor();
-    if (session == null) return false;
-    _pendingSessionUpgrade = session;
-    _pendingUpgradeGeneration = _playbackGeneration;
-    return _applyPendingSessionUpgrade(resumeAfter: resumeAfter);
-  }
-
-  /// Move a tokened start onto tokenless URLs two seconds in, while the listener
-  /// has only just pressed play. Called from the position tick, which is the one
-  /// place every playback path (cached, full session, resume, queue advance)
-  /// passes through. One shot per generation: a failed swap leaves the old
-  /// source playing and the rotation's own re-sign as the fallback.
-  void _maybeScheduleEarlyTokenlessSwap() {
-    if (_earlySwapPending) return;
-    if (_earlySwapGeneration == _playbackGeneration) return;
-    if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
-      return;
-    }
-    if (_tokenlessSwapDescriptor() == null) return;
-    _earlySwapPending = true;
-    final generation = _playbackGeneration;
-    unawaited(Future<void>.delayed(const Duration(seconds: 2), () async {
-      _earlySwapPending = false;
-      if (_playbackGeneration != generation) return;
-      // A start or a retry that began in the meantime gets its own chance on a
-      // later tick; stamping the generation here would swallow it.
-      if (_isLoadingNewItem || _retryInProgress) return;
-      if (_tokenlessSwapDescriptor() == null) {
-        _earlySwapGeneration = generation;
-        return;
-      }
-      _earlySwapGeneration = generation;
-      final resume = _player?.playing == true;
-      if (await _swapToTokenlessNow(resumeAfter: resume)) {
-        debugPrint(
-          '[StreamUpgrade] Early tokenless swap landed - later rotations have '
-          'nothing to re-sign',
-        );
-      }
-    }));
-  }
-
-  void _maybeUpgradeTokenless() {
+  void _maybeRefreshUpcomingTokens() {
     if (_api == null || _playbackSessionId == null) return;
     if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
       return;
     }
-    unawaited(_upgradeSourceToTokenlessSession());
+    unawaited(_refreshUpcomingTokens());
   }
 
   /// Rebuild the playing source with every child re-signed on the current
@@ -10590,7 +10884,14 @@ class AudioPlayerService extends ChangeNotifier {
       return false;
     }
     if (_retryInProgress || _isLoadingNewItem) return false;
-    if (_isOfflineMode || _localSessionMode || _knownOffline || _manualOffline) {
+    if (_isOfflineMode || _knownOffline || _manualOffline) {
+      _currentFileNeedsRemint = false;
+      return false;
+    }
+    // A downloaded source has nothing to re-sign. The direct-file STREAM also
+    // runs in the local-session accounting model, but its URLs are tokened
+    // HTTP and it has no session to swap to - the re-sign is its only defense.
+    if (_localSessionMode && !_sourceIsNetwork) {
       _currentFileNeedsRemint = false;
       return false;
     }
@@ -10679,6 +10980,10 @@ class AudioPlayerService extends ChangeNotifier {
 
   /// Forced only when the buffered audio is about to run out: until then a
   /// pause or a chapter boundary can do the same rebuild for free.
+  ///
+  /// A credential-free source (the normal case now) never reaches the rebuild:
+  /// nothing in it expires. This handler exists for the fallback starts - an
+  /// old server, or a start that could not learn a session id in time.
   void _maybeRemintBeforeBufferEnds() {
     final player = _player;
     if (player == null || !player.playing) return;
@@ -10694,26 +10999,6 @@ class AudioPlayerService extends ChangeNotifier {
     final left = buffered - player.position;
     final speed = player.speed > 0 ? player.speed : 1.0;
     if (left.inMilliseconds / speed > _remintLeadIn.inMilliseconds) return;
-    // A rebuild is about to punch a hole whichever way it goes, so prefer the
-    // one that ends the problem instead of repeating every hour: tokenless
-    // session URLs carry no credential, so nothing after this needs re-signing.
-    if (_earlySwapGeneration != _playbackGeneration &&
-        _tokenlessSwapDescriptor() != null) {
-      _earlySwapGeneration = _playbackGeneration;
-      unawaited(() async {
-        if (await _swapToTokenlessNow(resumeAfter: true)) return;
-        // The swap left the source alone: fall back to the re-sign it was
-        // standing in for. After the swap's "source already replaced" failure
-        // the player is idle and the stream-retry path owns the recovery.
-        final p = _player;
-        if (_currentFileNeedsRemint &&
-            p != null &&
-            p.processingState != ProcessingState.idle) {
-          await _remintCurrentFile();
-        }
-      }());
-      return;
-    }
     unawaited(_remintCurrentFile());
   }
 
@@ -10803,12 +11088,11 @@ class AudioPlayerService extends ChangeNotifier {
     return true;
   }
 
-  /// Rebuild the playing source with `/public/session/<id>/track/<n>` URLs.
-  /// Those carry no token (the unguessable session id is the credential), so
-  /// later files cannot expire mid-book. The session is the one already
-  /// opened for playback; its track list matches the source order.
-  Future<void> _upgradeSourceToTokenlessSession() async {
-    if (_tokenlessUpgradeInFlight) return;
+  /// A rotation re-bakes the token on the files AHEAD of the playing one, in
+  /// place. Only the fallback sources need this: a credential-free source has
+  /// no token to rotate, so nothing here runs for it.
+  Future<void> _refreshUpcomingTokens() async {
+    if (_upcomingTokensRefreshing) return;
     final api = _api;
     final sessionId = _playbackSessionId;
     if (api == null || sessionId == null || _player == null) return;
@@ -10829,7 +11113,7 @@ class AudioPlayerService extends ChangeNotifier {
     // this one - two overlapping edits compute the same idx/childCount from a
     // stale list, and the interleaving leaves duplicated (or missing) children
     // at the boundary, i.e. every later chapter playing the previous file.
-    _tokenlessUpgradeInFlight = true;
+    _upcomingTokensRefreshing = true;
     try {
       if (await _refreshUpcomingTokensInPlace(api)) return;
       debugPrint(
@@ -10837,8 +11121,34 @@ class AudioPlayerService extends ChangeNotifier {
         'current source (a 401 on a later file falls to the stream retry)',
       );
     } finally {
-      _tokenlessUpgradeInFlight = false;
+      _upcomingTokensRefreshing = false;
     }
+  }
+
+  /// The same track list, numbered the way the server numbers it.
+  ///
+  /// A start that ran on tokened URLs may have been shaped by this build
+  /// (1..N) or written by an older one (0-based positions). Both are the
+  /// server's order; only the numbering differs. Anything that is neither
+  /// proves nothing about its order and must not be turned into a session
+  /// cache - addressing `/track/<n>` with it would play the wrong file.
+  static List<dynamic>? _serverOrderedTracks(List<dynamic> tracks) {
+    if (tracks.isEmpty) return null;
+    var oneBased = true;
+    var zeroBased = true;
+    for (var i = 0; i < tracks.length; i++) {
+      final t = tracks[i];
+      if (t is! Map<String, dynamic>) return null;
+      final index = (t['index'] as num?)?.toInt();
+      if (index != i + 1) oneBased = false;
+      if (index != i) zeroBased = false;
+    }
+    if (oneBased) return tracks;
+    if (!zeroBased) return null;
+    return [
+      for (var i = 0; i < tracks.length; i++)
+        {...(tracks[i] as Map<String, dynamic>), 'index': i + 1},
+    ];
   }
 
   /// Absolute position a failed stream should resume from, worked out from the
@@ -10882,6 +11192,27 @@ class AudioPlayerService extends ChangeNotifier {
         '[Player] Max retries reached ($_maxStreamRetries) — giving up',
       );
       return;
+    }
+
+    // A credential-free source 404ing means the server no longer holds the
+    // session its URLs address (a server restart, or the session was closed
+    // elsewhere). Forget the cached id so the rebuild below asks for a fresh
+    // one instead of replaying the same dead address.
+    if (_playbackSessionId != null &&
+        !_activeSourceTokened &&
+        PlaybackErrorPolicy.isSessionGone(error)) {
+      final goneItem = _currentItemId;
+      if (goneItem != null) {
+        unawaited(SessionCache.forgetSession(
+          itemId: goneItem,
+          episodeId: _currentEpisodeId,
+        ));
+      }
+      debugPrint(
+        '[Player] Playback session $_playbackSessionId is gone - the retry '
+        'will open a fresh one',
+      );
+      _playbackSessionId = null;
     }
 
     _retryInProgress = true;
@@ -11129,7 +11460,9 @@ class AudioPlayerService extends ChangeNotifier {
         if (state == ProcessingState.completed &&
             _currentItemId != null &&
             _endSignalIsTrustworthy) {
-          if (_preloadedNextBook != null) {
+          final followedBook = _currentEpisodeId == null &&
+              SerialTrackingService.instance.isFollowed(_currentItemId!);
+          if (_preloadedNextBook != null && !followedBook) {
             debugPrint(
               '[PreBuffer] processingState=completed with pre-buffer loaded — firing auto-queue advance',
             );
@@ -11170,10 +11503,6 @@ class AudioPlayerService extends ChangeNotifier {
         // pause or a chapter boundary re-signs it for free; if neither comes
         // first, this is the last moment before its next range request 401s.
         if (_currentFileNeedsRemint) _maybeRemintBeforeBufferEnds();
-        // A source still carrying a token will need exactly that re-sign on the
-        // next hourly rotation. Get off it once, now that playback has settled,
-        // while a 0.2-0.7s rebuild is inaudible instead of mid-chapter.
-        _maybeScheduleEarlyTokenlessSwap();
         // Convert track-relative position to absolute book position
         final absolutePos = position; // uses the getter which adds track offset
         final sec = absolutePos.inSeconds;
@@ -11407,7 +11736,13 @@ class AudioPlayerService extends ChangeNotifier {
         } else if (_totalDuration > 0 &&
             posSec >= _totalDuration - 1.0 &&
             _endSignalIsTrustworthy) {
-          if (_preloadedNextBook != null && _isBackgrounded && Platform.isIOS) {
+          final followedCurrent = _currentEpisodeId == null &&
+              _currentItemId != null &&
+              SerialTrackingService.instance.isFollowed(_currentItemId!);
+          if (_preloadedNextBook != null &&
+              _isBackgrounded &&
+              Platform.isIOS &&
+              !followedCurrent) {
             debugPrint(
               '[PreBuffer] Position-fallback near end with pre-buffer loaded — firing auto-queue advance',
             );
@@ -11699,8 +12034,44 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   bool _isCompletingBook = false;
+  int? _sourceItemUpdatedAt;
+  bool _sourceChaptersMaybeStale = false;
+  Future<void>? _chapterRefreshInFlight;
+  String? _chapterRefreshItemId;
+
+  // Guards the automatic "the track timeline ended before the chapters did"
+  // re-queue: one attempt per item per window, so a stale cache can't loop
+  // audio forever and a real finish can never be blocked.
+  String? _timelineRepairItemId;
+  int _timelineRepairAttempts = 0;
+  DateTime? _timelineRepairAt;
 
   String? _overrunLoggedFor;
+
+  /// Farthest chapter end in [chapters], or 0 when none carry an end.
+  static double _chaptersEndSeconds(List<dynamic> chapters) {
+    var end = 0.0;
+    for (final ch in chapters) {
+      if (ch is! Map) continue;
+      final e = (ch['end'] as num?)?.toDouble() ?? 0;
+      if (e > end) end = e;
+    }
+    return end;
+  }
+
+  /// True when the playing track timeline stops short of the book the chapter
+  /// list describes - a cached track list from before the server added
+  /// episodes. Reaching the end of that timeline is not the end of the book.
+  /// Only a real chapter end proves it: a missing/different totalDuration is
+  /// not enough to call a genuine finish premature.
+  bool _sourceTimelineShortOfBook(double chaptersEnd) {
+    if (chaptersEnd <= 0) return false;
+    if (!_sourceIsNetwork || _isPartialLocalPlay || _currentEpisodeId != null) {
+      return false;
+    }
+    if (_trackStartOffsets.length <= 1) return false;
+    return _trackStartOffsets.last + 30.0 < chaptersEnd;
+  }
 
   // ─── Chapter-track alignment (advanced setting) ─────────────────────────
 
@@ -11712,6 +12083,11 @@ class AudioPlayerService extends ChangeNotifier {
   /// rebuilds chapters from them (durations AND titles), so the written
   /// chapters are consistent with what the player is actually playing.
   List<dynamic>? _lastSourceTracks;
+
+  /// When the current source's track list was taken from the server (see
+  /// SessionCache `tracksSavedAt`). Carried through session-id re-saves so
+  /// refreshing a session id never makes stale tracks look new.
+  int? _activeTracksSavedAt;
 
   /// Audiobookshelf updates the audio tracks when files change on disk but
   /// does NOT rebuild the chapters: a deleted episode file leaves its chapter
@@ -11962,6 +12338,86 @@ class AudioPlayerService extends ChangeNotifier {
     return p.position >= d - const Duration(seconds: 2);
   }
 
+  /// A followed book that reaches the end of all currently known chapters does
+  /// not become "finished": it stays in the followed/caught-up state so the
+  /// next batch of chapters can be picked up without a manual look-up.
+  Future<void> _completeFollowedBookCaughtUp() async {
+    final itemId = _currentItemId;
+    if (itemId == null) return;
+    final duration = _totalDuration > 0
+        ? _totalDuration
+        : _lastKnownPositionSec;
+    final caughtPos = duration > 1 ? duration - 1.0 : duration;
+    debugPrint(
+      '[Complete] Followed book caught up: $itemId at '
+      '${caughtPos.toStringAsFixed(1)}s — staying unfinished',
+    );
+    unawaited(BookFinishReminder.instance.fire(onAutoAdvance: false));
+    _isCompletingBook = true;
+    _syncSub?.cancel();
+    _syncSub = null;
+    _completionSub?.cancel();
+    _completionSub = null;
+    _nativeAutoAdvanceSub?.cancel();
+    _nativeAutoAdvanceSub = null;
+    _bgSaveTimer?.cancel();
+    _bgSaveTimer = null;
+    if (Platform.isAndroid) {
+      await _player?.stop().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () {
+          debugPrint('[Complete] player stop took over 5s - carrying on');
+        },
+      );
+    } else {
+      await _player?.pause();
+    }
+    final progressKey = _currentEpisodeId != null
+        ? '$itemId-$_currentEpisodeId'
+        : itemId;
+    await _progressSync.deleteLocal(progressKey);
+    await _progressSync.cacheServerProgress(
+      itemId: progressKey,
+      currentTime: caughtPos,
+      duration: duration,
+      isFinished: false,
+      overridePending: true,
+    );
+    if (_playbackSessionId != null && _api != null) {
+      final api = _api!;
+      final sessionId = _playbackSessionId!;
+      _logEvent(PlaybackEventType.sessionEnd, detail: 'followed book caught up');
+      unawaited(() async {
+        try {
+          await api.closePlaybackSession(sessionId);
+        } catch (_) {}
+      }());
+    }
+    _forgetCachedSession(itemId, _currentEpisodeId);
+    if (_localSessionMode || _localSessionAccounting) {
+      bool pushed = false;
+      if (_api != null) {
+        pushed = await LocalSessionService()
+            .pushActive(api: _api!)
+            .timeout(const Duration(seconds: 8), onTimeout: () => false);
+      }
+      await LocalSessionService()
+          .finalizeActive(pushed: pushed)
+          .timeout(const Duration(seconds: 8), onTimeout: () {});
+    }
+    final cb = _onSerialCaughtUpCallback;
+    if (cb != null) {
+      cb(progressKey, caughtPos, duration);
+    } else {
+      SerialTrackingService.instance.markCaughtUp(progressKey);
+    }
+    _clearState();
+    _chapters = [];
+    _handler?.updateChaptersQueue(const []);
+    _isCompletingBook = false;
+    notifyListeners();
+  }
+
   Future<void> _onPlaybackComplete({bool userRequested = false}) async {
     // Last line of defence: a buffering/rebuilding engine is not at the end of
     // the book, whatever the position or the processing-state event said.
@@ -11985,6 +12441,37 @@ class AudioPlayerService extends ChangeNotifier {
       debugPrint('[Complete] ignored - not playing (paused or stopped)');
       return;
     }
+    final liveSec = position.inMilliseconds / 1000.0;
+    final posAtEnd = _lastKnownPositionSec > liveSec
+        ? _lastKnownPositionSec
+        : liveSec;
+    List<dynamic>? diskChapters;
+    if (!userRequested && _currentItemId != null) {
+      try {
+        diskChapters = await ChapterCache.read(_currentItemId!);
+      } catch (_) {}
+    }
+    final knownChapters =
+        diskChapters != null && diskChapters.length > _chapters.length
+        ? diskChapters
+        : _chapters;
+    final chaptersEnd = _chaptersEndSeconds(knownChapters);
+    final timelineShort =
+        !userRequested && _sourceTimelineShortOfBook(chaptersEnd);
+    // A newer local manifest means the fresh tracks are already on disk: the
+    // repair below needs no server round trip.
+    var localTracksFresh = false;
+    if (timelineShort && _currentItemId != null) {
+      try {
+        final manifest = await PlaybackManifest.load(_currentItemId!);
+        localTracksFresh =
+            _tracksMatchFiles(
+              _lastSourceTracks,
+              manifest?['files'] as List<dynamic>?,
+            ) ==
+            false;
+      } catch (_) {}
+    }
     // A chapter list can be newer on the server than the queue this book was
     // started from (chapters added after it was queued or downloaded). Rather
     // than claim the book is finished at the old end, rebuild the queue from
@@ -11992,10 +12479,13 @@ class AudioPlayerService extends ChangeNotifier {
     if (!userRequested && _currentItemId != null && _api != null) {
       final freshId = _currentItemId!;
       try {
-        final cachedChapters = await ChapterCache.read(freshId);
-        if (cachedChapters != null &&
-            cachedChapters.length > _chapters.length) {
+        if (!localTracksFresh &&
+            diskChapters != null &&
+            diskChapters.length > _chapters.length) {
           final item = await _api!.getLibraryItem(freshId);
+          if (item != null) {
+            await PlaybackManifest.saveFromItem(freshId, item);
+          }
           final media = item?['media'];
           final freshChapters = media is Map ? media['chapters'] : null;
           if (freshChapters is List && freshChapters.length > _chapters.length) {
@@ -12028,7 +12518,164 @@ class AudioPlayerService extends ChangeNotifier {
         debugPrint('[Complete] chapter refresh failed: $e');
       }
     }
+    // The playlist's own end came before the chapters did (the queue was built
+    // from a stale track cache whose count is an old catalog snapshot). The
+    // engine is at the end of that file, not the end of the book: rebuild from
+    // the fresh local manifest / item and continue at the same timeline spot.
+    if (timelineShort && _currentItemId != null && _api != null && !_offline) {
+      final freshId = _currentItemId!;
+      try {
+        final now = DateTime.now();
+        if (_timelineRepairItemId != freshId ||
+            _timelineRepairAt == null ||
+            now.difference(_timelineRepairAt!) > const Duration(minutes: 2)) {
+          _timelineRepairItemId = freshId;
+          _timelineRepairAttempts = 0;
+        }
+        if (_timelineRepairAttempts < 1) {
+          _timelineRepairAttempts++;
+          _timelineRepairAt = now;
+          final timelineEnd = _trackStartOffsets.last;
+          List<dynamic>? repairedChapters;
+          var repairedTotal = math.max(
+            _totalDuration,
+            _chaptersEndSeconds(knownChapters),
+          );
+          if (localTracksFresh) {
+            repairedChapters = knownChapters;
+            debugPrint(
+              '[Complete] timeline ends at ${timelineEnd.toStringAsFixed(1)}s '
+              'but chapters run to '
+              '${_chaptersEndSeconds(repairedChapters).toStringAsFixed(1)}s - '
+              're-queuing from fresh local tracks at '
+              '${posAtEnd.toStringAsFixed(1)}s',
+            );
+          } else {
+            final item = await _api!.getLibraryItem(freshId);
+            if (item != null) {
+              await PlaybackManifest.saveFromItem(freshId, item);
+            }
+            final media = item?['media'];
+            final freshChapters = media is Map ? media['chapters'] : null;
+            if (freshChapters is List && freshChapters.isNotEmpty) {
+              final freshEnd = _chaptersEndSeconds(freshChapters);
+              if (freshEnd > timelineEnd + 30.0) {
+                repairedChapters = freshChapters;
+                if (freshEnd > repairedTotal) repairedTotal = freshEnd;
+                if (media is Map) {
+                  final mediaDur = (media['duration'] as num?)?.toDouble() ?? 0;
+                  if (mediaDur > repairedTotal) repairedTotal = mediaDur;
+                }
+                debugPrint(
+                  '[Complete] server chapters run to '
+                  '${freshEnd.toStringAsFixed(1)}s past the '
+                  '${timelineEnd.toStringAsFixed(1)}s timeline - re-queuing '
+                  'at ${posAtEnd.toStringAsFixed(1)}s',
+                );
+              }
+            }
+          }
+          if (repairedChapters != null) {
+            final resumeAt = posAtEnd > timelineEnd ? timelineEnd : posAtEnd;
+            await playItem(
+              api: _api!,
+              itemId: freshId,
+              title: _currentTitle ?? '',
+              author: _currentAuthor ?? '',
+              coverUrl: _currentCoverUrl,
+              totalDuration: repairedTotal > 0 ? repairedTotal : _totalDuration,
+              chapters: repairedChapters,
+              startTime: resumeAt,
+              forceStartTime: true,
+              libraryId: _currentLibraryId,
+              seriesId: _currentSeriesId,
+              fromUi: true,
+            );
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('[Complete] short-timeline repair failed: $e');
+      }
+    }
     if (_isCompletingBook) return; // prevent re-entry
+    // Pull-to-refresh / background catch-up can learn about new chapters or
+    // files without a socket event. Before calling the book finished, verify
+    // against the server whenever the item revision moved since this source
+    // started (or the source was built from an older shelf snapshot).
+    final revisionNow = _currentItemId == null
+        ? null
+        : itemUpdatedAtLookup?.call(_currentItemId!);
+    final serialPending = _currentItemId != null &&
+        SerialTrackingService.instance.hasPendingUpdate(_currentItemId!);
+    final revisionAdvanced = !userRequested &&
+        _currentItemId != null &&
+        _currentEpisodeId == null &&
+        _api != null &&
+        !_offline &&
+        (serialPending ||
+            (revisionNow != null &&
+                ((_sourceItemUpdatedAt == null) ||
+                    revisionNow > _sourceItemUpdatedAt! ||
+                    _sourceChaptersMaybeStale)));
+    if (revisionAdvanced) {
+      final freshId = _currentItemId!;
+      try {
+        final item = await _api!
+            .getLibraryItem(freshId)
+            .timeout(const Duration(seconds: 8));
+        if (item != null) {
+          SerialTrackingService.instance.observeItem(
+            freshId,
+            item,
+            hasProgress: true,
+            isFinished: false,
+          );
+          final media = item['media'];
+          final rawChapters = media is Map ? media['chapters'] : null;
+          final freshChapters =
+              rawChapters is List && rawChapters.isNotEmpty
+                  ? rawChapters
+                  : _chapters;
+          final freshEnd = _chaptersEndSeconds(freshChapters);
+          final mediaDur = media is Map
+              ? (media['duration'] as num?)?.toDouble() ?? 0.0
+              : 0.0;
+          final timelineEnd = _trackStartOffsets.isNotEmpty
+              ? _trackStartOffsets.last
+              : _totalDuration;
+          final extendsBeyond = freshChapters.length > _chapters.length ||
+              freshEnd > chaptersEnd + 30.0 ||
+              freshEnd > timelineEnd + 30.0 ||
+              mediaDur > math.max(_totalDuration, timelineEnd) + 60.0;
+          if (extendsBeyond) {
+            debugPrint(
+              '[Complete] server content grew (revision $revisionNow) - '
+              'continuing at ${posAtEnd.toStringAsFixed(1)}s instead of '
+              'marking finished',
+            );
+            await playItem(
+              api: _api!,
+              itemId: freshId,
+              title: _currentTitle ?? '',
+              author: _currentAuthor ?? '',
+              coverUrl: _currentCoverUrl,
+              totalDuration: mediaDur > 0 ? mediaDur : _totalDuration,
+              chapters: freshChapters,
+              startTime: posAtEnd,
+              forceStartTime: true,
+              libraryId: _currentLibraryId,
+              seriesId: _currentSeriesId,
+              fromUi: true,
+            );
+            return;
+          }
+          _sourceItemUpdatedAt = revisionNow;
+        }
+      } catch (e) {
+        debugPrint('[Complete] revision check failed: $e');
+      }
+    }
     _isCompletingBook = true;
 
     // ── iOS premature last-track completion guard (GH #219) ──
@@ -12090,19 +12737,6 @@ class AudioPlayerService extends ChangeNotifier {
     // offline it parks on the boundary and the next-button continues by
     // streaming once the connection is back.
     final coverageEnd = _localCoverageEndSec;
-    // Decide on whichever position is AHEAD: the live getter (fresh at the
-    // engine's ENDED state — it composes the last file's end for a boundary
-    // completion) or _lastKnownPositionSec. The cached value lags by a whole
-    // position tick after a seek into the file end and is reset to 0 by every
-    // source (re)load, so trusting it alone misreads the download boundary as
-    // a mid-book completion — which parks nothing, leaves the position
-    // resolving to the next (undownloaded) chapter, and on a fully stale/zero
-    // value falls through to the book-finished branch that clears all state
-    // (position drops to 0).
-    final liveSec = position.inMilliseconds / 1000.0;
-    final posAtEnd = _lastKnownPositionSec > liveSec
-        ? _lastKnownPositionSec
-        : liveSec;
     final atLocalBoundary =
         _isPartialLocalPlay &&
         coverageEnd != null &&
@@ -12110,17 +12744,20 @@ class AudioPlayerService extends ChangeNotifier {
         posAtEnd <= coverageEnd + 60.0;
     if (!userRequested &&
         (atLocalBoundary ||
+            timelineShort ||
             (_totalDuration > 0 &&
                 posAtEnd > 0 &&
                 posAtEnd < _totalDuration * 0.9 &&
                 posAtEnd < _totalDuration - 30))) {
       debugPrint(
-        '[Player] ${atLocalBoundary ? 'Download boundary reached' : 'Spurious completion'} at ${posAtEnd.toStringAsFixed(1)}s / ${_totalDuration.toStringAsFixed(1)}s — saving position instead of marking finished',
+        '[Player] ${atLocalBoundary ? 'Download boundary reached' : timelineShort ? 'Timeline short of chapters' : 'Spurious completion'} at ${posAtEnd.toStringAsFixed(1)}s / ${_totalDuration.toStringAsFixed(1)}s — saving position instead of marking finished',
       );
       _logEvent(
         PlaybackEventType.pause,
         detail: atLocalBoundary
             ? 'Download boundary reached'
+            : timelineShort
+            ? 'Stale timeline blocked'
             : 'Spurious completion blocked',
       );
       _syncSub?.cancel();
@@ -12146,6 +12783,13 @@ class AudioPlayerService extends ChangeNotifier {
           Duration(milliseconds: (boundarySave * 1000).round()),
         );
         _lastKnownPositionSec = boundarySave;
+      } else if (timelineShort) {
+        // Keep the end of the stale timeline as the resume point; the next
+        // start builds fresh tracks and continues right past it.
+        await _saveProgressLocal(
+          Duration(milliseconds: (posAtEnd * 1000).round()),
+        );
+        _lastKnownPositionSec = posAtEnd;
       } else {
         await _saveProgressLocal(
           Duration(milliseconds: (_lastKnownPositionSec * 1000).round()),
@@ -12172,6 +12816,13 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
 
+    if (!userRequested &&
+        _currentEpisodeId == null &&
+        _currentItemId != null &&
+        SerialTrackingService.instance.isFollowed(_currentItemId!)) {
+      await _completeFollowedBookCaughtUp();
+      return;
+    }
     debugPrint('[Player] Book complete: $_currentTitle');
     _logEvent(PlaybackEventType.bookFinished);
     // Optional finish cue (chime / voice / vibration); off by default.
@@ -12280,6 +12931,9 @@ class AudioPlayerService extends ChangeNotifier {
         } catch (_) {}
       }());
     }
+    // The finished session is gone; don't hand its id to the next start (it
+    // would 404 and pay a fallback). The tracks stay cached.
+    _forgetCachedSession(itemId, episodeId);
 
     // Local-session play: push the final accrued listening and finalize before
     // any auto-advance begins a new session (awaited to avoid racing it).
@@ -12526,6 +13180,17 @@ class AudioPlayerService extends ChangeNotifier {
     } else {
       await _progressSync.addStreamingPendingTime(key, secs);
     }
+  }
+
+  /// The server side of this session is over (closed on purpose): drop its id
+  /// from the cache so a later start asks for a fresh one instead of
+  /// addressing a dead session. The cached track list stays - it holds file
+  /// identities, not credentials.
+  void _forgetCachedSession(String? itemId, String? episodeId) {
+    if (itemId == null) return;
+    unawaited(
+      SessionCache.forgetSession(itemId: itemId, episodeId: episodeId),
+    );
   }
 
   Future<void> _syncToServer(Duration pos, {int? timeListenedOverride}) async {
@@ -13693,6 +14358,22 @@ class AudioPlayerService extends ChangeNotifier {
       await seek().timeout(_resumeSeekCap);
       return true;
     } on TimeoutException {
+      // A player that is still buffering is alive: it is fetching the first
+      // range after the app came back from the background (the radio had
+      // dozed), and rebuilding here throws that request away and pays for a
+      // second one - the field log shows the rebuild landing on the very data
+      // the seek was already waiting for. Only a player whose seek was
+      // ignored (idle, or ready without a pending request) is a dead decoder.
+      final state = _player?.processingState;
+      if (state == ProcessingState.buffering ||
+          state == ProcessingState.loading) {
+        debugPrint(
+          '[Player] Seek to ${target.toStringAsFixed(1)}s on resume is still '
+          'buffering after ${_resumeSeekCap.inSeconds}s - keeping the player '
+          'and letting the seek land',
+        );
+        return true;
+      }
       debugPrint(
         '[Player] Seek to ${target.toStringAsFixed(1)}s on resume did not finish '
         'within ${_resumeSeekCap.inSeconds}s - treating the player as broken',
@@ -14348,6 +15029,7 @@ class AudioPlayerService extends ChangeNotifier {
         '${_pauseStopTimeout.inMinutes}min - closing it',
       );
       _playbackSessionId = null;
+      _forgetCachedSession(_currentItemId, _currentEpisodeId);
       if (_pendingSessionUpgrade?['id'] == sessionId) {
         _pendingSessionUpgrade = null;
       }
@@ -14574,6 +15256,11 @@ class AudioPlayerService extends ChangeNotifier {
       // been paused for the whole pause-timeout window - the wall-clock diff
       // would otherwise inflate server listening stats by up to 300s.
       if (_playbackSessionId != null && _api != null) {
+        // Capture the book this id belongs to: the awaits below can outlive it
+        // (the user may start another one), and forgetting the NEW book's id
+        // would cost its next start a needless session request.
+        final closedItemId = _currentItemId;
+        final closedEpisodeId = _currentEpisodeId;
         _logEvent(PlaybackEventType.sessionEnd, detail: 'pause timeout');
         // Flag it before the first await: the id stays set until the close
         // returns (the sync reads it), but from here on it must not count as a
@@ -14588,6 +15275,7 @@ class AudioPlayerService extends ChangeNotifier {
           _playbackSessionId = null;
           _sessionClosing = false;
         }
+        _forgetCachedSession(closedItemId, closedEpisodeId);
       }
       // Cancel sleep timer
       if (SleepTimerService().isActive) {
@@ -14936,6 +15624,14 @@ class AudioPlayerService extends ChangeNotifier {
     // configured amount of audio, regardless of playback speed.
     final adjusted = seconds;
     _lastUserSeekTime = DateTime.now();
+    // Mirror of skipForward's entry line. Without it a rewind's only traces
+    // are the seek itself and the barrier's snap, so a field report of "it
+    // jumped to the chapter start on its own" could never be traced back to
+    // the control that issued it (button, headphones, or notification).
+    debugPrint(
+      '[Service] skipBackward(${adjusted}s) — playing=${_player!.playing} '
+      'at ${position.inMilliseconds / 1000.0}s',
+    );
     final posS = position.inMilliseconds / 1000.0;
     final targetS = posS - adjusted;
 
@@ -16613,6 +17309,7 @@ class AudioPlayerService extends ChangeNotifier {
         unawaited(
           stopApi.closePlaybackSession(stopSessionId).catchError((_) {}),
         );
+        _forgetCachedSession(stopItemId, stopEpisodeId);
       }
       return;
     }
@@ -16646,6 +17343,7 @@ class AudioPlayerService extends ChangeNotifier {
         } catch (_) {
           debugPrint('[RemoveTrace] stop sync ${syncMs}ms (close failed)');
         }
+        _forgetCachedSession(stopItemId, stopEpisodeId);
       } else if (stopItemId != null && stopApi != null) {
         await _progressSync.syncToServer(api: stopApi, itemId: stopItemId);
       }
@@ -16708,6 +17406,7 @@ class AudioPlayerService extends ChangeNotifier {
         debugPrint('[Player] Closing session (reset progress)');
         await _api!.closePlaybackSession(_playbackSessionId!);
       } catch (_) {}
+      _forgetCachedSession(_currentItemId, _currentEpisodeId);
     }
     // Local-session play: queue the accrued listening for replay (the user did
     // listen; resetting position shouldn't erase that).

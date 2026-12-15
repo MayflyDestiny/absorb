@@ -10,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'achievements.dart';
 import 'auth_tokens.dart';
 import 'chapter_cache.dart';
+import 'ebook_cache.dart';
 import 'playback_manifest.dart';
 import 'json_file_cache.dart';
 import 'book_dock.dart';
@@ -229,6 +230,20 @@ enum PingFailure {
   notBookOrbit,
   passwordLoginOff,
   unknown,
+}
+
+Map<String, dynamic> _decodeJsonMapBytes(Uint8List bytes) =>
+    jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+
+/// Decodes a multi-MB item response off the UI isolate; decoding a 7 MB item
+/// on the main thread took 140ms and visibly dropped frames right after cold
+/// start.
+Future<Map<String, dynamic>> _decodeJsonMapResponse(http.Response response) {
+  final bytes = response.bodyBytes;
+  if (bytes.length < 256 * 1024) {
+    return Future.value(_decodeJsonMapBytes(bytes));
+  }
+  return compute(_decodeJsonMapBytes, bytes);
 }
 
 class ApiService {
@@ -1782,6 +1797,17 @@ class ApiService {
   // /status fetch hasn't answered yet.
   static final Map<String, String> _serverVersions = {};
   static final Set<String> _serverVersionLoads = {};
+  // The prefs read started for each origin, so a caller that must know the
+  // version BEFORE it acts can await the same read instead of racing it.
+  static final Map<String, Future<void>> _serverVersionLoadFutures = {};
+
+  // Probes per origin this run, and the ones currently in flight. One failed
+  // probe used to disable the version gate - and with it tokenless playback -
+  // for the whole app run: a cold start before Wi-Fi is ready then paid a
+  // source rebuild on every hourly token rotation until the app restarted.
+  static final Map<String, int> _serverVersionProbes = {};
+  static final Set<String> _serverVersionProbing = {};
+  static const _maxVersionProbes = 3;
 
   static String? _originOf(String url) {
     try {
@@ -1811,13 +1837,37 @@ class ApiService {
   static void _loadCachedServerVersion(String serverUrl) {
     final origin = _originOf(serverUrl);
     if (origin == null || !_serverVersionLoads.add(origin)) return;
-    unawaited(
-      SharedPreferences.getInstance().then((p) {
-        final v = p.getString('server_version_$origin');
-        if (v != null && v.isNotEmpty) {
-          _serverVersions.putIfAbsent(origin, () => v);
-        }
-      }).catchError((Object _) {}),
+    final future = SharedPreferences.getInstance().then((p) {
+      final v = p.getString('server_version_$origin');
+      if (v != null && v.isNotEmpty) {
+        _serverVersions.putIfAbsent(origin, () => v);
+      }
+    }).catchError((Object _) {});
+    _serverVersionLoadFutures[origin] = future;
+    unawaited(future);
+  }
+
+  /// Make sure the server's version is in memory before a start decides which
+  /// URL form to use. The prefs read that hydrates it is asynchronous, so a
+  /// cold start can reach the decision while it is still pending; treating
+  /// "not loaded yet" as "old server" would start the book on tokened URLs and
+  /// pay a rebuild on every rotation. Bounded: a server whose version is
+  /// unknown and cannot answer /status quickly gets the tokened fallback
+  /// instead of a start that waits.
+  Future<void> ensureServerVersionLoaded() async {
+    final origin = _originOf(_cleanBaseUrl);
+    if (origin == null || _serverVersions[origin] != null) return;
+    final pending = _serverVersionLoadFutures[origin];
+    if (pending != null) {
+      await pending.timeout(
+        const Duration(milliseconds: 600),
+        onTimeout: () {},
+      );
+      if (_serverVersions[origin] != null) return;
+    }
+    await ensureServerVersionKnown().timeout(
+      const Duration(milliseconds: 600),
+      onTimeout: () {},
     );
   }
 
@@ -1847,24 +1897,30 @@ class ApiService {
   /// source (the URL builder falls back to `?token=` when this is false).
   bool get supportsPublicSessionTracks => _hasPublicSessionTracks;
 
-  /// Make [supportsPublicSessionTracks] able to answer truthfully, with one
-  /// unauthenticated `/status` call per app run while this server's version is
-  /// still unknown. A tokened start costs a full source rebuild on every hourly
-  /// token rotation (0.18-0.72s of silence each, from the field log), so one
-  /// ~200-byte request is the cheap side of that trade. Returns immediately
-  /// once the version is known or has already been asked for.
+  /// Make [supportsPublicSessionTracks] able to answer truthfully, with at
+  /// most [_maxVersionProbes] tiny unauthenticated `/status` calls per run
+  /// while this server's version is still unknown. A tokened start costs a
+  /// full source rebuild on every token rotation (0.18-0.72s of silence each,
+  /// from the field logs), so retrying a probe that failed on a flaky cold
+  /// start is the cheap side of that trade. Returns immediately once the
+  /// version is known, a probe is already in flight, or the cap is reached.
   Future<void> ensureServerVersionKnown() async {
     final origin = _originOf(_cleanBaseUrl);
     if (origin == null) return;
     if (_serverVersions[origin] != null) return;
-    // One attempt per run: a server that answered nothing shouldn't be asked
-    // again on every playback start. Login/status refresh it when it can.
-    if (!_serverVersionLoads.add('probe:$origin')) return;
-    await getServerVersion(
-      _cleanBaseUrl,
-      customHeaders: customHeaders,
-      backend: backend,
-    );
+    final probes = _serverVersionProbes[origin] ?? 0;
+    if (probes >= _maxVersionProbes) return;
+    if (!_serverVersionProbing.add(origin)) return;
+    _serverVersionProbes[origin] = probes + 1;
+    try {
+      await getServerVersion(
+        _cleanBaseUrl,
+        customHeaders: customHeaders,
+        backend: backend,
+      );
+    } finally {
+      _serverVersionProbing.remove(origin);
+    }
   }
 
   /// The server version as reported by `/status`, or null while it's unknown.
@@ -4186,10 +4242,10 @@ class ApiService {
       );
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = await _decodeJsonMapResponse(response);
         debugPrint(
           '[NetTrace] item GET(shared) done $itemId ${sw.elapsedMilliseconds}ms '
-          '${response.body.length}B',
+          '${response.bodyBytes.length}B',
         );
         unawaited(JsonFileCache.write(cacheKey, data));
         _rememberRecentItem(itemId, data);
@@ -4203,6 +4259,7 @@ class ApiService {
             itemId,
             (data['updatedAt'] as num?)?.toInt(),
             media['chapters'] as List,
+            ebookFile: resolveEbookFile(data),
           ));
         }
         return data;
@@ -4420,18 +4477,30 @@ class ApiService {
       );
       if (response.statusCode == 200) {
         final decodeSw = Stopwatch()..start();
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = await _decodeJsonMapResponse(response);
         debugPrint(
           '[NetPhase] item GET decode $itemId '
           '${decodeSw.elapsedMilliseconds}ms',
         );
         debugPrint(
           '[NetTrace] item GET done $itemId ${sw.elapsedMilliseconds}ms '
-          '${response.body.length}B',
+          '${response.bodyBytes.length}B',
         );
         unawaited(JsonFileCache.write(cacheKey, data));
         _rememberRecentItem(itemId, data);
         unawaited(PlaybackManifest.saveFromItem(itemId, data));
+        // Seed the chapter-only cache too: the low-priority card fetch is the
+        // normal path for the shelves, and a cold start otherwise has no
+        // chapter list to paint until this multi-MB body arrives again.
+        final media = data['media'];
+        if (media is Map && media['chapters'] is List) {
+          unawaited(ChapterCache.write(
+            itemId,
+            (data['updatedAt'] as num?)?.toInt(),
+            media['chapters'] as List,
+            ebookFile: resolveEbookFile(data),
+          ));
+        }
         return data;
       }
       debugPrint(

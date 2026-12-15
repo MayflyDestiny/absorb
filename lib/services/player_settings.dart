@@ -1044,6 +1044,48 @@ class PlayerSettings {
     await _set('finishedBadgeMode', value, notify: true);
   }
 
+  /// Where a followed serial book starts after new chapters arrive:
+  /// 'firstNewChapter' (default) jumps to the start of the appended content,
+  /// 'lastOldChapter' replays the last chapter heard before the update.
+  static String serialResumeMode = 'lastOldChapter';
+  static Future<String> getSerialResumeMode() async {
+    final value = await _get('serialResumeMode', 'lastOldChapter');
+    serialResumeMode = value;
+    return value;
+  }
+
+  static Future<void> setSerialResumeMode(String value) async {
+    serialResumeMode = value;
+    await _set('serialResumeMode', value, notify: true);
+  }
+
+  /// What tapping play on a followed, caught-up book does: replay its last
+  /// chapter ('replayLast', default) or show the waiting-for-updates hint.
+  static String serialCaughtUpAction = 'replayLast';
+  static Future<String> getSerialCaughtUpAction() async {
+    final value = await _get('serialCaughtUpAction', 'replayLast');
+    serialCaughtUpAction = value;
+    return value;
+  }
+
+  static Future<void> setSerialCaughtUpAction(String value) async {
+    serialCaughtUpAction = value;
+    await _set('serialCaughtUpAction', value, notify: true);
+  }
+
+  /// Keep a finished book in Absorbing instead of removing it on completion.
+  static bool keepFinishedInAbsorbing = false;
+  static Future<bool> getKeepFinishedInAbsorbing() async {
+    final value = await _get('keepFinishedInAbsorbing', false);
+    keepFinishedInAbsorbing = value;
+    return value;
+  }
+
+  static Future<void> setKeepFinishedInAbsorbing(bool value) async {
+    keepFinishedInAbsorbing = value;
+    await _set('keepFinishedInAbsorbing', value, notify: true);
+  }
+
   static bool showEbookBadge = true;
   static Future<bool> getShowEbookBadge() => _get('showEbookBadge', true);
   static Future<void> setShowEbookBadge(bool value) async {

@@ -617,8 +617,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _deviceAvailableBytes = 0;
   AutoSleepSettings _autoSleepSettings = const AutoSleepSettings();
   String _appVersion = '';
-  // The section whose page is open, for the desktop sidebar's highlight.
-  String? _expandedSection;
   final Map<String, GlobalKey> _sectionKeys = {};
   final TextEditingController _settingsSearchController = TextEditingController();
   String _settingsQuery = '';
@@ -1366,6 +1364,133 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _episodeNotifLabel(AppLocalizations l) =>
       _episodeNotifIntervalLabel(l, _episodeNotifMinutes);
+
+  Future<void> _openSerialSettingsSheet() async {
+    var mode = await PlayerSettings.getSerialResumeMode();
+    var caughtUpAction = await PlayerSettings.getSerialCaughtUpAction();
+    var keepFinished = await PlayerSettings.getKeepFinishedInAbsorbing();
+    final cs0 = Theme.of(context).colorScheme;
+
+    await showStackableSheet<void>(
+      context: context,
+      initialChildSize: 0.6,
+      maxChildSize: 0.95,
+      backgroundColor: cs0.surface,
+      useSafeArea: true,
+      showHandle: true,
+      builder: (ctx, scrollController) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final l = AppLocalizations.of(ctx)!;
+            final cs = Theme.of(ctx).colorScheme;
+            return ListView(
+              controller: scrollController,
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                _sheetSectionHeader(
+                  ctx,
+                  Icons.notifications_active_outlined,
+                  l.serialSettingsTitle,
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  child: Text(
+                    l.serialResumePositionTitle,
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      _bookFinishCapsule(
+                        ctx, cs, 'lastOldChapter', Icons.replay_rounded,
+                        l.serialResumeLastOldChapter, mode, true,
+                        (v) {
+                          mode = v;
+                          PlayerSettings.setSerialResumeMode(v);
+                          setSheetState(() {});
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      _bookFinishCapsule(
+                        ctx, cs, 'firstNewChapter', Icons.skip_next_rounded,
+                        l.serialResumeFirstNewChapter, mode, true,
+                        (v) {
+                          mode = v;
+                          PlayerSettings.setSerialResumeMode(v);
+                          setSheetState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                  child: Text(
+                    l.serialCaughtUpActionTitle,
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      _bookFinishCapsule(
+                        ctx, cs, 'replayLast', Icons.replay_rounded,
+                        l.serialCaughtUpReplayLast, caughtUpAction, true,
+                        (v) {
+                          caughtUpAction = v;
+                          PlayerSettings.setSerialCaughtUpAction(v);
+                          setSheetState(() {});
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      _bookFinishCapsule(
+                        ctx, cs, 'showHint', Icons.notifications_active_outlined,
+                        l.serialCaughtUpShowHint, caughtUpAction, true,
+                        (v) {
+                          caughtUpAction = v;
+                          PlayerSettings.setSerialCaughtUpAction(v);
+                          setSheetState(() {});
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                SwitchListTile(
+                  title: Text(l.serialKeepFinishedTitle),
+                  subtitle: Text(
+                    keepFinished
+                        ? l.serialKeepFinishedOnSubtitle
+                        : l.serialKeepFinishedOffSubtitle,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  value: keepFinished,
+                  onChanged: (v) {
+                    keepFinished = v;
+                    PlayerSettings.setKeepFinishedInAbsorbing(v);
+                    setSheetState(() {});
+                  },
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
 
   Future<void> _pickEpisodeNotifInterval() async {
     final l = AppLocalizations.of(context)!;
@@ -3285,7 +3410,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         bottom: !NativeTabBar.overPage,
         child: _SettingsAdaptiveFrame(
         desktopMode: isDesktopSettings,
-        selectedSection: isDesktopSettings ? _desktopSection : _expandedSection,
+        selectedSection: _desktopSection,
         destinations: destinations,
         scrollController: _settingsScrollController,
         onSectionSelected: _jumpToSection,
@@ -4077,7 +4202,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       });
       return;
     }
-    setState(() => _expandedSection = id);
     final body = GlobalKey();
     Navigator.of(context)
         .push(MaterialPageRoute<void>(
@@ -4099,10 +4223,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
-        ))
-        .then((_) {
-          if (mounted && _expandedSection == id) setState(() => _expandedSection = null);
-        });
+        ));
     if (highlight == null) return;
     Future.delayed(const Duration(milliseconds: 450), () {
       final ctx = body.currentContext;
@@ -7091,6 +7212,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: Icon(Icons.chevron_right_rounded,
                 color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
             onTap: _openChapterJumpSheet,
+          ),
+          SettingsTile(
+            icon: Icons.notifications_active_outlined,
+            title: l.serialSettingsTitle,
+            subtitle: l.serialSettingsSubtitle,
+            trailing: Icon(Icons.chevron_right_rounded,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
+            onTap: _openSerialSettingsSheet,
           ),
           SettingsTile(
             icon: Icons.flag_outlined,

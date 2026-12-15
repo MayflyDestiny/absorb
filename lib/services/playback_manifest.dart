@@ -114,9 +114,10 @@ class PlaybackManifest {
   /// or it predates [newerThanUpdatedAt] (the shelf payload says the item
   /// changed since - its file list may point at files that no longer exist).
   ///
-  /// The returned blob deliberately carries no `savedAt`/`itemUpdatedAt`: the
-  /// caller's session-cache staleness rule (45 min) is about session URLs and
-  /// must not expire a manifest, whose URLs are re-signed on every start.
+  /// The returned blob carries `savedAt` (the caller compares it against a
+  /// session cache's track provenance) but no `itemUpdatedAt`: the caller's
+  /// session-cache staleness rule (45 min) is about session URLs and must not
+  /// expire a manifest, whose URLs are re-signed on every start.
   static Future<Map<String, dynamic>?> load(
     String itemId, {
     int? newerThanUpdatedAt,
@@ -148,6 +149,7 @@ class PlaybackManifest {
       return {
         'files': files,
         'totalDuration': (data['totalDuration'] as num?)?.toDouble() ?? 0.0,
+        'savedAt': savedAt,
       };
     } catch (e) {
       debugPrint('[Manifest] Failed to load $itemId: $e');

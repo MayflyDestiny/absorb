@@ -356,6 +356,38 @@
   "inProgress": "In Progress",
   "filterFinished": "Finished",
   "notStarted": "Not Started",
+  "serialFollowing": "Following",
+  "serialFollow": "Follow Updates",
+  "serialUnfollow": "Unfollow Updates",
+  "serialFollowedToast": "Following updates for this book",
+  "serialUnfollowedToast": "Stopped following updates",
+  "serialBadgeFollowing": "Following",
+  "serialCaughtUpLabel": "Up to Date",
+  "serialCaughtUpToast": "You're up to date — waiting for new chapters",
+  "serialFollowFinishedClearedToast": "Following — finished state cleared",
+  "serialFinishedDisabledToast": "Followed books can't be marked finished. Unfollow first.",
+  "serialCaughtUpActionTitle": "Tap play when caught up",
+  "serialCaughtUpReplayLast": "Replay last chapter",
+  "serialCaughtUpShowHint": "Show waiting hint",
+  "serialKeepFinishedTitle": "Keep finished books in Absorbing",
+  "serialKeepFinishedOnSubtitle": "On - finished books stay in Absorbing until you remove them",
+  "serialKeepFinishedOffSubtitle": "Off - finished books are removed from Absorbing",
+  "serialSettingsTitle": "Serial updates",
+  "serialSettingsSubtitle": "Resume position after updates and caught-up behavior",
+  "serialResumePositionTitle": "Resume after updates",
+  "serialResumeFirstNewChapter": "First new chapter",
+  "serialResumeLastOldChapter": "Last old chapter",
+  "serialNewChapters": "{count, plural, =1{1 new chapter} other{{count} new chapters}}",
+  "@serialNewChapters": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "serialHasUpdate": "New chapters",
+  "serialUpdateContinue": "Updated · Continue Listening",
+  "libraryNoFollowingBooks": "No followed books yet",
   "downloaded": "Downloaded",
   "hasEbook": "Has eBook",
   "noEbook": "No eBook",

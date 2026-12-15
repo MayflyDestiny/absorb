@@ -52,6 +52,17 @@ class PlaybackErrorPolicy {
         text.contains('unauthorized');
   }
 
+  /// The playback session these URLs were addressed to no longer exists. The
+  /// server answers `/public/session/<dead-id>/track/<n>` with a 404 (410 if it
+  /// was explicitly retired), which ExoPlayer reports inside its source error.
+  static bool isSessionGone(Object error) {
+    final text = error.toString().toLowerCase();
+    return text.contains('response code: 404') ||
+        text.contains('http 404') ||
+        text.contains('response code: 410') ||
+        text.contains('http 410');
+  }
+
   /// A byte range turned down: by the server with a 416, or by the disk
   /// cache in front of the Android player, which reports a bare
   /// DataSourceException with nothing after it when the position asked for

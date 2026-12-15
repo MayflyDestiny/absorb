@@ -24,7 +24,7 @@ String localizedCardButtonLabel(AppLocalizations l, CardButtonDef def) {
     case 'bookmarks':
       return l.bookmarks;
     case 'chapterskip':
-      return l.chapterSkipShort;
+      return l.chapterSkipTitle;
     case 'details':
       return l.bookDetailsLabel;
     case 'equalizer':

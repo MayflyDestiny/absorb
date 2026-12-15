@@ -22,6 +22,12 @@ mixin _StateMixin on ChangeNotifier {
 
   final Map<String, int> _itemUpdatedAt = {};
   final Set<String> _itemsWithoutCover = {};
+  final Map<String, Timer> _serialCheckTimers = {};
+  final Set<String> _serialCheckInFlight = {};
+  final Map<String, DateTime> _serialCheckDoneAt = {};
+  final Set<String> _serialRecoveryInFlight = {};
+  final List<String> _serialCheckQueue = [];
+  Timer? _serialCheckQueueTimer;
 
   /// Local nudges to podcast unfinished-episode badges after an episode is
   /// finished/reset in-app, keyed by show id. Pending deltas get folded into
@@ -355,10 +361,14 @@ mixin _StateMixin on ChangeNotifier {
   // a pre-change snapshot must not write an older timestamp over a newer one, or
   // it would mask a server change (e.g. an ebook file just added) from widgets
   // watching the tick.
-  void registerUpdatedAt(String id, int ts) {
+  void registerUpdatedAt(String id, int ts, {bool invalidateCaches = true}) {
     final cur = _itemUpdatedAt[id];
     if (cur == null || ts > cur) {
+      final advanced = cur != null && ts > cur;
       _itemUpdatedAt[id] = ts;
+      if (advanced && invalidateCaches) {
+        _handleItemRevisionAdvanced(id);
+      }
       // The batch callers (personalized / recent / library loads) only notify
       // when "something changed", so a cold-start ts registration can land with
       // NO rebuild - the absorbing card keeps painting the stale server-nots
@@ -368,6 +378,31 @@ mixin _StateMixin on ChangeNotifier {
     }
     if (DownloadService().isDownloaded(id)) {
       unawaited(_refreshSavedCover(id, ts));
+    }
+  }
+
+  /// A newer updatedAt arrived from a list / pull-to-refresh / background
+  /// catch-up (not only the socket). Drop the per-item caches that still hold
+  /// the old chapter/track snapshot, let the player refresh its live chapter
+  /// list, and re-check a finished book whose media grew.
+  void _handleItemRevisionAdvanced(String id) {
+    final finished = _locallyFinishedItems.contains(id) ||
+        _progressMap[id]?['isFinished'] == true ||
+        ((_localProgressOverrides[id] ?? 0) >= 0.999);
+    final oldItem = finished ? JsonFileCache.readMap('library_item|$id') : null;
+    final oldChapters = finished ? ChapterCache.read(id) : null;
+    SessionCache.clear(itemId: id);
+    unawaited(JsonFileCache.invalidate('library_item|$id'));
+    unawaited(ChapterCache.invalidate(id));
+    unawaited(PlaybackManifest.clear(id));
+    unawaited(AudioPlayerService().refreshChaptersFromServerIfCurrent(id));
+    if (finished &&
+        (oldItem != null ||
+            SerialTrackingService.instance.infoFor(id) != null)) {
+      unawaited((this as LibraryProvider)
+          ._reevaluateFinishedAfterItemUpdate(id, oldItem, oldChapters));
+    } else if (!finished) {
+      (this as LibraryProvider)._scheduleSerialStructureCheck(id);
     }
   }
 

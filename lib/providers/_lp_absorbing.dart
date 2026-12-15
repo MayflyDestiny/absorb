@@ -95,6 +95,9 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
             isFinished: (this as LibraryProvider).isItemFinishedByKey(key),
             addedAfterFinish: _finishedManualAbsorbAdds.contains(key),
             isActive: player.hasBook && key == activeKey,
+            keepFinished: PlayerSettings.keepFinishedInAbsorbing ||
+                (key.length <= 36 &&
+                    SerialTrackingService.instance.isFollowed(key)),
           )) {
         continue;
       }
@@ -121,6 +124,9 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
           isFinished: (this as LibraryProvider).isItemFinishedByKey(key),
           addedAfterFinish: _finishedManualAbsorbAdds.contains(key),
           isActive: player.hasBook && key == activeKey,
+          keepFinished: PlayerSettings.keepFinishedInAbsorbing ||
+              (key.length <= 36 &&
+                  SerialTrackingService.instance.isFollowed(key)),
         );
 
     for (final section in _personalizedSections) {
@@ -426,6 +432,28 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
     unawaited(_catchUpQueueAutoDownloads());
   }
 
+  /// New chapters landed for a book the user is already listening to: keep it
+  /// in Absorbing (re-adding it if it was finished/removed) and put it in front
+  /// so the updated card is immediately visible.
+  Future<void> retainSerialInAbsorbing(
+    String itemId, [
+    Map<String, dynamic>? item,
+  ]) async {
+    if (itemId.length > 36) return;
+    final wasPresent = _absorbingBookIds.contains(itemId);
+    _manualAbsorbRemoves.remove(itemId);
+    _manualAbsorbAdds.add(itemId);
+    _finishedManualAbsorbAdds.remove(itemId);
+    if (item != null) {
+      _absorbingItemCache[itemId] = {...item, '_absorbingKey': itemId};
+    }
+    if (!wasPresent) _absorbingIdsAdd(itemId, atFront: true);
+    await _saveManualAbsorbing();
+    notifyListeners();
+    unawaited(_catchUpQueueAutoDownloads());
+    debugPrint('[Serial] retained $itemId in absorbing (wasPresent=$wasPresent)');
+  }
+
   /// Protect [key] from the sweep that drops entries with no progress yet,
   /// and give it a card. [item] goes in before the save: callers used to set
   /// it afterwards, and a kill before the next save left an invisible entry.
@@ -487,7 +515,9 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
   /// first one in the queue.
   Future<void> rememberStartedInAbsorbing(
       String key, Map<String, dynamic>? item) async {
-    if (_manualAbsorbAdds.contains(key) && _absorbingItemCache.containsKey(key)) {
+    if (_manualAbsorbAdds.contains(key) &&
+        _absorbingItemCache.containsKey(key) &&
+        _absorbingBookIds.contains(key)) {
       return;
     }
     _manualAbsorbAdds.add(key);
@@ -689,6 +719,15 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
       {bool skipRefresh = false,
       bool skipAutoAdvance = false,
       bool fromRemote = false}) {
+    if (itemId.length <= 36 &&
+        SerialTrackingService.instance.isFollowed(itemId)) {
+      final pd = _progressMap[itemId];
+      final dur = (pd?['duration'] as num?)?.toDouble() ?? 0;
+      final pos = dur > 1 ? dur - 1.0 : dur;
+      debugPrint('[Serial] ignoring finished for followed book $itemId');
+      (this as LibraryProvider)._handleSerialBookCaughtUp(itemId, pos, dur);
+      return;
+    }
     debugPrint('[Absorbing] Finished $itemId (remote=$fromRemote '
         'autoAdvance=${!skipAutoAdvance} playing=${AudioPlayerService().currentItemId})');
     _resetItems.remove(itemId);
@@ -716,10 +755,12 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
       force: true,
       knownProgress: isOffline ? null : _progressMap.values.toList(),
     );
+    final keepFinished =
+        itemId.length <= 36 && PlayerSettings.keepFinishedInAbsorbing;
     if (fromRemote) {
-      // Finished on another device: leave Absorbing right away, same as when
-      // the book isn't loaded - don't linger until the next play press
-      _absorbingBookIds.remove(itemId);
+      // Finished on another device: leave Absorbing right away unless the
+      // keep-finished setting is on.
+      if (!keepFinished) _absorbingBookIds.remove(itemId);
     } else if (_absorbingBookIds.remove(itemId)) {
       _absorbingBookIds.insert(0, itemId);
     }
@@ -827,12 +868,23 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
       Future.delayed(const Duration(milliseconds: 500), () async {
         await _refreshProgress();
         refreshProgressShelves(force: true, reason: 'item-finished');
+        final keep = itemId.length <= 36 &&
+            (PlayerSettings.keepFinishedInAbsorbing ||
+                SerialTrackingService.instance.isFollowed(itemId));
+        if (keep) return;
+        final player = AudioPlayerService();
+        // A replay may have started while the refresh was in flight; never
+        // pull the currently loaded book back out of Absorbing.
+        if (player.hasBook && player.currentItemId == itemId) return;
         removeFromAbsorbing(itemId);
       });
     }
 
     if (isOffline) {
-      removeFromAbsorbing(itemId);
+      final keep = itemId.length <= 36 &&
+          (PlayerSettings.keepFinishedInAbsorbing ||
+              SerialTrackingService.instance.isFollowed(itemId));
+      if (!keep) removeFromAbsorbing(itemId);
     }
   }
 

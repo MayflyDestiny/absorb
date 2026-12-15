@@ -26,6 +26,7 @@ class _CardBackgroundPickerState extends State<CardBackgroundPicker> {
 
   final Map<String, ui.Image> _patterns = {};
   String? _drawnFor;
+  int _drawGen = 0;
 
   @override
   void didChangeDependencies() {
@@ -35,10 +36,34 @@ class _CardBackgroundPickerState extends State<CardBackgroundPicker> {
     final key = '${cs.primary.toARGB32()}|${cs.tertiary.toARGB32()}|${cs.secondary.toARGB32()}|$dark';
     if (key == _drawnFor) return;
     _drawnFor = key;
-    _drawPatterns(key, [cs.primary, cs.tertiary, cs.secondary], dark);
+    final gen = ++_drawGen;
+    final colors = [cs.primary, cs.tertiary, cs.secondary];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _drawWhenSettled(key, colors, dark, gen, 0);
+    });
   }
 
-  Future<void> _drawPatterns(String key, List<Color> colors, bool dark) async {
+  Future<void> _drawWhenSettled(
+    String key,
+    List<Color> colors,
+    bool dark,
+    int gen,
+    int attempt,
+  ) async {
+    if (!mounted || gen != _drawGen || _drawnFor != key) return;
+    final anim = ModalRoute.of(context)?.animation;
+    final ready = anim == null || anim.status == AnimationStatus.completed;
+    if (!ready) {
+      if (attempt >= 10) return;
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted || gen != _drawGen) return;
+      await _drawWhenSettled(key, colors, dark, gen, attempt + 1);
+      return;
+    }
+    await _drawPatterns(key, colors, dark, gen);
+  }
+
+  Future<void> _drawPatterns(String key, List<Color> colors, bool dark, int gen) async {
     for (final kind in coverPatternKinds) {
       ui.Image? image;
       try {
@@ -46,8 +71,8 @@ class _CardBackgroundPickerState extends State<CardBackgroundPicker> {
       } catch (e) {
         debugPrint('[Settings] $kind preview failed: $e');
       }
-      // The theme changed while this was drawn, and a newer set is on its way.
-      if (!mounted || _drawnFor != key) {
+      // The theme changed or the page left while this was drawn.
+      if (!mounted || _drawnFor != key || gen != _drawGen) {
         image?.dispose();
         return;
       }

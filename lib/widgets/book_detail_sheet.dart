@@ -36,6 +36,7 @@ import 'book_stats_sheet.dart';
 import 'book_activity_card.dart';
 import '../screens/reading_log_screen.dart';
 import '../services/book_stats_service.dart';
+import '../services/serial_tracking_service.dart';
 import '../services/wording.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
@@ -515,7 +516,20 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     });
     _checkTranscriptionReady();
     SocketService().addItemUpdatedListener(_onSocketItemUpdated);
+    SerialTrackingService.instance.addListener(_onSerialTrackingChanged);
     _loadQuickSettings().whenComplete(_markSettingsDone);
+  }
+
+  void _onSerialTrackingChanged() {
+    if (mounted && !_dismissing) setState(() {});
+  }
+
+  void _observeSerialItem(Map<String, dynamic>? item) {
+    if (item == null || widget.itemId.length > 36) return;
+    try {
+      final lib = context.read<LibraryProvider>();
+      lib.observeSerialItem(widget.itemId, item, source: 'detail');
+    } catch (_) {}
   }
 
   @override
@@ -569,6 +583,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
 
   @override
   void dispose() {
+    SerialTrackingService.instance.removeListener(_onSerialTrackingChanged);
     SocketService().removeItemUpdatedListener(_onSocketItemUpdated);
     _liveRefreshDebounce?.cancel();
     _coverSchemeTimer?.cancel();
@@ -692,13 +707,15 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
           }
         }
         final override = await MetadataOverrideService().get(widget.itemId);
+        final curated = override != null
+            ? MetadataOverrideService().applyOverrides(cached, override)
+            : cached;
         setState(() {
-          _item = override != null
-              ? MetadataOverrideService().applyOverrides(cached!, override)
-              : cached;
+          _item = curated;
           _hasLocalOverride = override != null;
           _isLoading = false;
         });
+        _observeSerialItem(curated);
         _scheduleCoverScheme();
       }
     }
@@ -742,6 +759,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
           } else {
             setState(() { _item = finalItem; _isLoading = false; });
           }
+          _observeSerialItem(finalItem);
           unawaited(_probeNarration());
           _loadCoverShape();
           if (BookDockInfo.of(finalItem)?.isWorking ?? false) {
@@ -1101,6 +1119,14 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     final auth = context.read<AuthProvider>();
 
     final progressData = lib.getProgressData(widget.itemId);
+    final serialInfo = SerialTrackingService.instance.infoFor(widget.itemId);
+    final serialPending =
+        SerialTrackingService.instance.hasPendingUpdate(widget.itemId);
+    final serialFollowing =
+        SerialTrackingService.instance.isFollowed(widget.itemId);
+    final serialCaughtUp = serialFollowing &&
+        SerialTrackingService.instance.isCaughtUp(widget.itemId) &&
+        !serialPending;
     final isFinished = progressData?['isFinished'] == true;
     final currentTime = (progressData?['currentTime'] as num?)?.toDouble() ?? 0;
     final ebookFile = resolveEbookFile(_item) ?? _cachedEbookFallback;
@@ -1333,24 +1359,42 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       SizedBox(
         height: 52,
         child: ListenableBuilder(
-          listenable: Listenable.merge([AudioPlayerService(), DownloadService()]),
+          listenable: Listenable.merge([
+            AudioPlayerService(),
+            DownloadService(),
+            SerialTrackingService.instance,
+          ]),
           builder: (_, __) {
             final player = AudioPlayerService();
             final isCurrentPlaying =
                 player.currentItemId == widget.itemId && player.isPlaying;
             final showAbsorbingState = _isAbsorbing || isCurrentPlaying;
+            final serial = SerialTrackingService.instance;
+            final serialFollowing = serial.isFollowed(widget.itemId);
+            final serialPending = serial.hasPendingUpdate(widget.itemId);
+            final serialCaughtUp = serialFollowing &&
+                serial.isCaughtUp(widget.itemId) &&
+                !serialPending &&
+                !showAbsorbingState;
+            final showSerialUpdate =
+                serialPending && !showAbsorbingState && !serialCaughtUp;
             final onAccent = _coverScheme?.onPrimary ?? cs.onPrimary;
-            final needsDownload = !showAbsorbingState && _needsNarrationDownload(auth);
-            final fetching = needsDownload && DownloadService().isDownloading(widget.itemId);
-            // How far into the book you are fills the button from the left,
-            // the way the download button fills while it fetches. A narration
-            // on its way down fills with the download instead.
-            final fill = fetching ? DownloadService().downloadProgress(widget.itemId) : progress;
-            final showFill = fetching || (!needsDownload && progress > 0 && !isFinished);
-            // Offline with nothing to play: only the ebook may be on the
-            // phone, and the Read button below still works.
+            final needsDownload = !showAbsorbingState &&
+                !serialCaughtUp &&
+                _needsNarrationDownload(auth);
+            final fetching =
+                needsDownload && DownloadService().isDownloading(widget.itemId);
+            final fill = fetching
+                ? DownloadService().downloadProgress(widget.itemId)
+                : progress;
+            final showFill = fetching ||
+                (!needsDownload &&
+                    !serialCaughtUp &&
+                    progress > 0 &&
+                    !isFinished);
             if (lib.isOffline &&
                 !showAbsorbingState &&
+                !serialCaughtUp &&
                 !DownloadService().isDownloaded(widget.itemId)) {
               return Material(
                 color: accent.withValues(alpha: 0.4),
@@ -1374,6 +1418,45 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                 ),
               );
             }
+            void startSerialUpdate() {
+              final info = serial.infoFor(widget.itemId);
+              final start = _serialUpdateStart(
+                  info, lib.getSavedAudioPosition(widget.itemId));
+              final end = (info?.contentEnd ?? 0) > 0 ? info!.contentEnd : duration;
+              setState(() => _isAbsorbing = true);
+              _startAbsorb(
+                context,
+                auth: auth,
+                title: title,
+                author: authorName,
+                coverUrl: _coverUrl,
+                duration: end > 0 ? end : duration,
+                chapters: chapters,
+                startTime: start > 0 ? start : null,
+              );
+            }
+
+            void startSerialReplay() {
+              if (PlayerSettings.serialCaughtUpAction == 'showHint') {
+                showOverlayToast(context, l.serialCaughtUpToast,
+                    icon: Icons.notifications_active_rounded);
+                return;
+              }
+              final info = serial.infoFor(widget.itemId);
+              final start = _serialReplayStart(info, chapters);
+              final end = (info?.contentEnd ?? 0) > 0 ? info!.contentEnd : duration;
+              setState(() => _isAbsorbing = true);
+              _startAbsorb(
+                context,
+                auth: auth,
+                title: title,
+                author: authorName,
+                coverUrl: _coverUrl,
+                duration: end > 0 ? end : duration,
+                chapters: chapters,
+                startTime: start,
+              );
+            }
 
             return Material(
               color: accent,
@@ -1391,18 +1474,22 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                         Navigator.of(context).popUntil((route) => route.isFirst);
                         AppShell.goToAbsorbingGlobal();
                       }
-                    : () {
-                        setState(() => _isAbsorbing = true);
-                        _startAbsorb(
-                          context,
-                          auth: auth,
-                          title: title,
-                          author: authorName,
-                          coverUrl: _coverUrl,
-                          duration: duration,
-                          chapters: chapters,
-                        );
-                      },
+                    : serialCaughtUp
+                        ? startSerialReplay
+                        : showSerialUpdate
+                            ? startSerialUpdate
+                            : () {
+                                setState(() => _isAbsorbing = true);
+                                _startAbsorb(
+                                  context,
+                                  auth: auth,
+                                  title: title,
+                                  author: authorName,
+                                  coverUrl: _coverUrl,
+                                  duration: duration,
+                                  chapters: chapters,
+                                );
+                              },
                 child: Stack(children: [
                   if (showFill)
                     FractionallySizedBox(
@@ -1419,9 +1506,12 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                             )
                           : needsDownload
                               ? Icon(Icons.download_rounded, size: 24, color: onAccent)
-                              : isFinished
-                                  ? AbsorbReplayIcon(size: 24, color: onAccent)
-                                  : Icon(Icons.waves_rounded, size: 24, color: onAccent),
+                              : serialCaughtUp || showSerialUpdate
+                                  ? Icon(Icons.notifications_active_rounded,
+                                      size: 24, color: onAccent)
+                                  : isFinished
+                                      ? AbsorbReplayIcon(size: 24, color: onAccent)
+                                      : Icon(Icons.waves_rounded, size: 24, color: onAccent),
                       const SizedBox(width: 8),
                       Text(
                         showAbsorbingState
@@ -1430,9 +1520,13 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                                 ? l.downloadsDownloading
                                 : needsDownload
                                     ? Wording.of(context).downloadToAbsorb
-                                    : isFinished
-                                        ? Wording.of(context).absorbAgain
-                                        : Wording.of(context).absorb,
+                                    : serialCaughtUp
+                                        ? l.serialCaughtUpLabel
+                                        : showSerialUpdate
+                                            ? l.serialUpdateContinue
+                                            : isFinished
+                                                ? Wording.of(context).absorbAgain
+                                                : Wording.of(context).absorb,
                         style: tt.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w600, color: onAccent),
                       ),
@@ -1621,31 +1715,118 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
           const SizedBox(width: 8),
         ],
         Expanded(child: GestureDetector(
-          onTap: () => isFinished
-              ? _markNotFinished(context, auth, currentTime, duration)
-              : _markFinished(context, auth, duration),
-          child: Container(
-            height: 36,
-            decoration: BoxDecoration(
-              color: isFinished ? Colors.green.withValues(alpha: 0.06) : cs.onSurface.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: isFinished ? Colors.green.withValues(alpha: 0.15) : cs.onSurface.withValues(alpha: 0.08)),
-            ),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(
-                isFinished ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
-                size: 16,
-                color: isFinished ? Colors.green : cs.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                isFinished ? Wording.of(context).fullyAbsorbed : Wording.of(context).fullyAbsorbAction,
-                style: TextStyle(
-                  color: isFinished ? Colors.green : cs.onSurfaceVariant,
-                  fontSize: 12, fontWeight: FontWeight.w500,
+          onTap: () {
+            if (serialCaughtUp) {
+              if (PlayerSettings.serialCaughtUpAction == 'showHint') {
+                showOverlayToast(context, l.serialCaughtUpToast,
+                    icon: Icons.notifications_active_rounded);
+                return;
+              }
+              final start = _serialReplayStart(serialInfo, chapters);
+              final contentEnd = (serialInfo?.contentEnd ?? 0) > 0
+                  ? serialInfo!.contentEnd
+                  : duration;
+              setState(() => _isAbsorbing = true);
+              _startAbsorb(
+                context,
+                auth: auth,
+                title: title,
+                author: authorName,
+                coverUrl: _coverUrl,
+                duration: contentEnd > 0 ? contentEnd : duration,
+                chapters: chapters,
+                startTime: start,
+              );
+              return;
+            }
+            if (serialPending) {
+              final contentEnd = (serialInfo?.contentEnd ?? 0) > 0
+                  ? serialInfo!.contentEnd
+                  : duration;
+              final resumeAt = _serialUpdateStart(
+                  serialInfo, lib.getSavedAudioPosition(widget.itemId));
+              setState(() => _isAbsorbing = true);
+              _startAbsorb(
+                context,
+                auth: auth,
+                title: title,
+                author: authorName,
+                coverUrl: _coverUrl,
+                duration: contentEnd > 0 ? contentEnd : duration,
+                chapters: chapters,
+                startTime: resumeAt > 0 ? resumeAt : null,
+              );
+              return;
+            }
+            if (serialFollowing) {
+              showOverlayToast(context, l.serialFinishedDisabledToast,
+                  icon: Icons.notifications_active_rounded);
+              return;
+            }
+            isFinished
+                ? _markNotFinished(context, auth, currentTime, duration)
+                : _markFinished(context, auth, duration);
+          },
+          child: Opacity(
+            opacity: serialFollowing && !serialPending && !serialCaughtUp
+                ? 0.45
+                : 1.0,
+            child: Container(
+              height: 36,
+              decoration: BoxDecoration(
+                color: serialPending || serialCaughtUp
+                    ? cs.primary.withValues(alpha: 0.10)
+                    : isFinished
+                        ? Colors.green.withValues(alpha: 0.06)
+                        : cs.onSurface.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: serialPending || serialCaughtUp
+                      ? cs.primary.withValues(alpha: 0.28)
+                      : isFinished
+                          ? Colors.green.withValues(alpha: 0.15)
+                          : cs.onSurface.withValues(alpha: 0.08),
                 ),
               ),
-            ]),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(
+                  serialPending || serialCaughtUp
+                      ? Icons.notifications_active_rounded
+                      : isFinished
+                          ? Icons.check_circle_rounded
+                          : Icons.check_circle_outline_rounded,
+                  size: 16,
+                  color: serialPending || serialCaughtUp
+                      ? cs.primary
+                      : isFinished
+                          ? Colors.green
+                          : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    serialCaughtUp
+                        ? l.serialCaughtUpLabel
+                        : serialPending
+                            ? l.serialUpdateContinue
+                            : isFinished
+                                ? Wording.of(context).fullyAbsorbed
+                                : Wording.of(context).fullyAbsorbAction,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: serialPending || serialCaughtUp
+                          ? cs.primary
+                          : isFinished
+                              ? Colors.green
+                              : cs.onSurfaceVariant,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
           ),
         )),
         if (!AppPlatform.lacksDownloads && isEbookOnly && !_lookingForNarration && ebookFile != null && canReadEbook(ebookFile)) ...[
@@ -2312,8 +2493,15 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
           SizedBox(height: 44, child: Center(child: Text(l.ebookOnlyNoAudio,
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)))),
         const SizedBox(height: 10),
-        // Mark finished toggle
-        _quickFinishedPill(context, cs, auth, isFinished, currentTime, duration),
+        // Mark finished + follow updates, side by side
+        Row(children: [
+          Expanded(child: _quickFinishedPill(
+            context, cs, auth, isFinished, currentTime, duration)),
+          const SizedBox(width: 10),
+          Expanded(child: _quickFollowPill(
+            context, cs, l, auth, lib, title, authorName, duration, chapters,
+            progress, isFinished)),
+        ]),
         const SizedBox(height: 18),
         // Secondary actions as the shared responsive pill grid. The quick sheet
         // stays open behind navigation actions, so dismiss is a no-op here.
@@ -2365,6 +2553,28 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                   item: _item, addedToast: Wording.of(context).addedToAbsorbing);
             }
           });
+        // The long-press quick sheet already shows follow beside "mark finished".
+        if (!includeOpenDetails && widget.itemId.length <= 36) {
+          final serial = SerialTrackingService.instance;
+          final following = serial.isFollowed(widget.itemId);
+          add(
+            following
+                ? Icons.notifications_off_outlined
+                : Icons.notifications_active_outlined,
+            following ? l.serialUnfollow : l.serialFollow,
+            () => _toggleSerialFollow(
+              context,
+              auth,
+              lib,
+              title,
+              authorName,
+              duration,
+              const [],
+              progress,
+              isFinished,
+            ),
+          );
+        }
         // BookOrbit has no playlists; its collections are personal, so
         // everyone gets Add to Collection there instead.
         if (!lib.isOffline && !auth.isBookOrbit) {
@@ -2544,15 +2754,59 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       Color accent, Color onAccent, String title, String author, double duration, List<dynamic> chapters, bool isFinished,
       double progress) {
     return ListenableBuilder(
-      listenable: Listenable.merge([AudioPlayerService(), DownloadService()]),
+      listenable: Listenable.merge([
+        AudioPlayerService(),
+        DownloadService(),
+        SerialTrackingService.instance,
+      ]),
       builder: (_, __) {
         final player = AudioPlayerService();
         final isCurrentPlaying = player.currentItemId == widget.itemId && player.isPlaying;
         final showAbsorbingState = _isAbsorbing || isCurrentPlaying;
-        final needsDownload = !showAbsorbingState && _needsNarrationDownload(auth);
+        final l = AppLocalizations.of(context)!;
+        final serial = SerialTrackingService.instance;
+        final serialFollowing = serial.isFollowed(widget.itemId);
+        final serialPending = serial.hasPendingUpdate(widget.itemId);
+        final serialCaughtUp = serialFollowing &&
+            serial.isCaughtUp(widget.itemId) &&
+            !serialPending &&
+            !showAbsorbingState;
+        final showSerialUpdate =
+            serialPending && !showAbsorbingState && !serialCaughtUp;
+        final needsDownload = !showAbsorbingState &&
+            !serialCaughtUp &&
+            _needsNarrationDownload(auth);
         final fetching = needsDownload && DownloadService().isDownloading(widget.itemId);
         final fill = fetching ? DownloadService().downloadProgress(widget.itemId) : progress;
-        final showFill = fetching || (!needsDownload && progress > 0 && !isFinished);
+        final showFill = fetching ||
+            (!needsDownload && !serialCaughtUp && progress > 0 && !isFinished);
+        void startSerialUpdate() {
+          final info = serial.infoFor(widget.itemId);
+          final saved = context
+              .read<LibraryProvider>()
+              .getSavedAudioPosition(widget.itemId);
+          final start = _serialUpdateStart(info, saved);
+          final end = (info?.contentEnd ?? 0) > 0 ? info!.contentEnd : duration;
+          setState(() => _isAbsorbing = true);
+          _startAbsorb(context, auth: auth, title: title, author: author,
+            coverUrl: _coverUrl, duration: end > 0 ? end : duration,
+            chapters: chapters, startTime: start > 0 ? start : null);
+        }
+
+        void startSerialReplay() {
+          if (PlayerSettings.serialCaughtUpAction == 'showHint') {
+            showOverlayToast(context, l.serialCaughtUpToast,
+                icon: Icons.notifications_active_rounded);
+            return;
+          }
+          final info = serial.infoFor(widget.itemId);
+          final start = _serialReplayStart(info, chapters);
+          final end = (info?.contentEnd ?? 0) > 0 ? info!.contentEnd : duration;
+          setState(() => _isAbsorbing = true);
+          _startAbsorb(context, auth: auth, title: title, author: author,
+            coverUrl: _coverUrl, duration: end > 0 ? end : duration,
+            chapters: chapters, startTime: start);
+        }
         return GestureDetector(
           onTap: showAbsorbingState
               ? () async {
@@ -2565,11 +2819,15 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                   Navigator.of(context).popUntil((route) => route.isFirst);
                   AppShell.goToAbsorbingGlobal();
                 }
-              : () {
-                  setState(() => _isAbsorbing = true);
-                  _startAbsorb(context, auth: auth, title: title, author: author,
-                    coverUrl: _coverUrl, duration: duration, chapters: chapters);
-                },
+              : serialCaughtUp
+                  ? startSerialReplay
+                  : showSerialUpdate
+                      ? startSerialUpdate
+                      : () {
+                          setState(() => _isAbsorbing = true);
+                          _startAbsorb(context, auth: auth, title: title, author: author,
+                            coverUrl: _coverUrl, duration: duration, chapters: chapters);
+                        },
           child: Container(
             height: 36,
             clipBehavior: Clip.antiAlias,
@@ -2585,20 +2843,26 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                     ? SizedBox(width: 16, height: 16, child: AbsorbingWave(color: onAccent))
                     : needsDownload
                         ? Icon(Icons.download_rounded, size: 16, color: onAccent)
-                        : isFinished
-                            ? AbsorbReplayIcon(size: 16, color: onAccent)
-                            : Icon(Icons.waves_rounded, size: 16, color: onAccent),
+                        : serialCaughtUp || showSerialUpdate
+                            ? Icon(Icons.notifications_active_rounded, size: 16, color: onAccent)
+                            : isFinished
+                                ? AbsorbReplayIcon(size: 16, color: onAccent)
+                                : Icon(Icons.waves_rounded, size: 16, color: onAccent),
                 const SizedBox(width: 8),
                 Flexible(child: Text(
                   showAbsorbingState
                       ? Wording.of(context).absorbing
                       : fetching
-                          ? AppLocalizations.of(context)!.downloadsDownloading
+                          ? l.downloadsDownloading
                           : needsDownload
                               ? Wording.of(context).downloadToAbsorb
-                              : isFinished
-                                  ? Wording.of(context).absorbAgain
-                                  : Wording.of(context).absorb,
+                              : serialCaughtUp
+                                  ? l.serialCaughtUpLabel
+                                  : showSerialUpdate
+                                      ? l.serialUpdateContinue
+                                      : isFinished
+                                          ? Wording.of(context).absorbAgain
+                                          : Wording.of(context).absorb,
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: onAccent),
                 )),
@@ -2612,27 +2876,190 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
 
   Widget _quickFinishedPill(BuildContext context, ColorScheme cs, AuthProvider auth,
       bool isFinished, double currentTime, double duration) {
+    final following = SerialTrackingService.instance.isFollowed(widget.itemId);
+    final l = AppLocalizations.of(context)!;
     return GestureDetector(
-      onTap: () => isFinished
-          ? _markNotFinished(context, auth, currentTime, duration)
-          : _markFinished(context, auth, duration),
+      onTap: () {
+        if (following) {
+          showOverlayToast(context, l.serialFinishedDisabledToast,
+              icon: Icons.notifications_active_rounded);
+          return;
+        }
+        isFinished
+            ? _markNotFinished(context, auth, currentTime, duration)
+            : _markFinished(context, auth, duration);
+      },
+      child: Opacity(
+        opacity: following ? 0.45 : 1.0,
+        child: Container(
+          height: 36,
+          decoration: BoxDecoration(
+            color: isFinished ? Colors.green.withValues(alpha: 0.06) : cs.onSurface.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: isFinished ? Colors.green.withValues(alpha: 0.15) : cs.onSurface.withValues(alpha: 0.08)),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(isFinished ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
+              size: 16, color: isFinished ? Colors.green : cs.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Flexible(child: Text(isFinished ? Wording.of(context).fullyAbsorbed : Wording.of(context).fullyAbsorbAction,
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: isFinished ? Colors.green : cs.onSurfaceVariant, fontSize: 12, fontWeight: FontWeight.w500))),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickFollowPill(BuildContext context, ColorScheme cs, AppLocalizations l,
+      AuthProvider auth, LibraryProvider lib, String title, String authorName,
+      double duration, List<dynamic> chapters, double progress, bool isFinished) {
+    final following = SerialTrackingService.instance.isFollowed(widget.itemId);
+    return GestureDetector(
+      onTap: widget.itemId.length > 36
+          ? null
+          : () => _toggleSerialFollow(
+              context,
+              auth,
+              lib,
+              title,
+              authorName,
+              duration,
+              chapters,
+              progress,
+              isFinished,
+            ),
       child: Container(
         height: 36,
         decoration: BoxDecoration(
-          color: isFinished ? Colors.green.withValues(alpha: 0.06) : cs.onSurface.withValues(alpha: 0.06),
+          color: following
+              ? cs.primary.withValues(alpha: 0.10)
+              : cs.onSurface.withValues(alpha: 0.06),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: isFinished ? Colors.green.withValues(alpha: 0.15) : cs.onSurface.withValues(alpha: 0.08)),
+          border: Border.all(
+            color: following
+                ? cs.primary.withValues(alpha: 0.28)
+                : cs.onSurface.withValues(alpha: 0.08),
+          ),
         ),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(isFinished ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded,
-            size: 16, color: isFinished ? Colors.green : cs.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Flexible(child: Text(isFinished ? Wording.of(context).fullyAbsorbed : Wording.of(context).fullyAbsorbAction,
-            maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: isFinished ? Colors.green : cs.onSurfaceVariant, fontSize: 13, fontWeight: FontWeight.w500))),
+          Icon(
+            following
+                ? Icons.notifications_active_rounded
+                : Icons.notifications_none_rounded,
+            size: 16,
+            color: following ? cs.primary : cs.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              following ? l.serialUnfollow : l.serialFollow,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: following ? cs.primary : cs.onSurfaceVariant,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
         ]),
       ),
     );
+  }
+
+  double _serialUpdateStart(SerialTrack? info, double saved) {
+    final serial = SerialTrackingService.instance;
+    if (info == null || !serial.hasPendingUpdate(widget.itemId)) return 0;
+    if (saved > info.resumeAt + 2) return saved;
+    return serial.pendingStartFor(
+      widget.itemId,
+      fromLastOldChapter:
+          PlayerSettings.serialResumeMode == 'lastOldChapter',
+    );
+  }
+
+  double _serialReplayStart(SerialTrack? info, List<dynamic> chapters) {
+    final fromTrack =
+        SerialTrackingService.instance.lastChapterStartFor(widget.itemId);
+    if (fromTrack != null) return fromTrack;
+    var best = 0.0;
+    for (final ch in chapters) {
+      if (ch is! Map) continue;
+      final start = (ch['start'] as num?)?.toDouble() ?? 0;
+      if (start > best) best = start;
+    }
+    return best;
+  }
+
+  Future<void> _finishAfterCancelFollow(
+    AuthProvider auth,
+    LibraryProvider lib,
+    double duration,
+  ) async {
+    final info = SerialTrackingService.instance.infoFor(widget.itemId);
+    final dur = (info?.contentEnd ?? 0) > 0 ? info!.contentEnd : duration;
+    try {
+      final api = auth.apiService;
+      if (api != null) await api.markFinished(widget.itemId, dur);
+    } catch (_) {}
+    unawaited(ProgressSyncService().deleteLocal(widget.itemId));
+    lib.markFinishedLocally(widget.itemId,
+        skipRefresh: true, skipAutoAdvance: true);
+    unawaited(lib.removeFromAbsorbing(widget.itemId));
+    unawaited(lib.refreshProgressOnly());
+    unawaited(lib.refreshProgressShelves(
+        force: true, reason: 'serial-unfollow-finished'));
+    if (mounted) setState(() {});
+  }
+
+  void _toggleSerialFollow(
+    BuildContext context,
+    AuthProvider auth,
+    LibraryProvider lib,
+    String title,
+    String authorName,
+    double duration,
+    List<dynamic> chapters,
+    double progress,
+    bool isFinished,
+  ) {
+    final serial = SerialTrackingService.instance;
+    final id = widget.itemId;
+    final following = serial.isFollowed(id);
+    final next = !following;
+    final wasCaughtUp = following &&
+        serial.isCaughtUp(id) &&
+        !serial.hasPendingUpdate(id);
+    serial.setFollowed(
+      id,
+      next,
+      item: _item,
+      hasProgress: progress > 0 || isFinished,
+      isFinished: isFinished,
+    );
+    if (next && isFinished) {
+      lib.clearFinishedForSerialFollow(id, _item, duration);
+    }
+    HapticFeedback.mediumImpact();
+    final l = AppLocalizations.of(context)!;
+    final ctx = rootNavigatorKey.currentContext;
+    if (ctx != null) {
+      showOverlayToast(
+        ctx,
+        next
+            ? (isFinished
+                ? l.serialFollowFinishedClearedToast
+                : l.serialFollowedToast)
+            : l.serialUnfollowedToast,
+        icon: next
+            ? Icons.notifications_active_rounded
+            : Icons.notifications_off_rounded,
+      );
+    }
+    if (!next && wasCaughtUp && !isFinished) {
+      unawaited(_finishAfterCancelFollow(auth, lib, duration));
+    }
   }
 
   // Grid pill styled like the admin Users page cells: rounded card, centered
@@ -2699,9 +3126,13 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                 decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2)))),
               Flexible(
                 child: SingleChildScrollView(
-                  child: _actionPillGrid(context, cs, tt, l, auth, lib, title, authorName,
-                    progress, isFinished, duration, ebookFile, isEbookOnly,
-                    continueShelf, continueSeriesId, dismiss: () => Navigator.pop(ctx)),
+                  child: ListenableBuilder(
+                    listenable: SerialTrackingService.instance,
+                    builder: (_, __) => _actionPillGrid(context, cs, tt, l, auth,
+                      lib, title, authorName, progress, isFinished, duration,
+                      ebookFile, isEbookOnly, continueShelf, continueSeriesId,
+                      dismiss: () => Navigator.pop(ctx)),
+                  ),
                 ),
               ),
             ]),
@@ -4533,6 +4964,11 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
 
   Future<void> _markFinished(BuildContext context, AuthProvider auth, double duration) async {
     final l = AppLocalizations.of(context)!;
+    if (SerialTrackingService.instance.isFollowed(widget.itemId)) {
+      showOverlayToast(context, l.serialFinishedDisabledToast,
+          icon: Icons.notifications_active_rounded);
+      return;
+    }
     final w = Wording.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -4558,6 +4994,8 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     // Mark finished locally first so the card updates immediately
     // when the player stops (which triggers the expanded card to pop)
     lib.markFinishedLocally(widget.itemId, skipRefresh: true, skipAutoAdvance: true);
+    unawaited(SerialTrackingService.instance
+        .setFollowed(widget.itemId, false));
     if (player.currentItemId == widget.itemId) await player.stopWithoutSaving();
     try {
       await api.markFinished(widget.itemId, duration);

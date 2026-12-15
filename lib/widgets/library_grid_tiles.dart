@@ -17,6 +17,7 @@ import 'book_detail_sheet.dart';
 import 'books_sheet_shared.dart' show coverGridTextScale, coverGridDecodeWidth;
 import 'episode_list_sheet.dart';
 import '../services/upcoming_releases_service.dart';
+import '../services/serial_tracking_service.dart';
 import 'series_books_sheet.dart';
 import 'author_books_sheet.dart';
 import '../utils/local_path.dart';
@@ -56,11 +57,13 @@ class _GridBookTileState extends State<GridBookTile> {
   void initState() {
     super.initState();
     _dl.addListener(_rebuild);
+    SerialTrackingService.instance.addListener(_rebuild);
   }
 
   @override
   void dispose() {
     _dl.removeListener(_rebuild);
+    SerialTrackingService.instance.removeListener(_rebuild);
     super.dispose();
   }
 
@@ -93,8 +96,12 @@ class _GridBookTileState extends State<GridBookTile> {
     final isSubscribed = lib.isPodcastLibrary && lib.isPodcastSubscribed(itemId);
     final unfinishedCount =
         lib.isPodcastLibrary ? lib.getUnfinishedEpisodeCount(widget.item) : 0;
-    // Pushes the other top-right badges below the "finished" badge.
-    final finishedOffset = isFinished ? 24.0 : 0.0;
+    final isFollowed = itemId.length <= 36 &&
+        SerialTrackingService.instance.isFollowed(itemId);
+    final followOffset = isFollowed ? 24.0 : 0.0;
+    final showFinished = isFinished && !isFollowed;
+    // Pushes the other top-right badges below the follow/finished badges.
+    final finishedOffset = followOffset + (showFinished ? 24.0 : 0.0);
 
     return GestureDetector(
       // opaque so taps on the blank space below the title (the tile's tall
@@ -165,10 +172,18 @@ class _GridBookTileState extends State<GridBookTile> {
                       ),
                     ),
 
-                  // Finished badge (top-right corner)
-                  if (isFinished)
+                  // Follow badge (top-right corner, the finished slot)
+                  if (isFollowed)
                     Positioned(
                       top: 4,
+                      right: 4,
+                      child: CoverFollowingBadge(itemId: itemId),
+                    ),
+
+                  // Finished badge only when not following
+                  if (showFinished)
+                    Positioned(
+                      top: 4 + followOffset,
                       right: 4,
                       child: CoverFinishedBadge(isSkimmed: isSkimmed),
                     ),
@@ -1102,11 +1117,13 @@ class _LibraryBookListTileState extends State<LibraryBookListTile> {
   void initState() {
     super.initState();
     _dl.addListener(_rebuild);
+    SerialTrackingService.instance.addListener(_rebuild);
   }
 
   @override
   void dispose() {
     _dl.removeListener(_rebuild);
+    SerialTrackingService.instance.removeListener(_rebuild);
     super.dispose();
   }
 
@@ -1141,6 +1158,10 @@ class _LibraryBookListTileState extends State<LibraryBookListTile> {
     final isDownloaded = _dl.isDownloaded(itemId);
     final dlCounts = isDownloaded ? _dl.chapterDownloadCounts(itemId) : null;
     final seriesName = item['seriesName'] as String? ?? '';
+    final isFollowed = itemId.length <= 36 &&
+        SerialTrackingService.instance.isFollowed(itemId);
+    final followOffset = isFollowed ? 24.0 : 0.0;
+    final showFinished = isFinished && !isFollowed;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1176,9 +1197,15 @@ class _LibraryBookListTileState extends State<LibraryBookListTile> {
                         author)
                   else
                     CoverPlaceholder(title: title, author: author),
-                  if (isFinished)
+                  if (isFollowed)
                     Positioned(
                       top: 3,
+                      right: 3,
+                      child: CoverFollowingBadge(itemId: itemId),
+                    ),
+                  if (showFinished)
+                    Positioned(
+                      top: 3 + followOffset,
                       right: 3,
                       child: CoverFinishedBadge(isSkimmed: isSkimmed),
                     ),

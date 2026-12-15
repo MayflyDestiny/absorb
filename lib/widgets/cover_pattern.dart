@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 /// The card backgrounds drawn from a cover's colors as a pattern.
@@ -94,17 +96,43 @@ Future<ui.Image?> buildCoverPattern(
 }) async {
   final colors = coverMarbleColors(cover, dark: dark);
   if (colors.isEmpty) return null;
-  final ramp = _Ramp(colors, dark: dark);
-  final sharp = await switch (kind) {
-    'soak' => _soak(ramp, seed, 1),
-    coverSoakInKind => _soak(ramp, seed, progress.clamp(0.0, 1.0)),
-    _ => _hydroDip(ramp, seed),
-  };
+  final argb = [for (final c in colors) c.toARGB32() & 0xffffff];
+  final p = progress.clamp(0.0, 1.0);
+  // The per-pixel marble/soak math is tens of thousands of trig/noise steps;
+  // doing it on the UI thread dropped frames when the settings page opened.
+  final Uint8List pixels;
+  if (kIsWeb) {
+    pixels = _patternPixels(kind, argb, seed, dark, p);
+  } else {
+    pixels = await Isolate.run(() => _patternPixels(kind, argb, seed, dark, p));
+  }
+  final sharp = await _decodePixels(pixels);
   try {
     return await _soften(sharp);
   } finally {
     sharp.dispose();
   }
+}
+
+Uint8List _patternPixels(
+  String kind,
+  List<int> colors,
+  int seed,
+  bool dark,
+  double progress,
+) {
+  final ramp = _Ramp(colors, dark: dark);
+  return switch (kind) {
+    'soak' => _soakPixels(ramp, seed, 1),
+    coverSoakInKind => _soakPixels(ramp, seed, progress),
+    _ => _hydroDipPixels(ramp, seed),
+  };
+}
+
+Future<ui.Image> _decodePixels(Uint8List pixels) {
+  final done = Completer<ui.Image>();
+  ui.decodeImageFromPixels(pixels, _width, _height, ui.PixelFormat.rgba8888, done.complete);
+  return done.future;
 }
 
 const _width = 180;
@@ -143,8 +171,12 @@ double _cubeRoot(double x) => x < 0 ? -math.pow(-x, 1 / 3).toDouble() : math.pow
 
 // Oklab: halfway between two colors in it is the color the eye expects, where
 // halfway between their red, green and blue is a gray.
-_Lab _toOklab(Color c) {
-  final r = _toLinear(c.r), g = _toLinear(c.g), b = _toLinear(c.b);
+_Lab _toOklab(Color c) => _toOklabRgb(c.toARGB32() & 0xffffff);
+
+_Lab _toOklabRgb(int rgb) {
+  final r = _toLinear(((rgb >> 16) & 0xff) / 255.0);
+  final g = _toLinear(((rgb >> 8) & 0xff) / 255.0);
+  final b = _toLinear((rgb & 0xff) / 255.0);
   final l = _cubeRoot(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   final m = _cubeRoot(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   final s = _cubeRoot(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -171,8 +203,8 @@ _Lab _toOklab(Color c) {
 /// The colors run into one another, darkest to lightest, worked out once so
 /// a pixel only has to look its color up.
 class _Ramp {
-  _Ramp(List<Color> colors, {required bool dark}) {
-    final labs = [for (final c in colors) _toOklab(c)];
+  _Ramp(List<int> colors, {required bool dark}) {
+    final labs = [for (final c in colors) _toOklabRgb(c)];
     final last = labs.length - 1;
     // The card's own shading darkens a dark theme's background further, so
     // only a little is taken off here.
@@ -222,7 +254,7 @@ class _Ramp {
 
 /// [where] says, for a point of the image, which band it is in and how much
 /// of the color has reached it.
-Future<ui.Image> _paint(
+Uint8List _paintPixels(
   _Ramp ramp,
   (double phase, double reached) Function(double u, double v) where,
 ) {
@@ -236,9 +268,7 @@ Future<ui.Image> _paint(
       at += 4;
     }
   }
-  final done = Completer<ui.Image>();
-  ui.decodeImageFromPixels(pixels, _width, _height, ui.PixelFormat.rgba8888, done.complete);
-  return done.future;
+  return pixels;
 }
 
 /// Smooth random values over a coarse grid, the same for the same seed.
@@ -289,11 +319,11 @@ class _LayeredNoise {
 }
 
 /// Paint floating on water: the colors folded into one another.
-Future<ui.Image> _hydroDip(_Ramp ramp, int seed) {
+Uint8List _hydroDipPixels(_Ramp ramp, int seed) {
   final pushX = _LayeredNoise(seed);
   final pushY = _LayeredNoise(seed + 10);
   final field = _LayeredNoise(seed + 20);
-  return _paint(ramp, (u, v) {
+  return _paintPixels(ramp, (u, v) {
     // Read from the middle of the field so the push rarely runs off its edge.
     final fu = 0.15 + 0.7 * u + (pushX.at(u, v) - 0.5) * 0.55;
     final fv = 0.15 + 0.7 * v + (pushY.at(u, v) - 0.5) * 0.3;
@@ -305,7 +335,7 @@ Future<ui.Image> _hydroDip(_Ramp ramp, int seed) {
 /// out the more of the book is done, with the colors in bands behind it. A
 /// new book is a blot round the cover, a finished one has soaked the whole
 /// card.
-Future<ui.Image> _soak(_Ramp ramp, int seed, double progress) {
+Uint8List _soakPixels(_Ramp ramp, int seed, double progress) {
   // In card widths from the middle of the cover. The far corners are 1.34
   // away, further still where the edge runs slow.
   const start = 0.46;
@@ -315,7 +345,7 @@ Future<ui.Image> _soak(_Ramp ramp, int seed, double progress) {
   final fray = _ValueNoise(seed + 7, 15, 26);
   final feather = _LayeredNoise(seed + 10);
   final front = start + (end - start) * progress;
-  return _paint(ramp, (u, v) {
+  return _paintPixels(ramp, (u, v) {
     final dx = u - 0.5;
     final dy = (v - 0.3) * (_height / _width);
     final r = math.sqrt(dx * dx + dy * dy);

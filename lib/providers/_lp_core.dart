@@ -2411,7 +2411,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         : Future<List<dynamic>?>.value(null);
     final ts = data['updatedAt'] as num?;
     if (id != null && ts != null) {
-      registerUpdatedAt(id, ts.toInt());
+      registerUpdatedAt(id, ts.toInt(), invalidateCaches: false);
       // Mirror into AA/CarPlay so the next browse-tree refresh hands out a
       // ts-suffixed cover URI and the native cover cache can invalidate.
       AndroidAutoService.notifyItemUpdated(id, ts.toInt());
@@ -2429,6 +2429,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       // keeps serving the pre-edit snapshot to the cache-first readers.
       unawaited(JsonFileCache.invalidate('library_item|$id'));
       unawaited(ChapterCache.invalidate(id));
+      unawaited(PlaybackManifest.clear(id));
     }
     _invalidatePayloadCaches();
     _invalidateLibraryScreenCaches();
@@ -2445,8 +2446,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       // waiting for the next playback start. All guards (toggle, offline,
       // count mismatch, span direction, cooldown) live inside the call.
       if (id == AudioPlayerService().currentItemId) {
+        unawaited(AudioPlayerService().refreshChaptersFromServerIfCurrent(id));
         unawaited(AudioPlayerService().alignChaptersWithTracksIfStale());
       }
+      (this as LibraryProvider)._scheduleSerialStructureCheck(id);
     }
   }
 
@@ -2463,10 +2466,306 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// many finished books doesn't fire a detail fetch per event per item.
   static final Map<String, DateTime> _finishedReevalAt = {};
 
+  /// A newer updatedAt on a followed/current/absorbing book is only a trigger:
+  /// fetch the full item once, debounced and rate-limited, then compare the
+  /// media shape so metadata-only edits do not raise an update badge.
+  void _scheduleSerialStructureCheck(String itemId) {
+    if (itemId.length > 36) return;
+    final finished = _locallyFinishedItems.contains(itemId) ||
+        _progressMap[itemId]?['isFinished'] == true ||
+        ((_localProgressOverrides[itemId] ?? 0) >= 0.999);
+    if (finished) return;
+    final serial = SerialTrackingService.instance;
+    final player = AudioPlayerService();
+    // The current book is observed by refreshChaptersFromServerIfCurrent.
+    if (player.currentItemId == itemId && player.hasBook) return;
+    final eligible = serial.isFollowed(itemId) ||
+        _absorbingBookIds.contains(itemId);
+    if (!eligible) return;
+    if (_serialCheckInFlight.contains(itemId)) return;
+    final done = _serialCheckDoneAt[itemId];
+    if (done != null &&
+        DateTime.now().difference(done) < const Duration(seconds: 20)) {
+      return;
+    }
+    _serialCheckTimers.remove(itemId)?.cancel();
+    _serialCheckTimers[itemId] = Timer(const Duration(milliseconds: 700), () {
+      _serialCheckTimers.remove(itemId);
+      if (!_serialCheckQueue.contains(itemId)) _serialCheckQueue.add(itemId);
+      _pumpSerialStructureChecks();
+    });
+  }
+
+  void _pumpSerialStructureChecks() {
+    if (_serialCheckInFlight.isNotEmpty ||
+        _serialCheckQueue.isEmpty ||
+        _serialCheckQueueTimer != null) {
+      return;
+    }
+    final api = _api;
+    if (api == null || isOffline) {
+      _serialCheckQueue.clear();
+      return;
+    }
+    final id = _serialCheckQueue.removeAt(0);
+    final serial = SerialTrackingService.instance;
+    final player = AudioPlayerService();
+    final eligible = serial.isFollowed(id) ||
+        _absorbingBookIds.contains(id);
+    if (!eligible) {
+      _pumpSerialStructureChecks();
+      return;
+    }
+    final done = _serialCheckDoneAt[id];
+    if (done != null &&
+        DateTime.now().difference(done) < const Duration(seconds: 20)) {
+      _pumpSerialStructureChecks();
+      return;
+    }
+    if (!player.backgroundItemFetchAllowed) {
+      _serialCheckQueue.insert(0, id);
+      _serialCheckQueueTimer = Timer(const Duration(seconds: 3), () {
+        _serialCheckQueueTimer = null;
+        _pumpSerialStructureChecks();
+      });
+      return;
+    }
+    _serialCheckInFlight.add(id);
+    () async {
+      try {
+        final item = await api
+            .getLibraryItem(id)
+            .timeout(const Duration(seconds: 10));
+        if (item != null) _applySerialObservedItem(id, item, source: 'revision');
+      } catch (e) {
+        debugPrint('[Serial] revision check for $id failed: $e');
+      } finally {
+        _serialCheckInFlight.remove(id);
+        _serialCheckDoneAt[id] = DateTime.now();
+        if (_serialCheckDoneAt.length > 128) _serialCheckDoneAt.clear();
+        _serialCheckQueueTimer = Timer(const Duration(milliseconds: 300), () {
+          _serialCheckQueueTimer = null;
+          _pumpSerialStructureChecks();
+        });
+      }
+    }();
+  }
+
+  void _applySerialObservedItem(
+    String itemId,
+    Map<String, dynamic> item, {
+    String source = '',
+  }) {
+    final serial = SerialTrackingService.instance;
+    final player = AudioPlayerService();
+    final finished = _locallyFinishedItems.contains(itemId) ||
+        _progressMap[itemId]?['isFinished'] == true ||
+        ((_localProgressOverrides[itemId] ?? 0) >= 0.999);
+    final pos =
+        (_progressMap[itemId]?['currentTime'] as num?)?.toDouble() ?? 0;
+    final hasProgress = finished ||
+        pos > 0 ||
+        player.currentItemId == itemId ||
+        _absorbingBookIds.contains(itemId);
+    final growth = serial.observeItem(
+      itemId,
+      item,
+      hasProgress: hasProgress,
+      isFinished: finished,
+    );
+    if (growth == null) return;
+    debugPrint(
+      '[Serial] $source: $itemId grew +${growth.addedChapters} ch, '
+      '+${growth.addedSeconds.toStringAsFixed(0)}s, '
+      'resume=${growth.resumeAt.toStringAsFixed(0)}s, '
+      'autoFollow=${growth.autoFollowed}',
+    );
+    if (finished) {
+      final contentEnd = growth.contentEnd;
+      if (contentEnd > 0 &&
+          pos > 0 &&
+          pos >= contentEnd - 60 &&
+          pos > growth.resumeAt) {
+        serial.clearPending(itemId);
+        return;
+      }
+      final resume = growth.resumeAt > 0 ? growth.resumeAt : pos;
+      unawaited(_clearFinishedForSerialGrowth(
+        itemId,
+        item,
+        resumeAt: resume,
+        contentEnd: contentEnd,
+      ));
+      return;
+    }
+    // A non-finished book whose saved spot sits at the old end should resume
+    // at the first new chapter, not right at the old 100% mark.
+    final nearEnd = pos > 0 && growth.resumeAt > 0 && pos >= growth.resumeAt - 60;
+    if (nearEnd && player.currentItemId != itemId) {
+      _applySerialResumeProgress(itemId, growth.resumeAt, growth.contentEnd);
+    }
+    unawaited(
+      (this as LibraryProvider).retainSerialInAbsorbing(itemId, item),
+    );
+    _invalidatePayloadCaches();
+    refreshProgressShelves(force: true, reason: 'serial-growth');
+  }
+
+  void _applySerialResumeProgress(
+    String itemId,
+    double position,
+    double duration,
+  ) {
+    final existing = Map<String, dynamic>.from(_progressMap[itemId] ?? {});
+    final dur = duration > 0
+        ? duration
+        : ((existing['duration'] as num?)?.toDouble() ?? 0);
+    final pos = dur > 0 ? position.clamp(0.0, dur).toDouble() : position;
+    existing['currentTime'] = pos;
+    existing['duration'] = dur;
+    existing['progress'] = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
+    existing['isFinished'] = false;
+    existing.remove('finishedAt');
+    _progressMap[itemId] = existing;
+    _locallyFinishedItems.remove(itemId);
+    _localProgressOverrides.remove(itemId);
+    _resetItems.remove(itemId);
+    if (dur > 0) {
+      unawaited(ProgressSyncService().cacheServerProgress(
+        itemId: itemId,
+        currentTime: pos,
+        duration: dur,
+        isFinished: false,
+      ));
+    }
+    notifyListeners();
+  }
+
+  /// Clear a false finished state after new chapters arrived while keeping the
+  /// saved spot at the end of the old content so the next play enters the new
+  /// chapters directly.
+  Future<void> _clearFinishedForSerialGrowth(
+    String itemId,
+    Map<String, dynamic>? item, {
+    required double resumeAt,
+    required double contentEnd,
+  }) async {
+    if (!_serialRecoveryInFlight.add(itemId)) return;
+    try {
+      await _clearFinishedForSerialGrowthInner(
+        itemId,
+        item,
+        resumeAt: resumeAt,
+        contentEnd: contentEnd,
+      );
+    } finally {
+      _serialRecoveryInFlight.remove(itemId);
+    }
+  }
+
+  Future<void> _clearFinishedForSerialGrowthInner(
+    String itemId,
+    Map<String, dynamic>? item, {
+    required double resumeAt,
+    required double contentEnd,
+  }) async {
+    final api = _api;
+    final dur = contentEnd > 0
+        ? contentEnd
+        : ((_progressMap[itemId]?['duration'] as num?)?.toDouble() ?? 0);
+    final pos = dur > 0 ? resumeAt.clamp(0.0, dur).toDouble() : resumeAt;
+    var serverSynced = false;
+    if (api != null) {
+      try {
+        await api.markNotFinished(itemId, currentTime: pos, duration: dur);
+        serverSynced = true;
+        // ABS's isFinished=false PATCH resets currentTime to 0; write the old
+        // end back so another device also resumes at the first new chapter.
+        if (dur > 0) {
+          try {
+            final restored = await api.updateProgress(
+              itemId,
+              currentTime: pos,
+              duration: dur,
+            );
+            if (!restored) serverSynced = false;
+          } catch (e) {
+            serverSynced = false;
+            debugPrint('[Serial] restoring server position failed: $e');
+          }
+        }
+      } catch (e) {
+        debugPrint('[Serial] server unfinish failed: $e');
+      }
+    }
+    await _applyFinishedSerialRecoveryLocal(
+      itemId,
+      pos,
+      dur,
+      serverSynced: serverSynced,
+    );
+    unawaited((this as LibraryProvider).retainSerialInAbsorbing(itemId, item));
+    _invalidatePayloadCaches();
+    refreshProgressShelves(force: true, reason: 'serial-growth');
+  }
+
+  Future<void> _applyFinishedSerialRecoveryLocal(
+    String itemId,
+    double position,
+    double duration, {
+    required bool serverSynced,
+  }) async {
+    final player = AudioPlayerService();
+    final loadedKey = player.currentEpisodeId != null
+        ? '${player.currentItemId}-${player.currentEpisodeId}'
+        : player.currentItemId;
+    if (loadedKey == itemId) {
+      // A replay started while the server unfinish was in flight: playback
+      // owns the live state now, don't stop it or overwrite its position.
+      if (player.isPlaying || player.isLoadingNewItem) return;
+      await player.stopWithoutSaving();
+    }
+    final existing = Map<String, dynamic>.from(_progressMap[itemId] ?? {});
+    final dur = duration > 0
+        ? duration
+        : ((existing['duration'] as num?)?.toDouble() ?? 0);
+    final pos = dur > 0 ? position.clamp(0.0, dur).toDouble() : position;
+    existing['currentTime'] = pos;
+    existing['duration'] = dur;
+    existing['progress'] = dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0;
+    existing['isFinished'] = false;
+    existing.remove('finishedAt');
+    _progressMap[itemId] = existing;
+    _locallyFinishedItems.remove(itemId);
+    _localProgressOverrides.remove(itemId);
+    _resetItems.remove(itemId);
+    if (dur > 0) {
+      if (serverSynced) {
+        await ProgressSyncService().deleteLocal(itemId);
+        await ProgressSyncService().cacheServerProgress(
+          itemId: itemId,
+          currentTime: pos,
+          duration: dur,
+          isFinished: false,
+          overridePending: true,
+        );
+      } else {
+        await ProgressSyncService().saveLocal(
+          itemId: itemId,
+          currentTime: pos,
+          duration: dur,
+          speed: 1.0,
+          isFinished: false,
+        );
+      }
+    }
+    notifyListeners();
+  }
+
   Future<void> _reevaluateFinishedAfterItemUpdate(
     String itemId,
-    Future<Map<String, dynamic>?> oldItemFuture,
-    Future<List<dynamic>?> oldChaptersFuture,
+    Future<Map<String, dynamic>?>? oldItemFuture,
+    Future<List<dynamic>?>? oldChaptersFuture,
   ) async {
     final api = _api;
     if (api == null) return;
@@ -2487,17 +2786,26 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
     double? oldDuration;
     int? oldEpisodes;
+    List<dynamic>? oldChapters;
+    Map<String, dynamic>? oldItemSnapshot;
     try {
-      final oldItem = await oldItemFuture;
-      final oldMedia = oldItem?['media'];
+      oldItemSnapshot =
+          oldItemFuture == null ? null : await oldItemFuture;
+      final oldMedia = oldItemSnapshot?['media'];
       if (oldMedia is Map<String, dynamic>) {
         oldDuration = (oldMedia['duration'] as num?)?.toDouble();
         final oe = oldMedia['numEpisodes'];
         if (oe is num) oldEpisodes = oe.toInt();
       }
+      oldChapters =
+          oldChaptersFuture == null ? null : await oldChaptersFuture;
+      final oldMediaChapters = oldMedia is Map ? oldMedia['chapters'] : null;
+      if ((oldChapters == null || oldChapters.isEmpty) &&
+          oldMediaChapters is List) {
+        oldChapters = oldMediaChapters;
+      }
       if (oldDuration == null || oldDuration <= 0) {
         // Chapters carry their own end times; the last one is the old length.
-        final oldChapters = await oldChaptersFuture;
         if (oldChapters != null && oldChapters.isNotEmpty) {
           final last = oldChapters.last;
           if (last is Map<String, dynamic>) {
@@ -2506,7 +2814,27 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         }
       }
     } catch (_) {}
-    if ((oldDuration == null || oldDuration <= 0) && oldEpisodes == null) {
+    if (oldItemSnapshot != null) {
+      SerialTrackingService.instance.seedIfAbsent(
+        itemId,
+        oldItemSnapshot,
+        fallbackChapters: oldChapters,
+      );
+    }
+    final serialInfo = SerialTrackingService.instance.infoFor(itemId);
+    if ((oldDuration == null || oldDuration <= 0) && serialInfo != null) {
+      final serialEnd = serialInfo.contentEnd;
+      if (serialEnd > 0) oldDuration = serialEnd;
+    }
+    if (oldEpisodes == null &&
+        serialInfo != null &&
+        serialInfo.episodeCount > 0) {
+      oldEpisodes = serialInfo.episodeCount;
+    }
+    if ((oldDuration == null || oldDuration <= 0) &&
+        oldEpisodes == null &&
+        (oldChapters == null || oldChapters.isEmpty) &&
+        serialInfo == null) {
       debugPrint(
         '[FinishedReeval] $itemId: no pre-update media snapshot - keeping '
         'finished state',
@@ -2527,21 +2855,41 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     } catch (_) {}
     final newMedia = newItem?['media'];
     if (newMedia is! Map<String, dynamic>) return;
+    final serialGrowth = SerialTrackingService.instance.observeItem(
+      itemId,
+      newItem!,
+      hasProgress: true,
+      isFinished: true,
+    );
     final newDuration = (newMedia['duration'] as num?)?.toDouble();
     final neRaw = newMedia['numEpisodes'];
     final newEpisodes = neRaw is num ? neRaw.toInt() : null;
 
+    final newChaptersRaw = newMedia['chapters'];
+    final newChapters =
+        newChaptersRaw is List ? newChaptersRaw : const <dynamic>[];
+    var oldChEnd = _chaptersLastEnd(oldChapters);
+    if (oldChEnd <= 0 && serialInfo != null) oldChEnd = serialInfo.chaptersEnd;
+    final newChEnd = _chaptersLastEnd(newChapters);
+    final oldChapterCount = (oldChapters != null && oldChapters.isNotEmpty)
+        ? oldChapters.length
+        : (serialInfo?.chapterCount ?? 0);
     final grewDuration = newDuration != null &&
         oldDuration != null &&
         newDuration - oldDuration > 60.0;
     final grewEpisodes =
         newEpisodes != null && oldEpisodes != null && newEpisodes > oldEpisodes;
-    if (!grewDuration && !grewEpisodes) {
+    final grewChapters =
+        (oldChapterCount > 0 && newChapters.length > oldChapterCount) ||
+        (oldChEnd > 0 && newChEnd > oldChEnd + 30.0);
+    if (!grewDuration && !grewEpisodes && !grewChapters &&
+        serialGrowth == null) {
       debugPrint(
         '[FinishedReeval] $itemId: media size unchanged '
         '(duration ${oldDuration?.toStringAsFixed(0)}s -> '
         '${newDuration?.toStringAsFixed(0)}s, episodes $oldEpisodes -> '
-        '$newEpisodes) - keeping finished',
+        '$newEpisodes, chapters ${oldChapters?.length} -> '
+        '${newChapters.length}) - keeping finished',
       );
       return;
     }
@@ -2550,35 +2898,48 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     // (a re-encode that grew a few seconds still counts as "heard").
     final mp = _progressMap[itemId];
     final currentTime = (mp?['currentTime'] as num?)?.toDouble() ?? 0;
-    if (newDuration != null &&
-        newDuration > 0 &&
+    final contentEnd = (newDuration ?? 0) > newChEnd ? (newDuration ?? 0) : newChEnd;
+    if (contentEnd > 0 &&
         currentTime > 0 &&
-        currentTime >= newDuration - 60.0) {
+        currentTime >= contentEnd - 60.0) {
+      SerialTrackingService.instance.clearPending(itemId);
       debugPrint(
         '[FinishedReeval] $itemId: media grew but the saved position '
         '${currentTime.toStringAsFixed(0)}s still covers it - keeping finished',
       );
       return;
     }
+    final oldEnd = oldChEnd > 0 ? oldChEnd : (oldDuration ?? 0.0);
+    var resumeAt = (serialGrowth != null && serialGrowth.resumeAt > 0)
+        ? serialGrowth.resumeAt
+        : oldEnd;
+    if (resumeAt <= 0) resumeAt = currentTime;
+    if (contentEnd > 0 && resumeAt > contentEnd) resumeAt = contentEnd;
 
     debugPrint(
       '[FinishedReeval] $itemId: media grew '
       '(duration ${oldDuration?.toStringAsFixed(0)}s -> '
       '${newDuration?.toStringAsFixed(0)}s, episodes $oldEpisodes -> '
-      '$newEpisodes) - clearing finished state',
+      '$newEpisodes) - clearing finished state, resuming at '
+      '${resumeAt.toStringAsFixed(0)}s',
     );
-    try {
-      await api.markNotFinished(
-        itemId,
-        currentTime: currentTime,
-        duration: newDuration ?? 0,
-      );
-    } catch (e) {
-      debugPrint('[FinishedReeval] server unfinish failed: $e');
+    await _clearFinishedForSerialGrowth(
+      itemId,
+      newItem,
+      resumeAt: resumeAt,
+      contentEnd: contentEnd > 0 ? contentEnd : (newDuration ?? 0),
+    );
+  }
+
+  double _chaptersLastEnd(List<dynamic>? chapters) {
+    var end = 0.0;
+    if (chapters == null) return end;
+    for (final ch in chapters) {
+      if (ch is! Map) continue;
+      final e = (ch['end'] as num?)?.toDouble() ?? 0;
+      if (e > end) end = e;
     }
-    await markNotFinishedLocally(itemId);
-    _invalidatePayloadCaches();
-    refreshProgressShelves(reason: 'item-update-unfinished');
+    return end;
   }
 
   void _onRemoteItemRemoved(Map<String, dynamic> data) {

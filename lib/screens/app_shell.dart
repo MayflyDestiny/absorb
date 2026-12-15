@@ -650,15 +650,12 @@ class _AppShellState extends State<AppShell>
       _coversPreloaded = false;
       return;
     }
-    final ids = <String>{};
-
     // The now-playing book's cover is the one the big card paints - preload it
     // with the exact width and cache key that card derives so a cold start
     // hits warm disk instead of racing a single-shot fetch at the busiest
     // moment (the race that used to blank the card).
     final currentId = _player.currentItemId;
     if (currentId != null) {
-      ids.add(currentId);
       // 卡片从第一帧起就把封面 URL 的 ts 钉在货架 item 自己的 updatedAt 上
       //（absorbing_card._buildBody）；这里的预热必须带同一个 ts，否则落盘的
       // 磁盘缓存键卡片永远不会读，等于白预热。
@@ -692,51 +689,6 @@ class _AppShellState extends State<AppShell>
       debugPrint('[Cover] now-playing cover precache done $url');
     }
 
-    // Absorbing items
-    for (final key in lib.absorbingBookIds) {
-      final itemId = key.length > 36 ? key.substring(0, 36) : key;
-      ids.add(itemId);
-    }
-
-    // Personalized sections (home shelves)
-    for (final section in lib.personalizedSections) {
-      for (final e in (section['entities'] as List<dynamic>? ?? [])) {
-        if (e is Map<String, dynamic>) {
-          final id = e['id'] as String?;
-          if (id != null) ids.add(id);
-        }
-      }
-    }
-
-    if (ids.isEmpty) return;
-
-    // 剩余封面不要在首帧/当前封面加载时一起抢解码线程：等界面空闲一会儿
-    // 再分批预热，优先保证首屏和第一次切换的手感。
-    unawaited(_preloadShelfCovers(lib, ctx, ids));
-  }
-
-  Future<void> _preloadShelfCovers(
-    LibraryProvider lib,
-    BuildContext ctx,
-    Set<String> ids,
-  ) async {
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (!mounted || !ctx.mounted) return;
-    for (final itemId in ids.take(20)) {
-      if (!mounted) return;
-      final url = lib.getCoverUrl(itemId, width: 400);
-      if (url != null && !url.startsWith('/')) {
-        unawaited(
-          precacheImage(
-            CachedNetworkImageProvider(url, headers: lib.mediaHeaders),
-            ctx,
-            onError: (_, __) {},
-          ),
-        );
-      }
-      // 每张之间让出一段时间，避免一次性把图片管线塞满。
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-    }
   }
 
   /// Pre-build the blurred background of the now-playing cover.

@@ -31,6 +31,9 @@ import 'services/download_service.dart';
 import 'services/progress_sync_service.dart';
 import 'services/local_session_service.dart';
 import 'services/notification_cover.dart';
+import 'services/cover_blur_cache.dart';
+import 'services/cover_palette_cache.dart';
+import 'services/serial_tracking_service.dart';
 import 'services/equalizer_service.dart';
 import 'services/sleep_timer_service.dart';
 import 'services/settings_sync_service.dart';
@@ -319,6 +322,7 @@ void main(List<String> args) async {
   BookOrbitApiService.placeReadingSpot = NarrationService.readingSpotSeconds;
   wireBoPasswordSession();
   unawaited(AppIconService.load());
+  unawaited(CoverPaletteCache.instance.load());
   BookOrbitApiService.keptNarration = NarrationService.instance.localOverlay;
   ApiService.pageReadElsewhere = NarrationService.pageReadElsewhere;
   if (AppPlatform.isIOS) _wireIosRefreshGuard();
@@ -384,6 +388,11 @@ void main(List<String> args) async {
     PlayerSettings.showExplicitBadge = await PlayerSettings.getShowExplicitBadge();
     PlayerSettings.showEbookBadge = await PlayerSettings.getShowEbookBadge();
     PlayerSettings.mp3IndexSeeking = await PlayerSettings.getMp3IndexSeeking();
+    PlayerSettings.serialResumeMode = await PlayerSettings.getSerialResumeMode();
+    PlayerSettings.serialCaughtUpAction =
+        await PlayerSettings.getSerialCaughtUpAction();
+    PlayerSettings.keepFinishedInAbsorbing =
+        await PlayerSettings.getKeepFinishedInAbsorbing();
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
@@ -413,6 +422,17 @@ void main(List<String> args) async {
     LogService().log('[CRASH] Unhandled: $error\n$stack');
     return true;
   };
+
+  // 上一次会话的模糊封面：首帧之前读进内存。收听卡片的占位层和模糊背景在
+  // initState 里同步取租约——没有这一步，冷启动首帧只能先黑底/渐变，等
+  // 异步读盘 + 解码完成后才出现模糊图，再等清晰封面淡入，正好是
+  // “黑色占位 → 模糊 → 渐清晰”的三段式。上限 400ms：磁盘再慢也不拖启动。
+  try {
+    await CoverBlurCache.instance.preloadLatest().timeout(
+      const Duration(milliseconds: 300),
+      onTimeout: () {},
+    );
+  } catch (_) {}
 
   // Remove native splash — Flutter will render the AuthGate splash immediately
   if (!AppPlatform.lacksPhonePlugins) {
@@ -978,6 +998,7 @@ class _AuthGateState extends State<AuthGate> {
     // One-time migration: copy any settings that were written under unscoped
     // keys (before scope was active) to the current user's scoped keys.
     await ScopedPrefs.migrateToScope();
+    unawaited(SerialTrackingService.instance.load());
 
     // Reload settings that were read in main() before scope was active
     var scopedTheme = await PlayerSettings.getThemeMode();
@@ -1006,6 +1027,11 @@ class _AuthGateState extends State<AuthGate> {
     PlayerSettings.showExplicitBadge = await PlayerSettings.getShowExplicitBadge();
     PlayerSettings.showEbookBadge = await PlayerSettings.getShowEbookBadge();
     PlayerSettings.mp3IndexSeeking = await PlayerSettings.getMp3IndexSeeking();
+    PlayerSettings.serialResumeMode = await PlayerSettings.getSerialResumeMode();
+    PlayerSettings.serialCaughtUpAction =
+        await PlayerSettings.getSerialCaughtUpAction();
+    PlayerSettings.keepFinishedInAbsorbing =
+        await PlayerSettings.getKeepFinishedInAbsorbing();
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();

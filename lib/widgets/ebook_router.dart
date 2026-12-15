@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'expressive.dart';
 
@@ -191,18 +192,6 @@ class _EpubGateState extends State<_EpubGate> {
           _ebookFile = readAlong;
         }
       } else if (api != null) {
-        // A book opened before its details ever were: its EPUBs get their
-        // look here. A slow look keeps going and counts from the next open.
-        if (!ReadAlongFiles.looked(widget.itemId)) {
-          try {
-            final item = await api.getLibraryItem(widget.itemId).timeout(const Duration(seconds: 5));
-            if (item != null && NarrationService.instance.hasReadAlongToLookFor(api, item)) {
-              await NarrationService.instance.findReadAlong(api, item).timeout(const Duration(seconds: 8));
-            }
-          } catch (e) {
-            debugPrint('[EbookRouter] ${widget.itemId}: read along look not finished before opening: $e');
-          }
-        }
         // An Audiobookshelf read along found beside the primary EPUB, for a
         // book opened from somewhere that only knew the primary.
         final readAlong = ReadAlongFiles.fileFor(widget.itemId);
@@ -210,6 +199,12 @@ class _EpubGateState extends State<_EpubGate> {
           debugPrint('[EbookRouter] ${widget.itemId}: opening the read along EPUB ${readAlong['ino']} '
               'instead of ${widget.ebookFile['ino']}');
           _ebookFile = readAlong;
+        } else if (!ReadAlongFiles.looked(widget.itemId)) {
+          // A book not looked into yet gets its look in the background: a
+          // cached book must open at once, not wait out the full item fetch
+          // and EPUB probe first (that wait timed out at 5s on every open
+          // before the look was remembered).
+          unawaited(_lookForReadAlong(api));
         }
       }
       // The image-book check needs a real file, and a book with no local copy
@@ -240,6 +235,22 @@ class _EpubGateState extends State<_EpubGate> {
       debugPrint('[EbookRouter] image check skipped for ${widget.itemId}: $e');
     }
     if (mounted) setState(() { _imageEpub = imageEpub; _decided = true; });
+  }
+
+  Future<void> _lookForReadAlong(ApiService api) async {
+    // Let the first page paint before using the network for this look.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    try {
+      final item = await api.getLibraryItem(widget.itemId).timeout(const Duration(seconds: 12));
+      if (item == null) return;
+      if (NarrationService.instance.hasReadAlongToLookFor(api, item)) {
+        await NarrationService.instance.findReadAlong(api, item).timeout(const Duration(seconds: 12));
+      } else {
+        await ReadAlongFiles.remember(widget.itemId, checked: const []);
+      }
+    } catch (e) {
+      debugPrint('[EbookRouter] ${widget.itemId}: read along look did not finish: $e');
+    }
   }
 
   @override

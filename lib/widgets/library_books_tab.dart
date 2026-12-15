@@ -133,6 +133,7 @@ class LibraryBooksTab extends StatelessWidget {
         LibraryFilter.notStarted => l.libraryAllBooksStarted,
         LibraryFilter.downloaded => l.libraryNoDownloadedBooks,
         LibraryFilter.subscribed => l.libraryNoItemsMatchingFilter,
+        LibraryFilter.following => l.libraryNoFollowingBooks,
         LibraryFilter.inASeries => l.libraryNoSeriesFound,
         LibraryFilter.hasEbook => l.libraryNoBooksWithEbooks,
         LibraryFilter.noEbook ||

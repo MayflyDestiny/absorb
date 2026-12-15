@@ -1,5 +1,18 @@
 import 'json_file_cache.dart';
 
+class ChapterCacheMeta {
+  final List<dynamic> chapters;
+  final int? updatedAt;
+  final bool ebookKnown;
+  final Map<String, dynamic>? ebookFile;
+  const ChapterCacheMeta({
+    required this.chapters,
+    required this.updatedAt,
+    required this.ebookKnown,
+    required this.ebookFile,
+  });
+}
+
 /// One item's chapter list, cached on its own.
 ///
 /// The full item payload (`library_item|<id>`) carries audio files, ebook
@@ -21,15 +34,35 @@ class ChapterCache {
     return chapters is List && chapters.isNotEmpty ? chapters : null;
   }
 
+  /// Chapters plus the item's ebook availability, when that was recorded
+  /// alongside them. [ebookKnown] is false for entries written before the
+  /// ebook field existed.
+  static Future<ChapterCacheMeta?> readMeta(String itemId) async {
+    final map = await JsonFileCache.readMap(keyFor(itemId));
+    if (map == null) return null;
+    final chapters = map['chapters'];
+    if (chapters is! List || chapters.isEmpty) return null;
+    final known = map.containsKey('ebookFile');
+    final raw = map['ebookFile'];
+    return ChapterCacheMeta(
+      chapters: chapters,
+      updatedAt: (map['updatedAt'] as num?)?.toInt(),
+      ebookKnown: known,
+      ebookFile: raw is Map ? Map<String, dynamic>.from(raw) : null,
+    );
+  }
+
   static Future<void> write(
     String itemId,
     int? updatedAt,
-    List<dynamic> chapters,
-  ) async {
+    List<dynamic> chapters, {
+    Map<String, dynamic>? ebookFile,
+  }) async {
     if (chapters.isEmpty) return;
     await JsonFileCache.write(keyFor(itemId), {
       'updatedAt': updatedAt ?? 0,
       'chapters': chapters,
+      'ebookFile': ebookFile,
     });
   }
 
