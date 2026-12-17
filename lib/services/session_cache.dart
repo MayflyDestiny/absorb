@@ -66,6 +66,25 @@ class SessionCache {
     ];
   }
 
+  /// Identity of a track list in file order: inode + duration per track. A
+  /// server playback session keeps the track order it was opened with, so a
+  /// session id may only be paired with the list it was created for.
+  static String _trackListSignature(List<dynamic> tracks) {
+    final buf = StringBuffer();
+    for (final t in tracks) {
+      if (t is! Map) continue;
+      final url = t['contentUrl'] as String? ?? '';
+      final ino = _fileInoPattern.firstMatch(url)?.group(1) ?? '';
+      final dur = (t['duration'] as num?)?.toDouble() ?? 0;
+      buf
+        ..write(ino)
+        ..write(':')
+        ..write(dur.toStringAsFixed(3))
+        ..write(';');
+    }
+    return buf.toString();
+  }
+
   /// Save session metadata for an item. Only stores what we need to rebuild
   /// the audio source on next play.
   static Future<void> save({
@@ -78,14 +97,18 @@ class SessionCache {
     int? playMethod,
     String? sessionId,
     int? tracksSavedAt,
+    int? savedAt,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final cleanedTracks = _withoutTokens(audioTracks);
+      final withSession =
+          sessionId != null && sessionId.isNotEmpty && playMethod == 0;
       final data = {
-        'audioTracks': _withoutTokens(audioTracks),
+        'audioTracks': cleanedTracks,
         'chapters': chapters,
         'totalDuration': totalDuration,
-        'savedAt': DateTime.now().millisecondsSinceEpoch,
+        'savedAt': savedAt ?? DateTime.now().millisecondsSinceEpoch,
         // When the track list itself was taken (savedAt is bumped every time
         // the session id is refreshed with the same tracks, so it cannot date
         // the tracks). Callers re-saving cached tracks pass the old stamp.
@@ -99,12 +122,199 @@ class SessionCache {
         // Only a direct-play session's id addresses `/public/session/<id>/`.
         // The id is the credential: it is not derived from the access token,
         // so it survives token rotation.
-        if (sessionId != null && sessionId.isNotEmpty && playMethod == 0)
-          'sessionId': sessionId,
+        if (withSession) 'sessionId': sessionId,
+        if (withSession) 'sessionTracks': _trackListSignature(cleanedTracks),
       };
       await prefs.setString(_key(itemId, episodeId), jsonEncode(data));
     } catch (e) {
       debugPrint('[SessionCache] Failed to save: $e');
+    }
+  }
+
+  static final RegExp _fileInoPattern = RegExp(r'/file/([^/?#]+)');
+
+  static List<String>? _trackFileInos(List<dynamic>? tracks) {
+    if (tracks == null || tracks.isEmpty) return null;
+    final inos = <String>[];
+    for (final track in tracks) {
+      if (track is! Map<String, dynamic>) return null;
+      final url = track['contentUrl'] as String? ?? '';
+      final ino = _fileInoPattern.firstMatch(url)?.group(1);
+      if (ino == null || ino.isEmpty) return null;
+      inos.add(ino);
+    }
+    return inos;
+  }
+
+  static bool _serverOrderedTrackList(List<dynamic>? tracks) {
+    if (tracks == null || tracks.isEmpty) return false;
+    for (var i = 0; i < tracks.length; i++) {
+      final track = tracks[i];
+      if (track is! Map<String, dynamic>) return false;
+      if ((track['index'] as num?)?.toInt() != i + 1) return false;
+    }
+    return true;
+  }
+
+  static List<({String ino, double duration})>? _bookAudioFiles(
+    Map<String, dynamic> item,
+  ) {
+    final media = item['media'];
+    if (media is! Map) return null;
+    final raw = media['audioFiles'];
+    if (raw is! List || raw.isEmpty) return null;
+    final audioFiles = raw.whereType<Map>().toList()
+      ..sort(
+        (a, b) =>
+            ((a['index'] as num?) ?? 0).compareTo((b['index'] as num?) ?? 0),
+      );
+    final files = <({String ino, double duration})>[];
+    for (final af in audioFiles) {
+      final ino = af['ino']?.toString();
+      if (ino == null || ino.isEmpty) return null;
+      files.add((
+        ino: ino,
+        duration: (af['duration'] as num?)?.toDouble() ?? 0,
+      ));
+    }
+    return files;
+  }
+
+  /// Reconcile the cached session metadata with a freshly fetched item after
+  /// its server revision advanced. This replaces the old "clear everything as
+  /// soon as updatedAt moves" behaviour: unchanged or append-only audio file
+  /// lists keep the cached tracks (and the session id when the file list did
+  /// not change), while a replaced/reordered file list still clears the cache.
+  static Future<void> reconcileWithItem(
+    String itemId,
+    Map<String, dynamic> item,
+  ) async {
+    try {
+      final cached = await load(itemId: itemId);
+      final files = _bookAudioFiles(item);
+      if (files == null || files.isEmpty) {
+        // Podcasts/ebook-only items have no single book-level file list to
+        // compare; keep the conservative clear for those shapes.
+        if (cached != null) {
+          debugPrint(
+            '[CacheTrace] revision cleared session cache item=$itemId '
+            '(no book audioFiles)',
+          );
+          await clear(itemId: itemId);
+        }
+        return;
+      }
+      if (cached == null) return;
+
+      final oldTracks = cached['audioTracks'] as List<dynamic>?;
+      final oldInos = _trackFileInos(oldTracks);
+      if (oldInos == null) {
+        debugPrint(
+          '[CacheTrace] revision cleared session cache item=$itemId '
+          '(unrecognised tracks)',
+        );
+        await clear(itemId: itemId);
+        return;
+      }
+
+      var exact = oldInos.length == files.length;
+      if (exact) {
+        for (var i = 0; i < files.length; i++) {
+          if (oldInos[i] != files[i].ino) {
+            exact = false;
+            break;
+          }
+        }
+      }
+      var appendOnly = false;
+      if (!exact && oldInos.length < files.length) {
+        appendOnly = true;
+        for (var i = 0; i < oldInos.length; i++) {
+          if (oldInos[i] != files[i].ino) {
+            appendOnly = false;
+            break;
+          }
+        }
+      }
+      if (!exact && !appendOnly) {
+        debugPrint(
+          '[CacheTrace] revision cleared session cache item=$itemId '
+          '(files changed ${oldInos.length}->${files.length})',
+        );
+        await clear(itemId: itemId);
+        return;
+      }
+
+      final media = item['media'] as Map;
+      final chaptersRaw = media['chapters'];
+      final chapters = chaptersRaw is List && chaptersRaw.isNotEmpty
+          ? chaptersRaw
+          : ((cached['chapters'] as List<dynamic>?) ?? const []);
+      final mediaDuration = (media['duration'] as num?)?.toDouble() ?? 0;
+      final filesDuration =
+          files.fold<double>(0.0, (sum, file) => sum + file.duration);
+      final totalDuration = mediaDuration > 0
+          ? mediaDuration
+          : (filesDuration > 0
+              ? filesDuration
+              : ((cached['totalDuration'] as num?)?.toDouble() ?? 0));
+      final freshTracks = [
+        for (var i = 0; i < files.length; i++)
+          {
+            'contentUrl': '/api/items/$itemId/file/${files[i].ino}',
+            'index': i + 1,
+            'duration': files[i].duration,
+          },
+      ];
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final oldSavedAt = (cached['savedAt'] as num?)?.toInt();
+      final oldPlayMethod = (cached['playMethod'] as num?)?.toInt();
+      final oldSessionId = (cached['sessionId'] as String?)?.trim();
+      final oldSessionSig = cached['sessionTracks'] as String?;
+      final freshSig = _trackListSignature(freshTracks);
+      final keepSessionId = exact &&
+          oldSessionId != null &&
+          oldSessionId.isNotEmpty &&
+          (oldPlayMethod == null || oldPlayMethod == 0) &&
+          oldSessionSig != null &&
+          oldSessionSig == freshSig &&
+          _serverOrderedTrackList(oldTracks);
+      if (exact &&
+          oldSessionId != null &&
+          oldSessionId.isNotEmpty &&
+          !keepSessionId) {
+        debugPrint(
+          '[CacheTrace] revision dropped session id item=$itemId '
+          '(session track signature mismatch/unknown)',
+        );
+      }
+      await save(
+        itemId: itemId,
+        audioTracks: freshTracks,
+        chapters: chapters,
+        totalDuration: totalDuration,
+        serverOrder: true,
+        playMethod: 0,
+        sessionId: keepSessionId ? oldSessionId : null,
+        tracksSavedAt: now,
+        // A kept session id must keep its real age so the start still drops it
+        // after 45 minutes; without an id the cache was just refreshed.
+        savedAt: keepSessionId ? (oldSavedAt ?? now) : now,
+      );
+      if (exact) {
+        debugPrint(
+          '[CacheTrace] revision kept session cache item=$itemId '
+          'files=${files.length} sessionId=${keepSessionId ? 'kept' : 'none'}',
+        );
+      } else {
+        debugPrint(
+          '[CacheTrace] revision extended session cache item=$itemId '
+          'files ${oldInos.length}->${files.length} '
+          '(sessionId ${keepSessionId ? 'kept' : 'dropped'})',
+        );
+      }
+    } catch (e) {
+      debugPrint('[SessionCache] Reconcile failed for $itemId: $e');
     }
   }
 
@@ -124,6 +334,27 @@ class SessionCache {
     }
   }
 
+  /// Keep the cached tracks/session id and replace only the chapter list after
+  /// our own alignment POST or chapter edit succeeded.
+  static Future<void> updateChapters(
+    String itemId,
+    List<dynamic> chapters, {
+    String? episodeId,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _key(itemId, episodeId);
+      final raw = prefs.getString(key);
+      if (raw == null) return;
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic>) return;
+      data['chapters'] = chapters;
+      await prefs.setString(key, jsonEncode(data));
+    } catch (e) {
+      debugPrint('[SessionCache] Failed to update chapters: $e');
+    }
+  }
+
   /// Keep the cached tracks but drop the session id, after the server side of
   /// that session is known to be gone (it was closed, or a request for one of
   /// its tracks failed). The tracks themselves stay valid: they carry file
@@ -138,10 +369,13 @@ class SessionCache {
       final raw = prefs.getString(key);
       if (raw == null) return;
       final data = jsonDecode(raw);
-      if (data is! Map<String, dynamic> || !data.containsKey('sessionId')) {
+      if (data is! Map<String, dynamic> ||
+          (!data.containsKey('sessionId') &&
+              !data.containsKey('sessionTracks'))) {
         return;
       }
       data.remove('sessionId');
+      data.remove('sessionTracks');
       await prefs.setString(key, jsonEncode(data));
     } catch (e) {
       debugPrint('[SessionCache] Failed to forget session: $e');

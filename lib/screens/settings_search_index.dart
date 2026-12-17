@@ -85,7 +85,7 @@ List<SettingSearchEntry> settingsSearchEntries(BuildContext context) {
     SettingSearchEntry('Playback', l.sectionPlayback, l.autoRewindOnResume, [l.autoRewindOffSubtitle]),
     SettingSearchEntry('Playback', l.sectionPlayback, l.rewindRange, const []),
     SettingSearchEntry('Playback', l.sectionPlayback, l.rewindAfterPausedFor, [l.rewindAnyPause, l.rewindAlwaysDescription]),
-    SettingSearchEntry('Playback', l.sectionPlayback, l.chapterBarrier, [l.chapterBarrierSubtitle]),
+    SettingSearchEntry('Playback', l.sectionPlayback, l.chapterBarrier, [l.chapterBarrierOnSubtitle, l.chapterBarrierOffSubtitle]),
     SettingSearchEntry('Playback', l.sectionPlayback, l.rewindOnSessionStart, [l.autoRewindOffSubtitle]),
 
     // ── Media Controls ──

@@ -62,28 +62,111 @@ Future<RmabConfigResult?> showRmabConfigSheet(
   BuildContext context, {
   required bool isAdminContext,
 }) {
-  return showStackableSheet<RmabConfigResult>(
+  if (isDesktopWorkspace(context)) {
+    return showStackableSheet<RmabConfigResult>(
+      context: context,
+      initialChildSize: 0.78,
+      maxChildSize: 0.95,
+      showHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      useSafeArea: true,
+      builder: (ctx, scrollController) => _RmabConfigSheet(
+        isAdminContext: isAdminContext,
+        scrollController: scrollController,
+        embedded: true,
+      ),
+    );
+  }
+  return showAdaptiveActionMenu<RmabConfigResult>(
     context: context,
-    initialChildSize: 0.78,
-    maxChildSize: 0.95,
-    showHandle: true,
-    backgroundColor: Theme.of(context).colorScheme.surface,
+    isScrollControlled: true,
     useSafeArea: true,
-    builder: (ctx, scrollController) => _RmabConfigSheet(
-      isAdminContext: isAdminContext,
-      scrollController: scrollController,
-    ),
+    backgroundColor: Colors.transparent,
+    desktopScrollWrap: false,
+    builder: (_) => _RmabMobileSheetHost(isAdminContext: isAdminContext),
   );
+}
+
+class _RmabMobileSheetHost extends StatefulWidget {
+  const _RmabMobileSheetHost({required this.isAdminContext});
+
+  final bool isAdminContext;
+
+  @override
+  State<_RmabMobileSheetHost> createState() => _RmabMobileSheetHostState();
+}
+
+class _RmabMobileSheetHostState extends State<_RmabMobileSheetHost> {
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _RmabConfigSheet(
+      isAdminContext: widget.isAdminContext,
+      scrollController: _scrollController,
+    );
+  }
+}
+
+class _KeyboardSheetShell extends StatelessWidget {
+  const _KeyboardSheetShell({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final sheetColor =
+        Theme.of(context).bottomSheetTheme.backgroundColor ?? cs.surface;
+    return Material(
+      color: sheetColor,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: media.size.height * 0.85),
+        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Center(
+              child: Container(
+                width: 32,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Flexible(child: child),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _RmabConfigSheet extends StatefulWidget {
   const _RmabConfigSheet({
     required this.isAdminContext,
     required this.scrollController,
+    this.embedded = false,
   });
 
   final bool isAdminContext;
   final ScrollController scrollController;
+  final bool embedded;
 
   @override
   State<_RmabConfigSheet> createState() => _RmabConfigSheetState();
@@ -368,25 +451,28 @@ class _RmabConfigSheetState extends State<_RmabConfigSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final Widget content;
     if (_loadingPrefs) {
-      return const SizedBox(
+      content = const SizedBox(
         height: 220,
         child: Center(child: CircularProgressIndicator()),
       );
-    }
-    if (_wasConfigured) {
+    } else if (_wasConfigured) {
       // Tabbed layout: My Requests (default) | Setup
-      return _ConfiguredView(
+      content = _ConfiguredView(
         state: this,
         credsVersion: _credsVersion,
         scrollController: widget.scrollController,
       );
+    } else {
+      // First-time connect form (no tabs)
+      content = _UnconfiguredView(
+        state: this,
+        scrollController: widget.scrollController,
+      );
     }
-    // First-time connect form (no tabs)
-    return _UnconfiguredView(
-      state: this,
-      scrollController: widget.scrollController,
-    );
+    if (widget.embedded) return content;
+    return _KeyboardSheetShell(child: content);
   }
 }
 
@@ -402,23 +488,19 @@ class _UnconfiguredView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: mediaQuery.viewInsets.bottom),
-      child: SingleChildScrollView(
-        controller: scrollController,
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _SheetHeader(state: state),
-            const SizedBox(height: 12),
-            _ExplainerBlock(state: state),
-            const SizedBox(height: 20),
-            _SetupForm(state: state),
-          ],
-        ),
+    return SingleChildScrollView(
+      controller: scrollController,
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SheetHeader(state: state),
+          const SizedBox(height: 12),
+          _ExplainerBlock(state: state),
+          const SizedBox(height: 20),
+          _SetupForm(state: state),
+        ],
       ),
     );
   }
@@ -792,19 +874,15 @@ class _SetupTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: mediaQuery.viewInsets.bottom),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _ExplainerBlock(state: state),
-            const SizedBox(height: 20),
-            _SetupForm(state: state),
-          ],
-        ),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _ExplainerBlock(state: state),
+          const SizedBox(height: 20),
+          _SetupForm(state: state),
+        ],
       ),
     );
   }

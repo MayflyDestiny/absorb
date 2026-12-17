@@ -124,6 +124,7 @@ class ServerAddressField extends StatefulWidget {
     this.onValidityChanged,
     this.onValidUrl,
     this.onSubmitted,
+    this.onResolvedUrlChanged,
     this.initialProtocol = 'https://',
     this.inferProtocol = true,
     this.autofocus = false,
@@ -164,6 +165,10 @@ class ServerAddressField extends StatefulWidget {
   /// pass its own handler here.
   final VoidCallback? onSubmitted;
 
+  /// Fired with the composed URL (protocol + bare host + implied LAN port)
+  /// whenever the text or protocol changes, including once after mount.
+  final ValueChanged<String>? onResolvedUrlChanged;
+
   /// Scheme the dropdown starts on. Defaults to HTTPS because that is what a
   /// remote server almost always is. An initial value carrying its own scheme
   /// still wins - see [_adoptSchemeFromInitialValue].
@@ -189,6 +194,7 @@ class ServerAddressField extends StatefulWidget {
 
 class ServerAddressFieldState extends State<ServerAddressField> {
   String _protocol = 'https://';
+  final MenuController _protocolMenu = MenuController();
 
   // Set briefly while the protocol dropdown is changed by hand so the
   // auto-inference below (IP -> HTTP) doesn't override the explicit choice.
@@ -203,6 +209,7 @@ class ServerAddressFieldState extends State<ServerAddressField> {
   String? _errorDetail;
   Timer? _debounce;
   String _lastValidated = '';
+  String _lastEmittedResolvedUrl = '';
 
   @override
   void initState() {
@@ -217,11 +224,15 @@ class ServerAddressFieldState extends State<ServerAddressField> {
         if (mounted) _check();
       });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _emitResolvedUrl();
+    });
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _protocolMenu.close();
     widget.controller.removeListener(_onChanged);
     super.dispose();
   }
@@ -264,7 +275,22 @@ class ServerAddressFieldState extends State<ServerAddressField> {
     return _valid;
   }
 
+  void _emitResolvedUrl() {
+    final callback = widget.onResolvedUrlChanged;
+    if (callback == null) return;
+    final url =
+        widget.controller.text.trim().isEmpty ? '' : fullUrl;
+    if (url == _lastEmittedResolvedUrl) return;
+    _lastEmittedResolvedUrl = url;
+    callback(url);
+  }
+
   void _onChanged() {
+    _handleChanged();
+    _emitResolvedUrl();
+  }
+
+  void _handleChanged() {
     final raw = widget.controller.text;
     final text = raw.trim();
 
@@ -423,6 +449,115 @@ class ServerAddressFieldState extends State<ServerAddressField> {
       }
       _skipAutoProtocol = false;
     });
+    _emitResolvedUrl();
+  }
+
+  Widget _buildProtocolMenuItem(
+    BuildContext context,
+    ColorScheme cs,
+    String value,
+  ) {
+    final selected = value == _protocol;
+    final tt = Theme.of(context).textTheme;
+    return SizedBox(
+      width: 112,
+      child: MenuItemButton(
+        key: Key('server-protocol-$value'),
+        onPressed: () {
+          _protocolMenu.close();
+          if (value != _protocol) _onProtocolChanged(value);
+        },
+        style: MenuItemButton.styleFrom(
+          backgroundColor: selected
+              ? cs.primary.withValues(alpha: 0.12)
+              : Colors.transparent,
+          foregroundColor: selected ? cs.primary : cs.onSurface,
+          // The default Material overlay paints a square highlight that
+          // clashes with the rounded pill selected state. The selected row is
+          // already clearly indicated by the tint + check mark.
+          overlayColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          minimumSize: const Size(112, 38),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: selected
+                  ? Icon(Icons.check_rounded, size: 16, color: cs.primary)
+                  : null,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              value,
+              style: tt.bodyMedium?.copyWith(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                color: selected ? cs.primary : cs.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProtocolAnchor(BuildContext context, ColorScheme cs) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: MenuAnchor(
+        controller: _protocolMenu,
+        alignmentOffset: const Offset(0, 6),
+        style: MenuStyle(
+          alignment: AlignmentDirectional.bottomStart,
+          backgroundColor: WidgetStatePropertyAll(cs.surfaceContainerHigh),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: const WidgetStatePropertyAll(8),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: cs.outlineVariant.withValues(alpha: 0.3),
+              ),
+            ),
+          ),
+        ),
+        menuChildren: [
+          for (final value in const ['https://', 'http://'])
+            _buildProtocolMenuItem(context, cs, value),
+        ],
+        builder: (context, controller, _) => InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => controller.isOpen ? controller.close() : controller.open(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _protocol,
+                  style: TextStyle(
+                    color: cs.primary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.expand_more_rounded,
+                    size: 18, color: cs.primary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -458,31 +593,7 @@ class ServerAddressFieldState extends State<ServerAddressField> {
               fontSize: 11,
             ),
             helperMaxLines: 2,
-            prefixIcon: Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _protocol,
-                  isDense: true,
-                  style: TextStyle(
-                    color: cs.primary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'https://',
-                      child: Text('https://'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'http://',
-                      child: Text('http://'),
-                    ),
-                  ],
-                  onChanged: _onProtocolChanged,
-                ),
-              ),
-            ),
+            prefixIcon: _buildProtocolAnchor(context, cs),
             suffixIcon: !widget.validate
                 ? null
                 : _checking

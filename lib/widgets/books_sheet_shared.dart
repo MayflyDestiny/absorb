@@ -10,7 +10,7 @@ void registerBookCover(LibraryProvider lib, Map<String, dynamic> book) {
   final id = book['id'] as String?;
   if (id == null) return;
   final ts = book['updatedAt'] as num?;
-  if (ts != null) lib.registerUpdatedAt(id, ts.toInt());
+  if (ts != null) lib.registerUpdatedAt(id, ts.toInt(), item: book);
   // Asserts nothing when the payload carries no media map - a book entry from
   // a series/narrator payload can be partial, and pinning it as coverless
   // would replace its cover with a text placeholder.

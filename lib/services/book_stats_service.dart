@@ -244,13 +244,24 @@ class BookStats extends ChangeNotifier {
   void bump() => notifyListeners();
 }
 
+class _UserSessionTotals {
+  _UserSessionTotals(this.byItem, this.byEpisode, this.at);
+
+  final Map<String, double> byItem;
+  final Map<String, double> byEpisode;
+  final DateTime at;
+}
+
 class BookStatsService {
   BookStatsService._();
   static final BookStatsService instance = BookStatsService._();
 
   static const Duration _freshFor = Duration(minutes: 5);
+  static const Duration _userSessionsFreshFor = Duration(minutes: 5);
 
   final Map<String, BookStats> _books = {};
+  final Map<String, _UserSessionTotals> _userSessionsCache = {};
+  final Map<String, Future<_UserSessionTotals?>> _userSessionsInFlight = {};
 
   static String _key(String itemId, String? episodeId) =>
       episodeId != null ? '$itemId-$episodeId' : itemId;
@@ -273,12 +284,77 @@ class BookStatsService {
         (!isAdmin || s.isAdmin)) {
       return Future.value();
     }
-    final run = _load(s, api, isAdmin).whenComplete(() => s._inFlight = null);
+    final run = _load(s, api, isAdmin, force: force)
+        .whenComplete(() => s._inFlight = null);
     s._inFlight = run;
     return run;
   }
 
-  Future<void> _load(BookStats s, ApiService api, bool isAdmin) async {
+  Future<_UserSessionTotals?> _userSessionTotals(
+    ApiService api,
+    String userId, {
+    required bool force,
+  }) {
+    final key = '${api.baseUrl}|$userId';
+    final cached = _userSessionsCache[key];
+    if (!force &&
+        cached != null &&
+        DateTime.now().difference(cached.at) < _userSessionsFreshFor) {
+      return Future.value(cached);
+    }
+    final running = _userSessionsInFlight[key];
+    if (running != null) return running;
+    final future = _fetchUserSessionTotals(api, userId);
+    _userSessionsInFlight[key] = future;
+    return future.whenComplete(() {
+      if (identical(_userSessionsInFlight[key], future)) {
+        _userSessionsInFlight.remove(key);
+      }
+    });
+  }
+
+  Future<_UserSessionTotals?> _fetchUserSessionTotals(
+    ApiService api,
+    String userId,
+  ) async {
+    final byItem = <String, double>{};
+    final byEpisode = <String, double>{};
+    var page = 0;
+    while (true) {
+      final payload = await api.getUserListeningSessions(
+        userId,
+        page: page,
+        itemsPerPage: 1000,
+      );
+      if (payload == null) return null;
+      final sessions = (payload['sessions'] as List<dynamic>?) ?? const [];
+      for (final raw in sessions) {
+        if (raw is! Map) continue;
+        final itemId = raw['libraryItemId'];
+        if (itemId is! String || itemId.isEmpty) continue;
+        final seconds = (raw['timeListening'] as num?)?.toDouble() ?? 0;
+        byItem[itemId] = (byItem[itemId] ?? 0) + seconds;
+        final episodeId = raw['episodeId'];
+        if (episodeId is String && episodeId.isNotEmpty) {
+          final epKey = '$itemId-$episodeId';
+          byEpisode[epKey] = (byEpisode[epKey] ?? 0) + seconds;
+        }
+      }
+      final numPages = (payload['numPages'] as num?)?.toInt() ?? 1;
+      if (sessions.isEmpty || page + 1 >= numPages) break;
+      page++;
+    }
+    final result = _UserSessionTotals(byItem, byEpisode, DateTime.now());
+    _userSessionsCache['${api.baseUrl}|$userId'] = result;
+    return result;
+  }
+
+  Future<void> _load(
+    BookStats s,
+    ApiService api,
+    bool isAdmin, {
+    bool force = false,
+  }) async {
     await _loadCache(s);
     if (api is BookOrbitApiService) {
       await _loadBookOrbit(s, api);
@@ -291,7 +367,7 @@ class BookStatsService {
     // next open of the sheet shows the chart at once from this visit.
     await _saveCache(s);
     if (isAdmin) {
-      await _loadServerWide(s, api);
+      await _loadServerWide(s, api, force: force);
     } else {
       s.checkedAt = DateTime.now().millisecondsSinceEpoch;
       await _saveCache(s);
@@ -399,7 +475,11 @@ class BookStatsService {
     await ScopedPrefs.setString(s.cacheKey, payload);
   }
 
-  Future<void> _loadServerWide(BookStats s, ApiService api) async {
+  Future<void> _loadServerWide(
+    BookStats s,
+    ApiService api, {
+    bool force = false,
+  }) async {
     s.serverLoading = true;
     s.bump();
     try {
@@ -446,17 +526,19 @@ class BookStatsService {
       s.scanTotal = pending.length;
       s.bump();
       for (final entry in pending.entries) {
-        final payload =
-            await api.getUserListeningSessions(entry.key, itemsPerPage: 1000);
-        final sessions = (payload?['sessions'] as List<dynamic>?) ?? const [];
-        var total = 0.0;
-        for (final sess in sessions) {
-          if (sess is! Map) continue;
-          if (sess['libraryItemId'] != s.itemId) continue;
-          if (s.episodeId != null && sess['episodeId'] != s.episodeId) continue;
-          total += (sess['timeListening'] as num?)?.toDouble() ?? 0;
+        final totals = await _userSessionTotals(
+          api,
+          entry.key,
+          force: force,
+        );
+        if (totals == null) {
+          entry.value.seconds = cached[entry.value.username]?.seconds ?? 0;
+        } else if (s.episodeId != null) {
+          entry.value.seconds =
+              totals.byEpisode['${s.itemId}-${s.episodeId}'] ?? 0;
+        } else {
+          entry.value.seconds = totals.byItem[s.itemId] ?? 0;
         }
-        entry.value.seconds = total;
         s.scanDone++;
         s.bump();
       }

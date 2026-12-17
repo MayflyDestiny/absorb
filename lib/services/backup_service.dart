@@ -803,7 +803,7 @@ class BackupService {
         minRewind: (r['min'] as num?)?.toDouble() ?? 1.0,
         maxRewind: (r['max'] as num?)?.toDouble() ?? 30.0,
         activationDelay: (r['delay'] as num?)?.toDouble() ?? 0.0,
-        chapterBarrier: r['chapterBarrier'] as bool? ?? false,
+        chapterBarrier: r['chapterBarrier'] as bool? ?? true,
         sessionStartRewind: r['sessionStartRewind'] as bool? ?? false,
       ).save();
     }

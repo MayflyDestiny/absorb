@@ -840,8 +840,6 @@
       }
     }
   },
-  "chapterBarrier": "Auto-Zurückspulen im Kapitel bleiben",
-  "chapterBarrierSubtitle": "Beim Auto-Zurückspulen (Fortsetzen / neue Sitzung) wird am Anfang des aktuellen Kapitels gestoppt, statt ins vorherige zu wechseln.",
   "rewindInstant": "Sofort",
   "rewindPause": "{duration} Pause",
   "@rewindPause": {

@@ -1646,8 +1646,13 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
           debugPrint('[BgTrace] backfill cache hit $itemId');
         }
         if (chapters.isNotEmpty && player.currentItemId == itemId) {
-          player.adoptServerChapters(chapters);
-          debugPrint('[BgTrace] backfill adopted $itemId');
+          final adopted = player.applyFreshServerChapters(
+            chapters,
+            item: item,
+          );
+          debugPrint(
+            '[BgTrace] backfill ${adopted ? 'adopted' : 'deferred'} $itemId',
+          );
         }
       } catch (_) {}
     }());

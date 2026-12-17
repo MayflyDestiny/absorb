@@ -1417,7 +1417,9 @@ class LibraryScreenState extends State<LibraryScreen>
           if (r is Map<String, dynamic>) {
             final id = r['id'] as String?;
             final ts = r['updatedAt'] as num?;
-            if (id != null && ts != null) lib.registerUpdatedAt(id, ts.toInt());
+            if (id != null && ts != null) {
+              lib.registerUpdatedAt(id, ts.toInt(), item: r);
+            }
             lib.registerHasCoverFromItem(id, r);
             if (filterDownloaded && !DownloadService().isDownloaded(id ?? ''))
               continue;
@@ -1477,7 +1479,7 @@ class LibraryScreenState extends State<LibraryScreen>
             final id = r['id'] as String?;
             final ts = r['updatedAt'] as num?;
             if (id != null && ts != null)
-              lib.registerUpdatedAt(id, ts.toInt());
+              lib.registerUpdatedAt(id, ts.toInt(), item: r);
             lib.registerHasCoverFromItem(id, r);
             if (_hideEbookOnly && PlayerSettings.isEbookOnly(r)) continue;
             freshItems.add(r);
@@ -2022,8 +2024,10 @@ class LibraryScreenState extends State<LibraryScreen>
     for (final r in items.whereType<Map<String, dynamic>>()) {
       final id = r['id'] as String?;
       final ts = r['updatedAt'] as num?;
-      if (id != null && ts != null) lib.registerUpdatedAt(id, ts.toInt());
-lib.registerHasCoverFromItem(id, r);
+      if (id != null && ts != null) {
+        lib.registerUpdatedAt(id, ts.toInt(), item: r);
+      }
+      lib.registerHasCoverFromItem(id, r);
     }
     setState(() {
       // Dedupe by id while restoring — earlier buggy sessions persisted grids
@@ -2265,7 +2269,9 @@ lib.registerHasCoverFromItem(id, r);
           if (r is Map<String, dynamic>) {
             final id = r['id'] as String?;
             final ts = r['updatedAt'] as num?;
-            if (id != null && ts != null) lib.registerUpdatedAt(id, ts.toInt());
+            if (id != null && ts != null) {
+              lib.registerUpdatedAt(id, ts.toInt(), item: r);
+            }
             lib.registerHasCoverFromItem(id, r);
             if (filterDownloaded && !DownloadService().isDownloaded(id ?? ''))
               continue;
@@ -2330,7 +2336,7 @@ lib.registerHasCoverFromItem(id, r);
               final id = r['id'] as String?;
               final ts = r['updatedAt'] as num?;
               if (id != null && ts != null)
-                lib.registerUpdatedAt(id, ts.toInt());
+                lib.registerUpdatedAt(id, ts.toInt(), item: r);
 lib.registerHasCoverFromItem(id, r);
               if (_hideEbookOnly && PlayerSettings.isEbookOnly(r)) continue;
               // A retried/aligned offset (pageIndex = loadedCount ~/ limit

@@ -2295,13 +2295,23 @@ class _NavWavePainter extends CustomPainter {
 /// inner Scaffold shrink one bar height too much and leave a black band above
 /// the keyboard. In its own widget so a keyboard animation rebuilds only this
 /// wrapper — the tab tree under it stays untouched frame to frame.
-class _PageInsetsScope extends StatelessWidget {
+///
+/// While another route (modal sheet, dialog, pushed page) is on top, the
+/// pages keep the last data they had: otherwise the Keyboard/IME animation
+/// still rebuilds and resizes the whole settings page underneath every frame,
+/// which showed up as dropped frames when typing in a sheet's text field.
+class _PageInsetsScope extends StatefulWidget {
   final Widget child;
   const _PageInsetsScope({required this.child});
 
   @override
-  Widget build(BuildContext context) {
-    final mq = MediaQuery.of(context);
+  State<_PageInsetsScope> createState() => _PageInsetsScopeState();
+}
+
+class _PageInsetsScopeState extends State<_PageInsetsScope> {
+  MediaQueryData? _frozen;
+
+  MediaQueryData _pageData(MediaQueryData mq) {
     final isTablet = mq.size.shortestSide >= 600;
     final navHeight =
         (isTablet || mq.orientation == Orientation.portrait ? 80.0 : 56.0) +
@@ -2312,9 +2322,20 @@ class _PageInsetsScope extends StatelessWidget {
       right: mq.viewInsets.right,
       bottom: math.max(0.0, mq.viewInsets.bottom - navHeight),
     );
-    return MediaQuery(
-      data: mq.copyWith(viewInsets: pageViewInsets),
-      child: child,
-    );
+    return mq.copyWith(viewInsets: pageViewInsets);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    final mq = MediaQuery.of(context);
+    if (!isCurrent) {
+      return MediaQuery(
+        data: _frozen ??= _pageData(mq),
+        child: widget.child,
+      );
+    }
+    _frozen = null;
+    return MediaQuery(data: _pageData(mq), child: widget.child);
   }
 }

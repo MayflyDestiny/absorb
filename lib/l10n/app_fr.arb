@@ -883,8 +883,6 @@
       }
     }
   },
-  "chapterBarrier": "Ne pas rembobiner au-delà du chapitre",
-  "chapterBarrierSubtitle": "Lors de l'auto-rewind (reprise / nouvelle session), la lecture s'arrête au début du chapitre actuel au lieu de passer au précédent.",
   "rewindInstant": "Instantané",
   "rewindPause": "Pause de {duration}",
   "@rewindPause": {

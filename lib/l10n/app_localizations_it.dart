@@ -678,7 +678,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get serialUnfollowedToast => 'Stopped following updates';
 
   @override
-  String get serialBadgeFollowing => 'Following';
+  String get serialBadgeFollowing => 'Ongoing';
 
   @override
   String get serialCaughtUpLabel => 'Up to Date';
@@ -693,7 +693,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get serialFinishedDisabledToast =>
-      'Followed books can\'t be marked finished. Unfollow first.';
+      'Ongoing books can\'t be marked finished. Unfollow first.';
 
   @override
   String get serialCaughtUpActionTitle => 'Tap play when caught up';
@@ -705,22 +705,35 @@ class AppLocalizationsIt extends AppLocalizations {
   String get serialCaughtUpShowHint => 'Show waiting hint';
 
   @override
-  String get serialKeepFinishedTitle => 'Keep finished books in Absorbing';
+  String get serialAutoRemoveFinishedTitle =>
+      'Auto-remove finished books from Absorbing';
 
   @override
-  String get serialKeepFinishedOnSubtitle =>
-      'On - finished books stay in Absorbing until you remove them';
+  String get serialAutoRemoveFinishedOnSubtitle =>
+      'On - finished books are removed from Absorbing automatically';
 
   @override
-  String get serialKeepFinishedOffSubtitle =>
-      'Off - finished books are removed from Absorbing';
+  String get serialAutoRemoveFinishedOffSubtitle =>
+      'Off - finished books stay in Absorbing until you remove them';
+
+  @override
+  String get serialUpdateNoticeEveryStartTitle =>
+      'Repeat new-chapter notice on cold starts';
+
+  @override
+  String get serialUpdateNoticeEveryStartOnSubtitle =>
+      'On - show the unread new-chapter count again on every cold start';
+
+  @override
+  String get serialUpdateNoticeEveryStartOffSubtitle =>
+      'Off - show it once per batch of new chapters; later cold starts stay quiet';
 
   @override
   String get serialSettingsTitle => 'Serial updates';
 
   @override
   String get serialSettingsSubtitle =>
-      'Resume position after updates and caught-up behavior';
+      'Resume, completion and notice behavior for serial updates';
 
   @override
   String get serialResumePositionTitle => 'Resume after updates';
@@ -3428,11 +3441,15 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String get chapterBarrier => 'Auto-rewind stays within the chapter';
+  String get chapterBarrier => 'Auto-rewind crosses chapters';
 
   @override
-  String get chapterBarrierSubtitle =>
-      'Auto-rewind (resume / new session) stops at the current chapter start instead of entering the previous chapter.';
+  String get chapterBarrierOnSubtitle =>
+      'On - rewind can enter the previous chapter';
+
+  @override
+  String get chapterBarrierOffSubtitle =>
+      'Off - rewind stops at the current chapter start';
 
   @override
   String get rewindInstant => 'Instant';
@@ -3803,8 +3820,7 @@ class AppLocalizationsIt extends AppLocalizations {
   String get appCacheCleared => 'Progress cache cleared';
 
   @override
-  String get clearCacheHint =>
-      'Covers, progress, streaming and leftovers. Clear each separately.';
+  String get clearCacheHint => 'Covers, progress, streaming and leftovers.';
 
   @override
   String get clearCacheSheetTitle => 'Cache cleanup';
@@ -4033,6 +4049,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get localServerUrlHint => '192.168.1.100';
 
   @override
+  String get localServerUrlEmptyPrompt => 'Enter a local server address';
+
+  @override
   String get localServerUrlNotConnectedTitle => 'Not connected to local server';
 
   @override
@@ -4081,11 +4100,11 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get alignChaptersTracksInfoContent =>
-      'Audiobookshelf updates the audio tracks when files change on the server but does not rebuild the chapters - a deleted episode leaves its chapter behind, so playback shows that title over the next episode\'s audio. When on, a playback start - or a server track update arriving while the book is playing - whose chapter count differs from the track count rebuilds the chapters one-per-track on the server (titles from the track titles, file names as fallback; times from the current track durations) and applies them immediately. Only the book currently playing is ever checked - no batch pass, no library scan. Auto-detected chapters inside a single whole-file book always sit on the current timeline and are never flattened or overwritten.';
+      'Audiobookshelf\'s automatic library watcher updates audio tracks when files change on the server but does not rebuild the chapters - a deleted episode leaves its chapter behind, so playback shows that title over the next episode\'s audio. When on, receiving the watcher-triggered update for a book rebuilds that book\'s chapters one-per-track on the server when the chapter count differs and the timelines clearly disagree (titles from audio file names; times from the book\'s audio file durations), then updates the local caches. Only changes detected by the server\'s automatic library watcher are handled; manual chapter edits and other updates are left alone. If server chapters or files change while a book is playing and the current audio files can be matched by inode, the existing audio keeps playing while the local chapter list, progress and now-playing title refresh automatically; only when the playing file itself was removed, replaced or cannot be matched are old chapters kept until the next start. Single whole-file books are never flattened or overwritten.';
 
   @override
   String get alignChaptersTracksOnSubtitle =>
-      'On - rebuilds server chapters when the counts differ';
+      'On - rebuilds chapters when the library watcher detects file changes';
 
   @override
   String get alignChaptersTracksOffSubtitle =>
@@ -6267,7 +6286,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get githubProxySubtitle =>
-      'Route update downloads through a mirror for faster, more reliable downloads where GitHub is slow.';
+      'Route update downloads and release notes through a mirror.';
 
   @override
   String get githubProxyEnabledLabel => 'Enable proxy';

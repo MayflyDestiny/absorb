@@ -201,6 +201,35 @@ class ProgressSyncService {
     if (duration > 0) _serverDurationCache[itemId] = duration;
   }
 
+  /// The freshest item duration cached for [itemId], or null if unknown.
+  double? knownServerDuration(String itemId) => _serverDurationCache[itemId];
+
+  /// Keep the cached duration in step with a fresh library item. The live
+  /// player can still hold the pre-update timeline after an appended file, so
+  /// without this a later pause flush PATCHes the old duration and leaves a
+  /// stale progress fraction even though currentTime is right.
+  void updateServerDurationFromItem(String itemId, Map<String, dynamic> item) {
+    if (itemId.isEmpty) return;
+    final media = item['media'];
+    if (media is! Map) return;
+    var duration = (media['duration'] as num?)?.toDouble() ?? 0;
+    if (duration <= 0) {
+      final files = media['audioFiles'];
+      if (files is List) {
+        for (final f in files) {
+          if (f is Map) duration += (f['duration'] as num?)?.toDouble() ?? 0;
+        }
+      }
+    }
+    if (duration <= 0) return;
+    final previous = _serverDurationCache[itemId];
+    _serverDurationCache[itemId] = duration;
+    if (previous != null && (previous - duration).abs() > 1) {
+      debugPrint('[Sync] $itemId: progress duration updated '
+          '${previous.toStringAsFixed(0)}s -> ${duration.toStringAsFixed(0)}s');
+    }
+  }
+
   Future<double> serverTrustedDuration(
       ApiService api, String itemId, double localDuration) async {
     final cached = _serverDurationCache[itemId];

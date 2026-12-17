@@ -391,8 +391,10 @@ void main(List<String> args) async {
     PlayerSettings.serialResumeMode = await PlayerSettings.getSerialResumeMode();
     PlayerSettings.serialCaughtUpAction =
         await PlayerSettings.getSerialCaughtUpAction();
-    PlayerSettings.keepFinishedInAbsorbing =
-        await PlayerSettings.getKeepFinishedInAbsorbing();
+    PlayerSettings.autoRemoveFinishedFromAbsorbing =
+        await PlayerSettings.getAutoRemoveFinishedFromAbsorbing();
+    PlayerSettings.serialUpdateNoticeEveryStart =
+        await PlayerSettings.getSerialUpdateNoticeEveryStart();
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
@@ -1030,8 +1032,10 @@ class _AuthGateState extends State<AuthGate> {
     PlayerSettings.serialResumeMode = await PlayerSettings.getSerialResumeMode();
     PlayerSettings.serialCaughtUpAction =
         await PlayerSettings.getSerialCaughtUpAction();
-    PlayerSettings.keepFinishedInAbsorbing =
-        await PlayerSettings.getKeepFinishedInAbsorbing();
+    PlayerSettings.autoRemoveFinishedFromAbsorbing =
+        await PlayerSettings.getAutoRemoveFinishedFromAbsorbing();
+    PlayerSettings.serialUpdateNoticeEveryStart =
+        await PlayerSettings.getSerialUpdateNoticeEveryStart();
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();

@@ -599,11 +599,23 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
   // Live-refresh when this item changes on the server (web UI edit, scan,
   // match) so an open sheet shows the new cover/metadata without reopening.
   Timer? _liveRefreshDebounce;
+  bool _hasFullItemPayload(Map<String, dynamic> data) {
+    final media = data['media'];
+    if (media is! Map) return false;
+    final chapters = media['chapters'];
+    final audioFiles = media['audioFiles'];
+    final episodes = media['episodes'];
+    return (chapters is List && chapters.isNotEmpty) ||
+        (audioFiles is List && audioFiles.isNotEmpty) ||
+        (episodes is List && episodes.isNotEmpty);
+  }
+
   void _onSocketItemUpdated(Map<String, dynamic> data) {
     if (!mounted || data['id'] != widget.itemId) return;
+    final fullItem = _hasFullItemPayload(data) ? data : null;
     _liveRefreshDebounce?.cancel();
     _liveRefreshDebounce = Timer(const Duration(milliseconds: 800), () {
-      if (mounted) _loadItem();
+      if (mounted) _loadItem(prefetchedItem: fullItem);
     });
   }
 
@@ -667,7 +679,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     if (mounted) _loadItem();
   }
 
-  Future<void> _loadItem() async {
+  Future<void> _loadItem({Map<String, dynamic>? prefetchedItem}) async {
     debugPrint('[BookDetail] _loadItem start item=${widget.itemId}');
     final loadStart = DateTime.now();
     // Force re-derivation of cover scheme on reload (cover may have changed).
@@ -675,6 +687,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     final auth = context.read<AuthProvider>();
     final lib = context.read<LibraryProvider>();
     final api = auth.apiService;
+    Map<String, dynamic>? freshCacheItem;
 
     // Paint the on-disk full-detail cache before touching the network: the
     // initialItem passed from a tile is minified (no chapters), and the server
@@ -717,14 +730,33 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
         });
         _observeSerialItem(curated);
         _scheduleCoverScheme();
+        final cacheTs = (cached['updatedAt'] as num?)?.toInt();
+        var expectedTs = lib.itemUpdatedAt(widget.itemId);
+        final initialTs = (widget.initialItem?['updatedAt'] as num?)?.toInt();
+        if (initialTs != null &&
+            (expectedTs == null || initialTs > expectedTs)) {
+          expectedTs = initialTs;
+        }
+        if (cacheTs != null &&
+            expectedTs != null &&
+            cacheTs >= expectedTs &&
+            _hasFullItemPayload(cached)) {
+          freshCacheItem = cached;
+        }
       }
     }
 
     // Try server first
     if (api != null && !lib.isOffline) {
       try {
-        final item = await api.getLibraryItem(widget.itemId);
-        debugPrint('[BookDetail] server fetch done in ${DateTime.now().difference(loadStart).inMilliseconds}ms (item=${item != null ? "ok" : "null"})');
+        final item = prefetchedItem ??
+            freshCacheItem ??
+            await api.getLibraryItem(widget.itemId, expanded: false);
+        if (prefetchedItem == null && freshCacheItem != null) {
+          debugPrint('[BookDetail] cache fresh - skipping server fetch item=${widget.itemId}');
+        } else {
+          debugPrint('[BookDetail] server fetch done in ${DateTime.now().difference(loadStart).inMilliseconds}ms (item=${item != null ? "ok" : "null"})');
+        }
         // 打开即自愈：索引里残留的条目，服务器已经不存在（404）。剔除它并告诉
         // 用户发生了什么、该怎么办。网络失败在这里不是 404，不会误伤。
         if (item == null && mounted && !lib.isOffline) {
@@ -774,7 +806,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
           // refetch: bump the provider tick so they re-check.
           final fetchedTs = (finalItem['updatedAt'] as num?)?.toInt();
           if (fetchedTs != null) {
-            lib.registerUpdatedAt(widget.itemId, fetchedTs);
+            lib.registerUpdatedAt(widget.itemId, fetchedTs, item: finalItem);
           }
           if (api.isBookOrbit && !_similarLoaded && !ApiService.isBookDockItem(widget.itemId)) {
             _similarLoaded = true;

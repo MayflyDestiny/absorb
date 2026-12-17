@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../services/player_settings.dart';
@@ -134,7 +136,7 @@ class CoverStateBadges extends StatelessWidget {
   }
 }
 
-/// Muted blue-gray "追更中" badge shown on a followed book's cover. It mirrors
+/// Teal "连载中" badge shown on a followed book's cover. It mirrors
 /// [CoverFinishedBadge]'s text pill format, padding, radius and typography so
 /// the two corner badges line up in the library. Listens to
 /// [SerialTrackingService] itself so every cover updates the moment follow is
@@ -145,12 +147,16 @@ class CoverFollowingBadge extends StatelessWidget {
   /// Background alpha; the Absorbing card passes a lower value so the badge
   /// sits a little lighter over its cover while library covers stay solid.
   final double backgroundOpacity;
+  /// Use a blurred translucent fill over large cover art (the Absorbing card).
+  /// Kept opt-in: a BackdropFilter per small grid tile is too expensive.
+  final bool frosted;
 
   const CoverFollowingBadge({
     super.key,
     required this.itemId,
     this.fontSize = 9,
     this.backgroundOpacity = 0.92,
+    this.frosted = false,
   });
 
   @override
@@ -164,27 +170,58 @@ class CoverFollowingBadge extends StatelessWidget {
         }
         final l = AppLocalizations.of(context)!;
         final iconSize = fontSize <= 9 ? 11.0 : fontSize + 2;
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        final content = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.notifications_active_rounded,
+                size: iconSize, color: Colors.white),
+            const SizedBox(width: 3),
+            Text(
+              l.serialBadgeFollowing,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: fontSize,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        );
+        if (!frosted) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2E7F8F).withValues(alpha: backgroundOpacity),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: content,
+          );
+        }
+        return DecoratedBox(
           decoration: BoxDecoration(
-            color: const Color(0xFF4E647A).withValues(alpha: backgroundOpacity),
             borderRadius: BorderRadius.circular(9),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.notifications_active_rounded,
-                  size: iconSize, color: Colors.white),
-              const SizedBox(width: 3),
-              Text(
-                l.serialBadgeFollowing,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.w700,
-                ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.14),
+                blurRadius: 5,
+                offset: const Offset(0, 2),
               ),
             ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2E7F8F)
+                      .withValues(alpha: backgroundOpacity),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: content,
+              ),
+            ),
           ),
         );
       },

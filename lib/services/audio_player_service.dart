@@ -36,6 +36,7 @@ import 'now_playing_layout.dart';
 import 'cold_start_play_policy.dart';
 import 'playback_error_policy.dart';
 import 'player_settings.dart';
+import 'scoped_prefs.dart';
 import 'session_cache.dart';
 import 'home_widget_service.dart';
 import 'bookmark_service.dart';
@@ -1776,6 +1777,60 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
 
 // ─── Singleton service ───
 
+/// Maps the active engine's source track timeline (the queue the audio
+/// engine was started with) onto a newer server item timeline. Tracks are
+/// matched by inode, so renames/deletions before the current file keep the
+/// live audio running while chapters, titles, progress and seeks follow the
+/// new timeline.
+class _InodeTimelineMap {
+  final List<double> starts;
+  final List<double> durations;
+  final List<double> chapterOffsets;
+  /// New track index -> active queue child index. Old tracks initially map to
+  /// the old source index; appended tracks are filled in after the Android
+  /// queue append succeeds.
+  final List<int?> newToQueue;
+  /// Active queue child index -> new track index. Grows when tracks are
+  /// appended to the live queue.
+  final List<int?> sourceToNew;
+  /// Active queue child index -> display start offset (grows with appends).
+  final List<double?> sourceStart;
+  /// Active queue child index -> track duration in the current source.
+  final List<double> queueDurations;
+  final double totalDuration;
+
+  _InodeTimelineMap({
+    required this.starts,
+    required this.durations,
+    required this.chapterOffsets,
+    required this.newToQueue,
+    required this.sourceToNew,
+    required this.sourceStart,
+    required this.queueDurations,
+    required this.totalDuration,
+  });
+
+  double? displayStartForSource(int sourceIndex) {
+    if (sourceIndex < 0 || sourceIndex >= sourceStart.length) return null;
+    return sourceStart[sourceIndex];
+  }
+
+  int? mappedTrackForSource(int sourceIndex) {
+    if (sourceIndex < 0 || sourceIndex >= sourceToNew.length) return null;
+    return sourceToNew[sourceIndex];
+  }
+
+  int? sourceTrackForMapped(int mappedIndex) {
+    if (mappedIndex < 0 || mappedIndex >= newToQueue.length) return null;
+    return newToQueue[mappedIndex];
+  }
+
+  double? durationForSource(int sourceIndex) {
+    if (sourceIndex < 0 || sourceIndex >= queueDurations.length) return null;
+    return queueDurations[sourceIndex];
+  }
+}
+
 class AudioPlayerService extends ChangeNotifier {
   static final AudioPlayerService _instance = AudioPlayerService._();
   factory AudioPlayerService() => _instance;
@@ -1944,6 +1999,10 @@ class AudioPlayerService extends ChangeNotifier {
   ApiService? _api;
   ApiService? get currentApi => _api;
   String? _playbackSessionId;
+  // Track-list identity the current server session was opened for. A public
+  // session keeps its original track order, so its id may only be reused for
+  // a start whose track list matches this signature.
+  String? _playbackSessionTrackSignature;
   // A pause-timeout close is in flight: the id is still set (the sync below
   // needs it) but the session is on its way out, so the foreground refresh must
   // not read it as "still alive" and skip its recovery branch.
@@ -2206,6 +2265,7 @@ class AudioPlayerService extends ChangeNotifier {
   // retried on that file instead of wherever ExoPlayer auto-advanced to.
   final Map<int, double> _lastTrackPositions = {};
   bool _upcomingTokensRefreshing = false;
+  bool _upcomingTokensRetryScheduled = false;
   // Duration of each tracked track, kept alongside the starts so a partial
   // download (missing files => gaps in the timeline) can still tell where a
   // track ends rather than assuming track i ends where track i+1 begins.
@@ -2807,7 +2867,8 @@ class AudioPlayerService extends ChangeNotifier {
           ? null
           : engine.position.inMilliseconds / 1000.0;
       if (trackDur > 0 && local != null && local > trackDur + 5.0) {
-        return _trackStartOffsets[_currentTrackIndex];
+        return _displayStartForSourceIndex(_currentTrackIndex) ??
+            _trackStartOffsets[_currentTrackIndex];
       }
     }
     return p;
@@ -2916,9 +2977,51 @@ class AudioPlayerService extends ChangeNotifier {
   bool adoptServerChapters(List<dynamic> chapters) {
     if (ChapterLookup.equivalent(_chapters, chapters)) return false;
     _chapters = chapters;
+    _chapterBoundsCache = null;
     _handler?.updateChaptersQueue(chapters);
+    if (_player != null && !_isLoadingNewItem && _currentItemId != null) {
+      final posSec = chapterResolvePosSec;
+      _lastNotifiedChapterIndex = -1;
+      _initChapterInfo(posSec);
+      if (_handler != null) {
+        _repushNotifiedMediaItem(positionSec: posSec);
+        _handler?.refreshPlaybackState();
+      }
+    }
     notifyListeners();
     return true;
+  }
+
+  /// Apply a chapter list loaded by a card/item refresh (not a live socket
+  /// refresh). With the fresh item payload this uses the same source-timeline
+  /// guard as [_applyLiveChaptersUpdate], so a changed file list that cannot
+  /// map onto the active queue keeps the old chapters/title over the old
+  /// audio instead of relabeling it. Without item metadata, adopt only while
+  /// the loaded track count still matches the chapter count.
+  bool applyFreshServerChapters(
+    List<dynamic> chapters, {
+    Map<String, dynamic>? item,
+  }) {
+    if (chapters.isEmpty) return false;
+    if (item != null) {
+      if (_applyLiveChaptersUpdate(item, chapters)) return true;
+      if (ChapterLookup.equivalent(_chapters, chapters)) return true;
+      final tracks = _lastSourceTracks;
+      if (tracks == null || tracks.isEmpty) {
+        return adoptServerChapters(chapters);
+      }
+      return false;
+    }
+    if (ChapterLookup.equivalent(_chapters, chapters)) return true;
+    final tracks = _lastSourceTracks;
+    if (tracks == null || tracks.isEmpty) {
+      return adoptServerChapters(chapters);
+    }
+    if (_trackDurations.length == tracks.length &&
+        chapters.length == tracks.length) {
+      return adoptServerChapters(chapters);
+    }
+    return false;
   }
 
   /// Pull the fresh chapter list for [itemId] when it is the loaded book.
@@ -2947,10 +3050,13 @@ class AudioPlayerService extends ChangeNotifier {
 
   Future<void> _refreshChaptersFromServer(String itemId, ApiService api) async {
     try {
-      final item = await api.getLibraryItem(itemId);
+      final expectedTs = itemUpdatedAtLookup?.call(itemId);
+      final item = api.recentLibraryItemForRevision(itemId, expectedTs) ??
+          await api.getLibraryItem(itemId, expanded: false);
       if (item == null || _currentItemId != itemId || _currentEpisodeId != null) {
         return;
       }
+      _progressSync.updateServerDurationFromItem(itemId, item);
       SerialTrackingService.instance.observeItem(
         itemId,
         item,
@@ -2960,12 +3066,17 @@ class AudioPlayerService extends ChangeNotifier {
       final media = item['media'];
       final raw = media is Map ? media['chapters'] : null;
       if (raw is List && raw.isNotEmpty) {
-        final changed = adoptServerChapters(raw);
-        if (changed) {
+        final applied = _applyLiveChaptersUpdate(item, raw);
+        if (applied) {
           debugPrint(
             '[Player] Adopted ${raw.length} updated chapters for $itemId',
           );
-          unawaited(alignChaptersWithTracksIfStale());
+        } else if (!ChapterLookup.equivalent(_chapters, raw) &&
+            !_sourceTracksMatchItem(item)) {
+          debugPrint(
+            '[Player] Deferred live chapters for $itemId: loaded tracks '
+            '(${_trackDurations.length}) do not map to the item files',
+          );
         }
       }
     } catch (e) {
@@ -3931,10 +4042,10 @@ class AudioPlayerService extends ChangeNotifier {
     if (held != null) return Duration(milliseconds: (held * 1000).round());
     final trackRelative = _player!.position;
     if (_trackStartOffsets.length <= 1) return trackRelative; // single file
-    final offsetMs = (_trackStartOffsets[_currentTrackIndex] * 1000).round();
-    final result = trackRelative + Duration(milliseconds: offsetMs);
-    // Don't log every call — this is called very frequently by sync and UI
-    return result;
+    final startSec = _startOffsetForTrack(_currentTrackIndex);
+    if (startSec == null) return trackRelative;
+    return trackRelative +
+        Duration(milliseconds: (startSec * 1000).round());
   }
 
   /// Absolute book position stream (adjusted for multi-file offsets).
@@ -3950,11 +4061,19 @@ class AudioPlayerService extends ChangeNotifier {
       }
       if (_trackStartOffsets.length <= 1)
         return trackRelative; // single file, no offset
-      final trackIdx = _currentTrackIndex;
-      final offsetMs = (_trackStartOffsets[trackIdx] * 1000).round();
-      final absolute = trackRelative + Duration(milliseconds: offsetMs);
-      return absolute;
+      final startSec = _startOffsetForTrack(_currentTrackIndex);
+      if (startSec == null) return trackRelative;
+      return trackRelative +
+          Duration(milliseconds: (startSec * 1000).round());
     });
+  }
+
+  double? _startOffsetForTrack(int index) {
+    if (index < 0) return null;
+    final mapped = _displayStartForSourceIndex(index);
+    if (mapped != null) return mapped;
+    if (index >= _trackStartOffsets.length) return null;
+    return _trackStartOffsets[index];
   }
 
   Duration get duration => _player?.duration ?? Duration.zero;
@@ -3977,7 +4096,11 @@ class AudioPlayerService extends ChangeNotifier {
     List<dynamic> audioTracks, {
     List<double>? absoluteStarts,
   }) {
-    _lastSourceTracks = audioTracks;
+    final hadMap = _timelineMap != null;
+    final oldSig = hadMap && _lastSourceTracks != null
+        ? _trackListSignature(_lastSourceTracks!)
+        : null;
+    _lastSourceTracks = List<dynamic>.from(audioTracks);
     _trackDurations = [
       for (final t in audioTracks)
         ((t as Map<String, dynamic>)['duration'] as num?)?.toDouble() ?? 0,
@@ -3999,6 +4122,12 @@ class AudioPlayerService extends ChangeNotifier {
           ? 0.0
           : _trackStartOffsets.last + _trackDurations.last,
     );
+    if (hadMap) {
+      final newSig = _trackListSignature(audioTracks);
+      if (oldSig == null || oldSig != newSig) {
+        _clearTimelineMap();
+      }
+    }
     // A thousand-file book made this line ~10 KB per start, which is most of
     // what filled the log. The head and tail are what actually get read; the
     // count pins the shape.
@@ -4141,6 +4270,7 @@ class AudioPlayerService extends ChangeNotifier {
     _indexSub = _player!.currentIndexStream.listen(
       (index) {
         if (index == null) return;
+        if (_muteIndexStream) return;
         // ExoPlayer steps to the next file when one fails to load, and the
         // retry is about to seek back to the file that actually failed. Taking
         // that step as a real advance is what flashed the next chapter on the
@@ -4189,6 +4319,66 @@ class AudioPlayerService extends ChangeNotifier {
             debugPrint(
               '[Player] Track index advance: $_currentTrackIndex -> $clamped',
             );
+            final map = _timelineMap;
+            if (map != null &&
+                clamped >= 0 &&
+                clamped < map.sourceToNew.length &&
+                map.sourceToNew[clamped] == null) {
+              var next = clamped + 1;
+              while (next < map.sourceToNew.length &&
+                  map.sourceToNew[next] == null) {
+                next++;
+              }
+              if (next < map.sourceToNew.length) {
+                if (_pendingRemovedSkipFrom == clamped) return;
+                _pendingRemovedSkipFrom = clamped;
+                debugPrint(
+                  '[TimelineMap] skipping removed source track '
+                  '$clamped -> $next',
+                );
+                // just_audio's index subject is still firing this event;
+                // calling seek() synchronously here throws "Cannot fire new
+                // event. Controller is already firing an event" and leaves
+                // the UI mapping on $next while the engine keeps playing the
+                // removed track. Defer to the next event-loop turn.
+                final skipItemId = _currentItemId;
+                final skipGeneration = _playbackGeneration;
+                Future<void>.delayed(Duration.zero, () async {
+                  if (_pendingRemovedSkipFrom == clamped) {
+                    _pendingRemovedSkipFrom = null;
+                  }
+                  if (_currentItemId != skipItemId ||
+                      _playbackGeneration != skipGeneration ||
+                      !identical(_timelineMap, map) ||
+                      _player == null) {
+                    return;
+                  }
+                  _lastIndexAdvanceTime = DateTime.now();
+                  _pendingTrackAdvanceRefresh = true;
+                  _currentTrackIndex = next;
+                  _gapPrefetchKey = null;
+                  _maybePrefetchNextMappedQueueTrack();
+                  try {
+                    await _player!.seek(Duration.zero, index: next);
+                  } catch (e) {
+                    debugPrint('[TimelineMap] deferred skip seek failed: $e');
+                  }
+                });
+                return;
+              } else {
+                // The remaining source tail no longer exists in the new
+                // timeline (files deleted at the end): finish at the mapped
+                // end instead of loading a removed file.
+                debugPrint(
+                  '[TimelineMap] source tail past removed track $clamped - '
+                  'ending at mapped timeline end '
+                  '${map.totalDuration.toStringAsFixed(1)}s',
+                );
+                _lastKnownPositionSec = map.totalDuration;
+                unawaited(_onPlaybackComplete());
+                return;
+              }
+            }
             // The chapter label belongs to the POSITION stream alone (the
             // upstream model, see the "[Battery] Chapter change" path). The
             // old 1:1 pin assumed "track i == chapter i" and pushed that
@@ -4214,6 +4404,8 @@ class AudioPlayerService extends ChangeNotifier {
             );
           } else {
             _currentTrackIndex = clamped;
+            _gapPrefetchKey = null;
+            _maybePrefetchNextMappedQueueTrack();
             // While paused, a genuine file change re-anchors the held spot at
             // the new file's position (a failed player can otherwise walk the
             // book forward; see _playerFailedWhilePaused).
@@ -4366,6 +4558,40 @@ class AudioPlayerService extends ChangeNotifier {
     '[Player] Seek got no answer in ${_seekCap.inSeconds}s - carrying on',
   );
 
+  /// Seek the engine with the shared timeout, plus one fire-and-forget
+  /// re-issue when the seek is still the newest intent and the engine is still
+  /// buffering. Some remote/MP3-from-start seeks leave ExoPlayer waiting on a
+  /// dead range read after the timeout; a fresh seek cancels and re-asks it
+  /// without blocking the caller beyond [_seekCap].
+  Future<void> _seekEngine(
+    Duration position, {
+    int? index,
+    required int generation,
+  }) async {
+    final player = _player;
+    if (player == null) return;
+    try {
+      await player.seek(position, index: index).timeout(_seekCap);
+    } on TimeoutException {
+      _seekTimedOut();
+      if (_seekIntentGeneration != generation ||
+          !player.playing ||
+          player.processingState != ProcessingState.buffering) {
+        return;
+      }
+      debugPrint(
+        '[Player] Seek still buffering after timeout - reissuing once to '
+        '${position.inSeconds}s${index == null ? '' : ' (track $index)'}',
+      );
+      unawaited(
+        player
+            .seek(position, index: index)
+            .timeout(_seekCap, onTimeout: _seekTimedOut)
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
   /// Seek to an absolute book position, handling multi-file offset conversion.
   Future<void> _seekAbsolute(
     double absoluteSeconds, {
@@ -4376,6 +4602,7 @@ class AudioPlayerService extends ChangeNotifier {
     bool chapterJump = false,
   }) async {
     if (_player == null) return;
+    final seekGeneration = ++_seekIntentGeneration;
     // A seek makes the target Range the highest-priority transfer. Drop a
     // low-priority item body already on the wire instead of letting it share
     // the tunnel; a start still loading keeps its own item fetch for reuse.
@@ -4435,6 +4662,60 @@ class AudioPlayerService extends ChangeNotifier {
       )) {
         return;
       }
+    }
+
+    if (_timelineMap != null) {
+      final map = _timelineMap!;
+      final displayTarget =
+          absoluteSeconds.clamp(0.0, map.totalDuration).toDouble();
+      final resolved = _resolveDisplayPosition(
+        displayTarget,
+        chapterJump: chapterJump,
+      );
+      if (resolved == null) return;
+      final sourceIdx = map.sourceTrackForMapped(resolved.mappedIndex);
+      if (sourceIdx == null) {
+        final inserted = await _seekInsertedMappedTrack(
+          map,
+          resolved.mappedIndex,
+          resolved.localOffset,
+          displayTarget,
+        );
+        if (inserted) {
+          if (Platform.isAndroid && _timelineItem != null) {
+            unawaited(_syncActiveQueueTailToMapping(map, _timelineItem!));
+          }
+          notifyListeners();
+          return;
+        }
+        await _restartToMappedTimeline(displayTarget);
+        return;
+      }
+      if (_pausedAtS != null) {
+        _pausedAtS = displayTarget;
+        _resumeAnchorS = displayTarget;
+      }
+      _lastSeekTargetSeconds = displayTarget;
+      _lastSeekTime = DateTime.now();
+      debugPrint(
+        '[TimelineMap] Seek ${displayTarget.toStringAsFixed(1)}s -> '
+        'mapped track ${resolved.mappedIndex} (source track $sourceIdx) '
+        'at ${resolved.localOffset.toStringAsFixed(1)}s',
+      );
+      _currentTrackIndex = sourceIdx;
+      await _seekEngine(
+        Duration(milliseconds: (resolved.localOffset * 1000).round()),
+        index: sourceIdx,
+        generation: seekGeneration,
+      );
+      // A backward seek can land before a removed old prefix track; rebuild
+      // the tail from the new position so forward playback skips nothing and
+      // never enters a deleted child.
+      if (Platform.isAndroid && _timelineItem != null) {
+        unawaited(_syncActiveQueueTailToMapping(map, _timelineItem!));
+      }
+      notifyListeners();
+      return;
     }
 
     // Incomplete download: there's no audio past the decoded end, so clamp the
@@ -4501,9 +4782,10 @@ class AudioPlayerService extends ChangeNotifier {
         '[Player] Seek ${absoluteSeconds.toStringAsFixed(1)}s'
         '$chapterSuffix',
       );
-      await _player!
-          .seek(Duration(milliseconds: (absoluteSeconds * 1000).round()))
-          .timeout(_seekCap, onTimeout: _seekTimedOut);
+      await _seekEngine(
+        Duration(milliseconds: (absoluteSeconds * 1000).round()),
+        generation: seekGeneration,
+      );
       notifyListeners();
       return;
     }
@@ -4530,12 +4812,11 @@ class AudioPlayerService extends ChangeNotifier {
     // TARGET (not the stale pre-seek stream position), so the destination
     // chapter is pushed within one tick of the jump without a second,
     // latch-based source of truth.
-    await _player!
-        .seek(
-          Duration(milliseconds: (localOffset * 1000).round()),
-          index: target,
-        )
-        .timeout(_seekCap, onTimeout: _seekTimedOut);
+    await _seekEngine(
+      Duration(milliseconds: (localOffset * 1000).round()),
+      index: target,
+      generation: seekGeneration,
+    );
     notifyListeners();
     return;
   }
@@ -5790,7 +6071,13 @@ class AudioPlayerService extends ChangeNotifier {
     // Keep an in-flight item fetch for THIS item: the start can reuse it
     // below instead of canceling it and paying for a duplicate request.
     // Every other background read is dropped so the start owns the pipe.
-    final inFlightItemFetch = api.backgroundItemFetchFor(itemId);
+    // Books use the light expanded=0 payload (cards do too, so they share
+    // this read); podcast episodes still need expanded=1 for media.episodes.
+    final itemExpanded = episodeId != null;
+    final inFlightItemFetch = api.libraryItemFetchInFlight(
+      itemId,
+      expanded: itemExpanded,
+    );
     api.cancelBackgroundItemTransfers(
       keepItemId: inFlightItemFetch != null ? itemId : null,
     );
@@ -5929,6 +6216,7 @@ class AudioPlayerService extends ChangeNotifier {
     _totalDuration = totalDuration;
     _metaDuration = totalDuration;
     _chapters = chapters;
+    _clearTimelineMap();
     _shortLocalDurationSec = null; // re-evaluated per source in _playFromLocal
     _handler?.updateChaptersQueue(chapters);
     final providerRevision = itemUpdatedAtLookup?.call(itemId);
@@ -6183,6 +6471,7 @@ class AudioPlayerService extends ChangeNotifier {
         itemId: itemId,
         episodeId: episodeId,
       );
+      var cachedTracksVerified = false;
       if (cachedSession != null && episodeId == null) {
         // The cached track list is only trustworthy while it still matches the
         // item's current files. A stale one (episodes added on the server while
@@ -6197,6 +6486,12 @@ class AudioPlayerService extends ChangeNotifier {
           cachedSession['audioTracks'] as List<dynamic>?,
           manifestFiles,
         );
+        if (matches == true) {
+          // The manifest is guarded by itemSnapshot.updatedAt, so a match here
+          // proves the cached tracks still describe the current files even if
+          // the session's savedAt predates a metadata/chapter edit.
+          cachedTracksVerified = true;
+        }
         if (matches == false) {
           final manifestSavedAt = (manifest?['savedAt'] as num?)?.toInt() ?? 0;
           final tracksSavedAt =
@@ -6251,7 +6546,14 @@ class AudioPlayerService extends ChangeNotifier {
         final itemChanged = savedAt != null &&
             itemUpdatedAt != null &&
             itemUpdatedAt > savedAt + 60000;
-        if (itemChanged) {
+        final tracksSavedAt =
+            (cachedSession['tracksSavedAt'] as num?)?.toInt();
+        final tracksRefreshedForRevision = tracksSavedAt != null &&
+            itemUpdatedAt != null &&
+            tracksSavedAt >= itemUpdatedAt;
+        if (itemChanged &&
+            !cachedTracksVerified &&
+            !tracksRefreshedForRevision) {
           debugPrint(
             '[CacheTrace] cached files changed server-side item=$itemId '
             'savedAt=$savedAt itemUpdatedAt=$itemUpdatedAt - refetching',
@@ -6284,6 +6586,30 @@ class AudioPlayerService extends ChangeNotifier {
         if (ordered != null && !identical(ordered, rawTracks)) {
           cachedSession = Map<String, dynamic>.from(cachedSession)
             ..['audioTracks'] = ordered;
+        }
+      }
+      if (cachedSession != null) {
+        final cachedTracks = cachedSession['audioTracks'] as List<dynamic>?;
+        final cachedSessionId = cachedSession['sessionId'];
+        if (cachedSessionId is String &&
+            cachedSessionId.isNotEmpty &&
+            cachedTracks != null &&
+            cachedTracks.isNotEmpty) {
+          final savedSig = cachedSession['sessionTracks'] as String?;
+          final liveSig = _trackListSignature(cachedTracks);
+          if (savedSig == null || savedSig != liveSig) {
+            debugPrint(
+              '[CacheTrace] cached session id dropped item=$itemId: '
+              'track list signature changed/unknown',
+            );
+            unawaited(SessionCache.forgetSession(
+              itemId: itemId,
+              episodeId: episodeId,
+            ));
+            cachedSession = Map<String, dynamic>.from(cachedSession)
+              ..remove('sessionId')
+              ..remove('sessionTracks');
+          }
         }
       }
       // Credential-free start, the way the official apps do it: every audio
@@ -6320,12 +6646,27 @@ class AudioPlayerService extends ChangeNotifier {
             _activeStreamUrls.isNotEmpty &&
             _activeStreamUrls.first.contains('/public/session/')) {
           // Still on this same book, and the live source really is addressed
-          // by that session's public tracks: reuse it. `sameItem` was captured
-          // before `_currentItemId` was overwritten, so a switch to another
-          // book never reuses the previous session, and the URL check keeps a
-          // transcode session (one HLS manifest, no per-track addresses) from
-          // being mistaken for a direct-play one.
-          tokenlessSessionId = _playbackSessionId;
+          // by that session's public tracks: reuse it only while the cached
+          // track list is the one that session was opened for. A server
+          // session keeps its original track order, so reusing an older
+          // session after files were added/removed would shift every later
+          // track number (`title 2482` resolving to the next file's audio).
+          final cachedTracks =
+              cachedSession['audioTracks'] as List<dynamic>? ?? const [];
+          final cachedSig = cachedTracks.isEmpty
+              ? null
+              : _trackListSignature(cachedTracks);
+          if (cachedSig != null &&
+              _playbackSessionTrackSignature == cachedSig) {
+            tokenlessSessionId = _playbackSessionId;
+          } else {
+            final sid = _playbackSessionId!;
+            debugPrint(
+              '[Player] Not reusing playback session '
+              '${sid.length > 8 ? sid.substring(0, 8) : sid}: track list '
+              'changed - opening a fresh session',
+            );
+          }
         }
         if (tokenlessSessionId == null) {
           // Ask for an id with a presence head: headers and the first chunk
@@ -6728,12 +7069,7 @@ class AudioPlayerService extends ChangeNotifier {
       // Auto-navigate to Absorbing tab when an episode starts playing.
       if (episodeId != null) _onEpisodePlayStartedCallback?.call();
       if (fromUi && episodeId == null) onAppPlay?.call(itemId);
-      // Advanced chapter-track alignment: fires only when this book's chapter
-      // count differs from its track count (server updated tracks without
-      // rebuilding chapters); see alignChaptersWithTracksIfStale for the
-      // fetch budget — zero requests in the common case, a POST only on a
-      // real mismatch.
-      unawaited(alignChaptersWithTracksIfStale());
+      if (episodeId == null) unawaited(_clearWatcherRemapSource(itemId));
     }
     return result;
   }
@@ -7584,7 +7920,9 @@ class AudioPlayerService extends ChangeNotifier {
       }
       debugPrint('[Player] Starting local playback at ${speed}x');
       _handler?.refreshPlaybackState();
-      await Future.delayed(const Duration(milliseconds: 200));
+      if (Platform.isIOS) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
       try {
         (await AudioSession.instance).setActive(true);
       } catch (_) {}
@@ -7961,6 +8299,7 @@ class AudioPlayerService extends ChangeNotifier {
     // The presence session is already live on the tokenless route; the
     // tokenized route lets _refreshServerSession open one in the background.
     _playbackSessionId = tokenlessSessionId;
+    _playbackSessionTrackSignature = null;
 
     final offlineError = _abortIfOffline();
     if (offlineError != null) {
@@ -7976,6 +8315,9 @@ class AudioPlayerService extends ChangeNotifier {
       debugPrint('[Player] Cached session has no audio tracks - falling back');
       releaseDeferredSession();
       return 'cache-miss';
+    }
+    if (tokenlessSessionId != null) {
+      _playbackSessionTrackSignature = _trackListSignature(audioTracks);
     }
 
     // Pick up cached chapters if the caller didn't provide any
@@ -8163,7 +8505,12 @@ class AudioPlayerService extends ChangeNotifier {
       await EqualizerService().switchItem(itemId);
       debugPrint('[Player] Starting cached session playback at ${speed}x');
       _handler?.refreshPlaybackState();
-      await Future.delayed(const Duration(milliseconds: 200));
+      // The delay below exists for iOS background NowPlaying registration
+      // (b53e167a); Android already holds a ready source, pushed MediaItem and
+      // an activated session, so waiting here only delays audible start.
+      if (Platform.isIOS) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
       try {
         (await AudioSession.instance).setActive(true);
       } catch (_) {}
@@ -8508,6 +8855,10 @@ class AudioPlayerService extends ChangeNotifier {
           final tracks = _lastSourceTracks == null
               ? null
               : _serverOrderedTracks(_lastSourceTracks!);
+          _playbackSessionTrackSignature =
+              tracks != null && tracks.isNotEmpty
+                  ? _trackListSignature(tracks)
+                  : null;
           final perFile = tracks != null &&
               tracks.isNotEmpty &&
               ((tracks.first as Map<String, dynamic>)['contentUrl']
@@ -8562,14 +8913,21 @@ class AudioPlayerService extends ChangeNotifier {
         if (staleId != null) unawaited(api.closePlaybackSession(staleId));
         return;
       }
+      final audioTracks = sessionData['audioTracks'] as List<dynamic>?;
       _playbackSessionId = sessionData['id'] as String?;
+      final sessionSigTracks = (audioTracks != null && audioTracks.isNotEmpty)
+          ? audioTracks
+          : _lastSourceTracks;
+      _playbackSessionTrackSignature =
+          sessionSigTracks != null && sessionSigTracks.isNotEmpty
+              ? _trackListSignature(sessionSigTracks)
+              : null;
       _lastServerSync = DateTime.now();
       debugPrint('[Player] Background session refreshed: $_playbackSessionId');
       _captureNowPlayingCredits(sessionData);
       _logEvent(PlaybackEventType.sessionStart, detail: 'refresh');
 
       // Update cached session with fresh track data in case it changed
-      final audioTracks = sessionData['audioTracks'] as List<dynamic>?;
       final sessionChapters = sessionData['chapters'] as List<dynamic>? ?? [];
       final sessionDur = (sessionData['duration'] as num?)?.toDouble() ?? 0;
       if (sessionChapters.isNotEmpty) {
@@ -8672,10 +9030,18 @@ class AudioPlayerService extends ChangeNotifier {
     if (_startSuperseded(playbackGeneration)) {
       return _abandonStart(api, null, 'item-only, before fetch');
     }
+    // A card's getLibraryItem can start a few ms after playItem (post-frame)
+    // and land in the shared in-flight table; reuse it instead of opening a
+    // second multi-MB GET. Books use expanded=0 (same variant as the card),
+    // podcast episodes keep expanded=1 for media.episodes.
+    final itemExpanded = splitEpisodeKey(progressKey).episodeId != null;
+    final inFlightItem =
+        prefetchedItem ??
+        api.libraryItemFetchInFlight(itemId, expanded: itemExpanded);
     Map<String, dynamic>? item;
-    if (prefetchedItem != null) {
+    if (inFlightItem != null) {
       try {
-        item = await prefetchedItem.timeout(_startItemFetchTimeout);
+        item = await inFlightItem.timeout(_startItemFetchTimeout);
       } on TimeoutException {
         api.cancelBackgroundItemTransfer(itemId);
       } catch (e) {
@@ -8685,16 +9051,21 @@ class AudioPlayerService extends ChangeNotifier {
       final client = http.Client();
       _trackStartClient(client);
       try {
-        item = await api.getLibraryItemCancellable(
-          itemId,
-          client,
-          onProgress: (_) => _markStartProgress(playbackGeneration),
-          timeout: _startItemFetchTimeout,
-          // A timed-out item must hand over to /play, not start from a stale
-          // disk copy and spend the fallback's time on old URLs. Fast failures
-          // (refused, 5xx) may still use the cached copy.
-          cacheOnTimeout: false,
-        );
+        item = await api
+            .getLibraryItemForStart(
+              itemId,
+              client,
+              onProgress: (_) => _markStartProgress(playbackGeneration),
+              timeout: _startItemFetchTimeout,
+              // A timed-out item must hand over to /play, not start from a
+              // stale disk copy and spend the fallback's time on old URLs.
+              // Fast failures (refused, 5xx) may still use the cached copy.
+              cacheOnTimeout: false,
+              expanded: itemExpanded,
+            )
+            .timeout(_startItemFetchTimeout);
+      } on TimeoutException {
+        debugPrint('[Player] Item-only fetch timed out');
       } catch (e) {
         debugPrint('[Player] Item-only fetch failed: $e');
       }
@@ -8890,6 +9261,7 @@ class AudioPlayerService extends ChangeNotifier {
     }
 
     _playbackSessionId = ownSessionId;
+    _playbackSessionTrackSignature = null;
     _captureNowPlayingCredits(sessionData);
     // Sessions know their library; adopt it when the caller couldn't provide
     // one so per-library skip amounts work for lean/merged shelf items.
@@ -8912,6 +9284,8 @@ class AudioPlayerService extends ChangeNotifier {
       return _l10n()?.playerErrorNoAudio ??
           'No audio files found - this item may be missing on the server';
     }
+    _playbackSessionTrackSignature =
+        ownSessionId != null ? _trackListSignature(audioTracks) : null;
 
     // Detect Dolby Atmos / EAC-3 / AC-3 tracks. Samsung has a hardware Dolby
     // decoder and iOS AVPlayer handles EAC3 natively, so only force transcode
@@ -8984,6 +9358,8 @@ class AudioPlayerService extends ChangeNotifier {
           return _l10n()?.playerErrorTranscodeNoAudio ??
               'No audio files in transcoded session';
         }
+        _playbackSessionTrackSignature =
+            ownSessionId != null ? _trackListSignature(audioTracks) : null;
         final sessionChapters =
             retrySession['chapters'] as List<dynamic>? ?? [];
         if (sessionChapters.isNotEmpty) {
@@ -9127,10 +9503,12 @@ class AudioPlayerService extends ChangeNotifier {
           playMethod: sessionPlayMethod,
           preferPublicSession: preferPublicSession,
         );
+        final ino =
+            RegExp(r'/file/([^/?#]+)').firstMatch(contentUrl)?.group(1);
         trackSources.add(
           AudioSource.uri(
             Uri.parse(fullUrl),
-            headers: _withCacheKey(audioHeaders, itemId, fullUrl),
+            headers: _withCacheKey(audioHeaders, itemId, fullUrl, ino: ino),
             options: mp3ExtractorOptions(),
           ),
         );
@@ -9224,7 +9602,9 @@ class AudioPlayerService extends ChangeNotifier {
       await EqualizerService().switchItem(itemId);
       debugPrint('[Player] Starting stream playback at ${speed}x');
       _handler?.refreshPlaybackState();
-      await Future.delayed(const Duration(milliseconds: 200));
+      if (Platform.isIOS) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
       try {
         (await AudioSession.instance).setActive(true);
       } catch (_) {}
@@ -9639,7 +10019,9 @@ class AudioPlayerService extends ChangeNotifier {
       await EqualizerService().switchItem(itemId);
       debugPrint('[Player] Starting direct-file playback at ${speed}x');
       _handler?.refreshPlaybackState();
-      await Future.delayed(const Duration(milliseconds: 200));
+      if (Platform.isIOS) {
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
       if (_startSuperseded(gen)) {
         return _abandonStart(api, null, 'direct-file, before play');
       }
@@ -9843,6 +10225,10 @@ class AudioPlayerService extends ChangeNotifier {
       }
       _lastServerSync = DateTime.now();
       final retryTracks = retrySession['audioTracks'] as List<dynamic>?;
+      _playbackSessionTrackSignature =
+          ownSessionId != null && retryTracks != null && retryTracks.isNotEmpty
+              ? _trackListSignature(retryTracks)
+              : null;
       final totalDuration =
           (retrySession['duration'] as num?)?.toDouble() ?? _totalDuration;
       final chapters = retrySession['chapters'] as List<dynamic>? ?? _chapters;
@@ -10496,6 +10882,7 @@ class AudioPlayerService extends ChangeNotifier {
     _localSessionAccounting = false;
     _trackStartOffsets = [];
     _trackDurations = [];
+    _clearTimelineMap();
     _lastTrackPositions.clear();
     _currentTrackIndex = 0;
     _localTrackChapterIdx = const [];
@@ -10727,10 +11114,13 @@ class AudioPlayerService extends ChangeNotifier {
           playMethod: playMethod,
         );
         if (fullUrl.contains('token=')) tokenless = false;
+        final ino =
+            RegExp(r'/file/([^/?#]+)').firstMatch(contentUrl)?.group(1);
         trackSources.add(
           AudioSource.uri(
             Uri.parse(fullUrl),
-            headers: _withCacheKey(audioHeaders, _currentItemId, fullUrl),
+            headers: _withCacheKey(
+                audioHeaders, _currentItemId, fullUrl, ino: ino),
             options: mp3ExtractorOptions(),
           ),
         );
@@ -10745,10 +11135,26 @@ class AudioPlayerService extends ChangeNotifier {
       }
       // Map the absolute target onto (track, local position) for the new source.
       _buildTrackOffsets(tracks);
-      final idx = _trackIndexForAbsolute(target);
-      final localPos = Duration(
-        milliseconds: ((target - _trackStartOffsets[idx]) * 1000).round(),
-      );
+      int idx;
+      Duration localPos;
+      final mapped = _resolveDisplayPosition(target);
+      final mappedSource = mapped == null
+          ? null
+          : _timelineMap?.sourceTrackForMapped(mapped.mappedIndex);
+      if (_timelineMap != null && mapped != null) {
+        if (mappedSource == null) {
+          // Target only exists after the server change; let the normal seek
+          // path rebuild the source at the new timeline.
+          return false;
+        }
+        idx = mappedSource;
+        localPos = Duration(milliseconds: (mapped.localOffset * 1000).round());
+      } else {
+        idx = _trackIndexForAbsolute(target);
+        localPos = Duration(
+          milliseconds: ((target - _trackStartOffsets[idx]) * 1000).round(),
+        );
+      }
       // Stamp the seek target so position readers (UI, progress save) hold at
       // the target while the new source loads instead of flashing 0.
       _lastSeekTargetSeconds = target;
@@ -10823,12 +11229,6 @@ class AudioPlayerService extends ChangeNotifier {
     // still streams tokened `/file/` URLs, and returning early on
     // _localSessionMode left it with no defense except a 401 and a retry.
     _armCurrentFileRemint();
-    if (_playbackSessionId == null || _localSessionMode) {
-      // No server session to move onto - the re-sign above is the whole
-      // defense. A downloaded source never reaches here: its URLs carry no
-      // token, so the early return above already stopped it.
-      return;
-    }
     if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
       Future<void>.delayed(const Duration(seconds: 3), _maybeRefreshUpcomingTokens);
       return;
@@ -10862,7 +11262,7 @@ class AudioPlayerService extends ChangeNotifier {
   }
 
   void _maybeRefreshUpcomingTokens() {
-    if (_api == null || _playbackSessionId == null) return;
+    if (_api == null) return;
     if (_isLoadingNewItem || _retryInProgress || _cacheBypassReloadInFlight) {
       return;
     }
@@ -10878,7 +11278,12 @@ class AudioPlayerService extends ChangeNotifier {
   /// range request 401s, and ExoPlayer answers a failed file by moving on to
   /// the next one - the "it played the next episode for a second" report.
   Future<bool> _remintCurrentFile({double? at, bool resumeAfter = true}) async {
-    if (!_currentFileNeedsRemint || _remintInFlight) return false;
+    if (!_currentFileNeedsRemint ||
+        _remintInFlight ||
+        _upcomingTokensRefreshing ||
+        _queueAppendInFlight) {
+      return false;
+    }
     if (_remintGeneration != _playbackGeneration) {
       _currentFileNeedsRemint = false;
       return false;
@@ -10903,10 +11308,23 @@ class AudioPlayerService extends ChangeNotifier {
     if (_activeStreamUrls.isEmpty || _trackStartOffsets.length < 2) return false;
 
     final target = at ?? position.inMilliseconds / 1000.0;
-    final idx = _trackIndexForAbsolute(target);
-    final localPos = Duration(
-      milliseconds: ((target - _trackStartOffsets[idx]) * 1000).round(),
-    );
+    int idx;
+    Duration localPos;
+    final mapped = _resolveDisplayPosition(target);
+    final mappedSource = mapped == null
+        ? null
+        : _timelineMap!.sourceTrackForMapped(mapped.mappedIndex);
+    if (mapped != null && mappedSource != null) {
+      idx = mappedSource;
+      localPos = Duration(milliseconds: (mapped.localOffset * 1000).round());
+    } else if (_timelineMap != null) {
+      return false;
+    } else {
+      idx = _trackIndexForAbsolute(target);
+      localPos = Duration(
+        milliseconds: ((target - _trackStartOffsets[idx]) * 1000).round(),
+      );
+    }
     final wasPlaying = player.playing;
 
     _remintInFlight = true;
@@ -10915,15 +11333,25 @@ class AudioPlayerService extends ChangeNotifier {
       final headers = api.playbackSessionHeaders;
       final urls = <String>[];
       final children = <AudioSource>[];
-      for (final url in _activeStreamUrls) {
+      final tracks = _lastSourceTracks;
+      final inoPattern = RegExp(r'/file/([^/?#]+)');
+      for (var i = 0; i < _activeStreamUrls.length; i++) {
+        final url = _activeStreamUrls[i];
         final signed = url.contains('token=')
             ? api.buildTrackUrl(url, preferPublicSession: false)
             : url;
         urls.add(signed);
+        final track = tracks != null && i < tracks.length ? tracks[i] : null;
+        String? ino;
+        if (track is Map) {
+          final content = track['contentUrl'] as String? ?? '';
+          ino = inoPattern.firstMatch(content)?.group(1);
+        }
+        ino ??= inoPattern.firstMatch(url)?.group(1);
         children.add(
           AudioSource.uri(
             Uri.parse(signed),
-            headers: _withCacheKey(headers, itemId, signed),
+            headers: _withCacheKey(headers, itemId, signed, ino: ino),
             options: mp3ExtractorOptions(),
           ),
         );
@@ -10947,6 +11375,7 @@ class AudioPlayerService extends ChangeNotifier {
       _activeConcatSource = source;
       _currentBookTrackCount = children.length;
       _activeStreamUrls = urls;
+      _activeSourceTokened = urls.any((u) => u.contains('token='));
       _currentFileNeedsRemint = false;
       _subscribeTrackIndex();
       if (resumeAfter && wasPlaying) unawaited(player.play());
@@ -11026,7 +11455,13 @@ class AudioPlayerService extends ChangeNotifier {
   Future<bool> _refreshUpcomingTokensInPlace(ApiService api) async {
     final source = _activeConcatSource;
     if (source is! ConcatenatingAudioSource) return false;
-    final idx = _currentTrackIndex;
+    var idx = _currentTrackIndex;
+    final liveIdx = _player?.currentIndex;
+    if (liveIdx != null &&
+        liveIdx >= 0 &&
+        liveIdx < source.children.length) {
+      idx = liveIdx;
+    }
     final childCount = source.children.length;
     if (idx < 0 ||
         idx + 1 >= childCount ||
@@ -11035,7 +11470,19 @@ class AudioPlayerService extends ChangeNotifier {
     }
     final audioHeaders = api.playbackSessionHeaders;
     final newUrls = List<String>.from(_activeStreamUrls);
-    final newSources = <AudioSource>[];
+    final tracks = _lastSourceTracks;
+    final replacements = <int, AudioSource>{};
+    String? inoForChild(int i, String url) {
+      final track = tracks != null && i < tracks.length ? tracks[i] : null;
+      if (track is Map) {
+        final content = track['contentUrl'] as String? ?? '';
+        final fromContent =
+            RegExp(r'/file/([^/?#]+)').firstMatch(content)?.group(1);
+        if (fromContent != null && fromContent.isNotEmpty) return fromContent;
+      }
+      return RegExp(r'/file/([^/?#]+)').firstMatch(url)?.group(1);
+    }
+
     for (var i = idx + 1; i < childCount; i++) {
       final current = _activeStreamUrls[i];
       if (!current.contains('token=')) continue; // already token-free
@@ -11044,28 +11491,62 @@ class AudioPlayerService extends ChangeNotifier {
       final rebaked = api.buildTrackUrl(current, preferPublicSession: false);
       if (rebaked == current) continue;
       newUrls[i] = rebaked;
-      newSources.add(
-        AudioSource.uri(
-          Uri.parse(rebaked),
-          headers: _withCacheKey(audioHeaders, _currentItemId, rebaked),
-          options: mp3ExtractorOptions(),
+      replacements[i] = AudioSource.uri(
+        Uri.parse(rebaked),
+        headers: _withCacheKey(
+          audioHeaders,
+          _currentItemId,
+          rebaked,
+          ino: inoForChild(i, current),
         ),
+        options: mp3ExtractorOptions(),
       );
     }
-    if (newSources.isEmpty) return true; // nothing ahead needed re-minting
+    if (replacements.isEmpty) return true; // nothing ahead needed re-minting
     try {
-      // Insert first, remove the stale tail second. If the insert fails the
-      // engine simply keeps the old URLs (a 401 there is covered by the
-      // stream-retry path); the reverse order would leave the book with no
-      // next chapter at the boundary if the insert then failed.
-      await source.insertAll(idx + 1, newSources);
-      await source.removeRange(
-        idx + 1 + newSources.length,
-        childCount + newSources.length,
-      );
+      if (replacements.length <= 4) {
+        // A mixed queue (tokenless public-session children plus a few
+        // tokenized tracks inserted by the timeline tail sync) must keep the
+        // tokenless children in place. Replacing the whole tail with only the
+        // tokenized subset shifted/dropped children; swap each changed child
+        // individually, from the back so earlier indexes stay stable.
+        final indices = replacements.keys.toList()
+          ..sort((a, b) => b.compareTo(a));
+        for (final i in indices) {
+          await source.insertAll(i, [replacements[i]!]);
+          await source.removeAt(i + 1);
+        }
+      } else {
+        // Rebuild every child after the current one so the tail length/order
+        // matches exactly; tokenless children keep their existing URL.
+        final newSources = <AudioSource>[];
+        for (var i = idx + 1; i < childCount; i++) {
+          final replaced = replacements[i];
+          if (replaced != null) {
+            newSources.add(replaced);
+          } else {
+            final url = newUrls[i];
+            newSources.add(
+              AudioSource.uri(
+                Uri.parse(url),
+                headers: _withCacheKey(
+                  audioHeaders,
+                  _currentItemId,
+                  url,
+                  ino: inoForChild(i, url),
+                ),
+                options: mp3ExtractorOptions(),
+              ),
+            );
+          }
+        }
+        await source.insertAll(idx + 1, newSources);
+        await source.removeRange(
+          idx + 1 + newSources.length,
+          childCount + newSources.length,
+        );
+      }
     } catch (e) {
-      // Keep the URL bookkeeping honest: leave _activeStreamUrls untouched so
-      // a later rotation or retry sees what the engine actually plays.
       debugPrint('[StreamUpgrade] In-place token refresh failed: $e');
       return false;
     }
@@ -11081,9 +11562,11 @@ class AudioPlayerService extends ChangeNotifier {
       return false;
     }
     _activeStreamUrls = newUrls;
+    _activeSourceTokened =
+        newUrls.any((u) => u.contains('token='));
     debugPrint(
-      '[StreamUpgrade] In-place token refresh: ${newSources.length} '
-      'upcoming children from track ${idx + 1} (same file URLs)',
+      '[StreamUpgrade] In-place token refresh: ${replacements.length} '
+      'upcoming child(ren) from track ${idx + 1} (same file URLs)',
     );
     return true;
   }
@@ -11092,11 +11575,23 @@ class AudioPlayerService extends ChangeNotifier {
   /// place. Only the fallback sources need this: a credential-free source has
   /// no token to rotate, so nothing here runs for it.
   Future<void> _refreshUpcomingTokens() async {
-    if (_upcomingTokensRefreshing) return;
+    if (_upcomingTokensRefreshing ||
+        _queueAppendInFlight ||
+        _remintInFlight) {
+      if (!_upcomingTokensRetryScheduled) {
+        _upcomingTokensRetryScheduled = true;
+        Future<void>.delayed(const Duration(seconds: 2), () {
+          _upcomingTokensRetryScheduled = false;
+          _maybeRefreshUpcomingTokens();
+        });
+      }
+      return;
+    }
     final api = _api;
-    final sessionId = _playbackSessionId;
-    if (api == null || sessionId == null || _player == null) return;
-    if (_activeStreamUrls.isEmpty || _localSessionMode || _isLoadingNewItem) {
+    if (api == null || _player == null) return;
+    if (_activeStreamUrls.isEmpty ||
+        !_sourceIsNetwork ||
+        _isLoadingNewItem) {
       return;
     }
     if (_isOfflineMode || _knownOffline || _manualOffline) return;
@@ -12070,18 +12565,31 @@ class AudioPlayerService extends ChangeNotifier {
       return false;
     }
     if (_trackStartOffsets.length <= 1) return false;
+    final map = _timelineMap;
+    if (map != null) {
+      final lastSource = _trackStartOffsets.length - 2;
+      final mappedStart = map.displayStartForSource(lastSource);
+      if (mappedStart == null) return false;
+      final reachableEnd =
+          mappedStart + ((lastSource < _trackDurations.length)
+              ? _trackDurations[lastSource]
+              : 0.0);
+      return reachableEnd + 30.0 < chaptersEnd;
+    }
     return _trackStartOffsets.last + 30.0 < chaptersEnd;
   }
 
   // ─── Chapter-track alignment (advanced setting) ─────────────────────────
 
-  /// Per-item cooldown for the alignment, so a book the server refuses to
-  /// fix doesn't get retried on every single playback start.
-  static final Map<String, DateTime> _alignAttemptAt = {};
+  /// Items with an alignment POST currently in flight.
+  static final Set<String> _alignInFlight = {};
 
-  /// The session tracks the current timeline was built from — the alignment
-  /// rebuilds chapters from them (durations AND titles), so the written
-  /// chapters are consistent with what the player is actually playing.
+  /// File-set signature last rebuilt successfully per item, so duplicate
+  /// watcher/socket echoes for the same files do not POST again.
+  static final Map<String, String> _alignedFileSignatures = {};
+
+  /// The session tracks the current timeline was built from — used to check
+  /// whether a watcher-driven update belongs to the same source timeline.
   List<dynamic>? _lastSourceTracks;
 
   /// When the current source's track list was taken from the server (see
@@ -12089,151 +12597,1041 @@ class AudioPlayerService extends ChangeNotifier {
   /// refreshing a session id never makes stale tracks look new.
   int? _activeTracksSavedAt;
 
-  /// Audiobookshelf updates the audio tracks when files change on disk but
-  /// does NOT rebuild the chapters: a deleted episode file leaves its chapter
-  /// entry behind, and playback shows the removed episode's title over the
-  /// NEXT episode's audio. When the advanced toggle is on, a playback start
-  /// whose chapter count differs from the track count rebuilds the chapters
-  /// "one per track" from the in-memory session tracks (title = track title,
-  /// start / end = the timeline's own durations) and PATCHes them back to the
-  /// server via the same manual-edit endpoint the ABS web UI uses, then
-  /// adopts the fixed list live. Detection is free (both lists are in
-  /// memory); the common case needs NO fetch at all — a single GET for the
-  /// disk filenames happens only when some track titles are missing, and a
-  /// POST only when the count mismatch is being fixed. One POST per fix:
-  /// after it lands, the next playback start's detection passes and nothing
-  /// more is written.
-  /// Public entry for the alignment — called after a successful playback
-  /// start AND when a server item_updated lands for the currently playing
-  /// book (the track change reaches an active listener immediately instead
-  /// of waiting for the next playback start).
-  Future<void> alignChaptersWithTracksIfStale() async {
-    try {
-      if (!(await PlayerSettings.getAlignChaptersTracks())) return;
-      final api = _api;
-      if (api == null || _offline) return;
-      // Books only: a podcast episode's chapters live inside its own file and
-      // its library item's audioFiles cover every episode — rebuilding there
-      // would flatten the show into one chapter per EPISODE.
-      if (_currentItemId == null || _currentEpisodeId != null) return;
-      // A PARTIAL local play's timeline ends at the last downloaded file, not
-      // the book — the span check below would read the missing tail as stale
-      // chapters and flatten them.
-      if (_isPartialLocalPlay) return;
-      final trackCount = _trackDurations.length;
-      if (trackCount <= 0 || _chapters.isEmpty) return;
-      // A single whole-file book can never be rebuilt meaningfully: "one
-      // chapter per track" would collapse to a single chapter, and its
-      // embedded/auto-detected chapters are time MARKERS on that file, not
-      // file boundaries. Never touch them here (the chapter editor is the
-      // right tool for a replaced single file).
-      if (trackCount == 1) return;
-      if (_chapters.length == trackCount) return; // already aligned
-      // A count mismatch alone is NOT proof of staleness: embedded chapters
-      // legitimately sit on the current timeline, and their last end can sit
-      // BEFORE it (trailing silence trimmed, credits gap). The DIRECTIONS
-      // differ, though:
-      //  - a span poking PAST the audio's end is almost certainly a stale
-      //    leftover — chapters pointing into files that no longer exist.
-      //    Chapter markers are frame-accurate, so a few seconds of overshoot
-      //    already means staleness (a deleted 10s intro file is caught);
-      //  - a span ending early is ambiguous with hand-tuned chapters, so that
-      //    direction keeps a wide tolerance (only a missing episode file —
-      //    minutes of uncovered audio — counts as stale).
-      final timelineEnd =
-          _trackStartOffsets.isNotEmpty ? _trackStartOffsets.last : 0.0;
-      final existingLastEnd =
-          (_chapters.last['end'] as num?)?.toDouble() ?? timelineEnd;
-      final stale = existingLastEnd - timelineEnd > 5.0 ||
-          timelineEnd - existingLastEnd > 30.0;
-      if (!stale) {
-        return; // chapters live on the current timeline — leave them alone
+  /// Active inode mapping from the loaded source queue to a newer server
+  /// timeline; null when the source and server item match.
+  _InodeTimelineMap? _timelineMap;
+
+  /// Latest item payload behind [_timelineMap], used to rebuild the source if
+  /// a seek targets a track that only exists after the server change.
+  Map<String, dynamic>? _timelineItem;
+  bool _queueAppendInFlight = false;
+  String? _gapPrefetchKey;
+  int? _pendingRemovedSkipFrom;
+  int _seekIntentGeneration = 0;
+  bool _muteIndexStream = false;
+  bool _tailSyncRetryScheduled = false;
+
+  void _clearTimelineMap() {
+    _timelineMap = null;
+    _timelineItem = null;
+    _gapPrefetchKey = null;
+    _pendingRemovedSkipFrom = null;
+  }
+
+  Map<String, dynamic> _mergeItemChapters(
+    Map<String, dynamic> item,
+    List<dynamic> chapters,
+  ) {
+    final media = item['media'];
+    if (media is! Map) return item;
+    return {
+      ...item,
+      'media': {
+        ...Map<String, dynamic>.from(media),
+        'chapters': List<dynamic>.from(chapters),
+      },
+    };
+  }
+
+  /// Apply a fresh server chapter list to the live player. Exact source match
+  /// adopts directly; when the server file set changed, match tracks by inode
+  /// and map the display timeline while the old audio queue keeps playing.
+  bool _applyLiveChaptersUpdate(
+    Map<String, dynamic> item,
+    List<dynamic> chapters,
+  ) {
+    final raw = List<dynamic>.from(chapters);
+    if (_sourceTracksMatchItem(item)) {
+      final map = _timelineMap;
+      final hadMap = map != null;
+      if (map != null) {
+        // The live queue now equals the server file list. Before dropping the
+        // display map, make the raw queue offsets authoritative on the new
+        // timeline: _seekInsertedMappedTrack inserts a restored file before
+        // the current child and only shifted the old raw offsets along with
+        // it, so clearing the map without reconciling would leave every
+        // shifted child's offset off by the inserted file's duration (frozen
+        // position latch, card progress stuck at 0).
+        _adoptMappedOffsetsAsRaw(map);
+        _clearTimelineMap();
+        final media = item['media'];
+        final dur = media is Map
+            ? (media['duration'] as num?)?.toDouble() ?? 0
+            : 0.0;
+        if (dur > 0) {
+          _totalDuration = dur;
+          _metaDuration = dur;
+        }
       }
-      final itemId = _currentItemId!;
-      final now = DateTime.now();
-      final last = _alignAttemptAt[itemId];
-      if (last != null && now.difference(last) < const Duration(minutes: 30)) {
+      final changed = adoptServerChapters(raw);
+      if (hadMap) {
+        _chapterBoundsCache = null;
+        final posSec = position.inMilliseconds / 1000.0;
+        _lastKnownPositionSec = posSec;
+        _initChapterInfo(posSec);
+        _handler?.updateChaptersQueue(_chapters);
+        if (_handler != null && _currentItemId != null) {
+          _repushNotifiedMediaItem(positionSec: posSec);
+          _handler?.refreshPlaybackState();
+        }
+        notifyListeners();
+        return true;
+      }
+      return changed;
+    }
+    if (ChapterLookup.equivalent(_chapters, raw)) return false;
+    final map = _buildInodeTimelineMap(item, raw);
+    if (map == null) return false;
+    _applyInodeTimelineMap(map, raw, item);
+    return true;
+  }
+
+  void _adoptMappedOffsetsAsRaw(_InodeTimelineMap map) {
+    if (map.sourceToNew.length != _activeStreamUrls.length) return;
+    if (map.sourceToNew.isEmpty) return;
+    final offsets = <double>[];
+    final durations = <double>[];
+    for (var i = 0; i < map.sourceToNew.length; i++) {
+      final k = map.sourceToNew[i];
+      if (k == null ||
+          k < 0 ||
+          k >= map.starts.length ||
+          k >= map.durations.length) {
         return;
       }
-      if (_alignAttemptAt.length > 64) _alignAttemptAt.clear();
-      _alignAttemptAt[itemId] = now;
+      offsets.add(map.starts[k]);
+      durations.add(map.durations[k]);
+    }
+    _trackStartOffsets = [...offsets, map.totalDuration];
+    _trackDurations = durations;
+  }
 
-      // Build from the session tracks the timeline was built from. Durations
-      // come from [_trackDurations] (the SAME values that define the current
-      // timeline, so the written chapters can never disagree with playback).
-      final sourceTracks = _lastSourceTracks;
-      final titles = <String>[];
-      var titlesUsable = sourceTracks != null &&
-          sourceTracks.length == trackCount;
-      if (titlesUsable) {
-        for (final t in sourceTracks) {
-          final title =
-              ((t as Map<String, dynamic>)['title'] as String?)?.trim() ?? '';
-          if (title.isEmpty) {
-            titlesUsable = false;
-            break;
-          }
-          titles.add(title);
+  _InodeTimelineMap? _buildInodeTimelineMap(
+    Map<String, dynamic> item,
+    List<dynamic> chapters,
+  ) {
+    if (_currentItemId == null || _currentEpisodeId != null) return null;
+    if (_player == null || _isLoadingNewItem || _isPartialLocalPlay) return null;
+    final files = _sortedBookAudioFiles(item);
+    final sourceTracks = _lastSourceTracks;
+    if (files == null ||
+        files.length <= 1 ||
+        sourceTracks == null ||
+        sourceTracks.length <= 1 ||
+        _trackDurations.length != sourceTracks.length) {
+      return null;
+    }
+    final inoPattern = RegExp(r'/file/([^/?#]+)');
+    final sourceInos = <String?>[];
+    for (final t in sourceTracks) {
+      if (t is! Map) {
+        sourceInos.add(null);
+        continue;
+      }
+      final url = t['contentUrl'] as String? ?? '';
+      sourceInos.add(inoPattern.firstMatch(url)?.group(1));
+    }
+    final newByIno = <String, int>{};
+    for (var i = 0; i < files.length; i++) {
+      final ino = files[i]['ino']?.toString();
+      if (ino != null && ino.isNotEmpty) newByIno.putIfAbsent(ino, () => i);
+    }
+    if (newByIno.isEmpty) return null;
+    final sourceToNew =
+        List<int?>.filled(sourceTracks.length, null, growable: true);
+    var matched = 0;
+    for (var i = 0; i < sourceTracks.length; i++) {
+      final ino = sourceInos[i];
+      if (ino == null || ino.isEmpty) continue;
+      final ni = newByIno[ino];
+      if (ni != null) {
+        sourceToNew[i] = ni;
+        matched++;
+      }
+    }
+    if (matched == 0) return null;
+    final cur = (_player?.currentIndex ?? _currentTrackIndex)
+        .clamp(0, sourceTracks.length - 1);
+    final curNew = sourceToNew[cur];
+    if (curNew == null) {
+      debugPrint(
+        '[TimelineMap] current source track $cur is missing from the new '
+        'server files - deferring mapping to the next start',
+      );
+      return null;
+    }
+    final starts = <double>[];
+    final durations = <double>[];
+    double cursor = 0;
+    for (final f in files) {
+      final dur = (f['duration'] as num?)?.toDouble() ?? 0;
+      if (dur <= 0) return null;
+      starts.add(cursor);
+      durations.add(dur);
+      cursor += dur;
+    }
+    final oldCurDur = _trackDurations[cur];
+    final newCurDur = durations[curNew];
+    if (oldCurDur > 0 && (oldCurDur - newCurDur).abs() > 2.0) {
+      debugPrint(
+        '[TimelineMap] current file duration changed '
+        '(${oldCurDur.toStringAsFixed(1)}s -> '
+        '${newCurDur.toStringAsFixed(1)}s) - deferring mapping',
+      );
+      return null;
+    }
+    final newToSource = List<int?>.filled(files.length, null);
+    for (var i = 0; i < sourceTracks.length; i++) {
+      final ni = sourceToNew[i];
+      if (ni != null) newToSource[ni] = i;
+    }
+    // New/replaced server tracks have no old queue child. Android's active
+    // tail sync inserts them after the current child, and a mapped seek to a
+    // new track before the current one restarts from the fresh source, so the
+    // mapping does not need to reject them once the current file itself still
+    // maps to the server.
+    final addedNew = newToSource.where((source) => source == null).length;
+    if (addedNew > 0) {
+      debugPrint(
+        '[TimelineMap] $addedNew new/replaced server track(s) - active '
+        'queue tail sync will supply them',
+      );
+    }
+    final sourceStart =
+        List<double?>.filled(sourceTracks.length, null, growable: true);
+    for (var i = 0; i < sourceTracks.length; i++) {
+      final ni = sourceToNew[i];
+      if (ni != null) sourceStart[i] = starts[ni];
+    }
+    return _InodeTimelineMap(
+      starts: starts,
+      durations: durations,
+      chapterOffsets: [...starts, cursor],
+      newToQueue: newToSource,
+      sourceToNew: sourceToNew,
+      sourceStart: sourceStart,
+      queueDurations: List<double>.of(_trackDurations),
+      totalDuration: cursor,
+    );
+  }
+
+  void _applyInodeTimelineMap(
+    _InodeTimelineMap map,
+    List<dynamic> chapters,
+    Map<String, dynamic> item,
+  ) {
+    _timelineMap = map;
+    _timelineItem = _mergeItemChapters(item, chapters);
+    // Position saving now uses the mapped new timeline, so the old-timeline
+    // remap source must not be applied a second time on the next start.
+    if (_currentItemId != null) {
+      unawaited(_clearWatcherRemapSource(_currentItemId!));
+    }
+    _chapters = List<dynamic>.from(chapters);
+    _totalDuration = map.totalDuration;
+    _metaDuration = map.totalDuration;
+    _lastNotifiedChapterIndex = -1;
+    _lastTrackPositions.clear();
+    _pendingTrackAdvanceRefresh = true;
+    _chapterBoundsCache = null;
+    _lastSeekTargetSeconds = null;
+    _lastSeekTime = null;
+    _skipDeferLoggedChapterIdx = null;
+    final liveIdx = _player?.currentIndex;
+    if (liveIdx != null &&
+        liveIdx >= 0 &&
+        liveIdx < _trackStartOffsets.length - 1) {
+      _currentTrackIndex = liveIdx;
+    }
+    final posSec = position.inMilliseconds / 1000.0;
+    _lastKnownPositionSec = posSec;
+    if (_pausedAtS != null) _pausedAtS = posSec;
+    if (_resumeAnchorS != null) _resumeAnchorS = posSec;
+    // Persist the translated new-timeline position right away so a process
+    // kill before the next 5s tick cannot restore the old absolute offset.
+    unawaited(
+      _saveProgressLocal(Duration(milliseconds: (posSec * 1000).round())),
+    );
+    _initChapterInfo(posSec);
+    _handler?.updateChaptersQueue(_chapters);
+    final mappedIdx = map.mappedTrackForSource(_currentTrackIndex);
+    debugPrint(
+      '[TimelineMap] item=$_currentItemId mapped ${_trackDurations.length} '
+      'source tracks -> ${map.durations.length} server tracks '
+      '(track=$_currentTrackIndex->$mappedIdx, '
+      'pos=${posSec.toStringAsFixed(1)}s '
+      'total=${map.totalDuration.toStringAsFixed(1)}s)',
+    );
+    if (_handler != null && _currentItemId != null) {
+      _repushNotifiedMediaItem(positionSec: posSec);
+      _handler?.refreshPlaybackState();
+    }
+    _gapPrefetchKey = null;
+    if (Platform.isAndroid && _timelineItem != null) {
+      unawaited(_syncActiveQueueTailToMapping(map, _timelineItem!));
+    } else {
+      _maybePrefetchNextMappedQueueTrack();
+    }
+    notifyListeners();
+  }
+
+  /// Android: keep the active concatenating queue's tail matching the current
+  /// mapped timeline. Removed old tracks after the playing one are cut out and
+  /// appended server tracks are added here (before reaching them), so the
+  /// engine advances naturally with contiguous child indexes instead of
+  /// hitting a removed child and needing a seek from the index listener.
+  void _scheduleTailSyncRetry() {
+    if (_tailSyncRetryScheduled) return;
+    _tailSyncRetryScheduled = true;
+    Future<void>.delayed(const Duration(milliseconds: 250), () {
+      _tailSyncRetryScheduled = false;
+      final map = _timelineMap;
+      final item = _timelineItem;
+      if (!Platform.isAndroid || map == null || item == null) return;
+      _maybePrefetchNextMappedQueueTrack();
+      unawaited(_syncActiveQueueTailToMapping(map, item));
+    });
+  }
+
+  Future<void> _syncActiveQueueTailToMapping(
+    _InodeTimelineMap map,
+    Map<String, dynamic> item,
+  ) async {
+    if (!Platform.isAndroid) return;
+    if (!identical(_timelineMap, map)) return;
+    if (_queueAppendInFlight || _upcomingTokensRefreshing) {
+      _scheduleTailSyncRetry();
+      _maybePrefetchNextMappedQueueTrack();
+      return;
+    }
+    final api = _api;
+    final itemId = _currentItemId;
+    final concat = _activeConcatSource;
+    if (api == null || itemId == null || concat == null) return;
+    if (_isLoadingNewItem ||
+        _isPartialLocalPlay ||
+        _preloadedNextBook != null ||
+        _currentBookTrackCount != concat.children.length ||
+        concat.children.length != _activeStreamUrls.length) {
+      _maybePrefetchNextMappedQueueTrack();
+      return;
+    }
+    final files = _sortedBookAudioFiles(item);
+    final tracks = _lastSourceTracks;
+    if (files == null || tracks == null) return;
+    final cur = _currentTrackIndex;
+    if (cur < 0 || cur >= concat.children.length) return;
+    final curNew = map.mappedTrackForSource(cur);
+    if (curNew == null || curNew >= files.length) return;
+
+    final baseChild = cur + 1;
+    var alreadySynced = concat.children.length - baseChild ==
+        files.length - 1 - curNew;
+    if (alreadySynced) {
+      for (var k = curNew + 1; k < files.length; k++) {
+        final childIdx = baseChild + (k - curNew - 1);
+        if (map.mappedTrackForSource(childIdx) != k) {
+          alreadySynced = false;
+          break;
         }
       }
-      var built = <Map<String, dynamic>>[];
-      if (titlesUsable) {
-        double cursor = 0;
-        for (var i = 0; i < trackCount; i++) {
-          final dur = _trackDurations[i];
-          built.add({
-            'title': titles[i],
-            'start': double.parse(cursor.toStringAsFixed(3)),
-            'end': double.parse((cursor + dur).toStringAsFixed(3)),
-          });
-          cursor += dur;
-        }
+    }
+    if (alreadySynced) {
+      _maybePrefetchNextMappedQueueTrack();
+      return;
+    }
+    final recoveryPos = position.inMilliseconds / 1000.0;
+
+    final replacement = <AudioSource>[];
+    final urls = <String>[];
+    final trackMaps = <Map<String, dynamic>>[];
+    final durations = <double>[];
+    final headers = api.playbackSessionHeaders;
+    for (var k = curNew + 1; k < files.length; k++) {
+      final oldSource = map.sourceTrackForMapped(k);
+      if (oldSource != null &&
+          oldSource >= 0 &&
+          oldSource < _activeStreamUrls.length &&
+          oldSource < tracks.length &&
+          tracks[oldSource] is Map &&
+          _activeStreamUrls[oldSource].isNotEmpty) {
+        final oldTrack =
+            Map<String, dynamic>.from(tracks[oldSource] as Map);
+        final url = _activeStreamUrls[oldSource];
+        final contentUrl = oldTrack['contentUrl'] as String? ?? '';
+        final ino =
+            RegExp(r'/file/([^/?#]+)').firstMatch(contentUrl)?.group(1);
+        replacement.add(
+          AudioSource.uri(
+            Uri.parse(url),
+            headers: _withCacheKey(headers, itemId, url, ino: ino),
+            options: mp3ExtractorOptions(),
+          ),
+        );
+        urls.add(url);
+        trackMaps.add(oldTrack);
+        durations.add(map.durations[k]);
       } else {
-        // Track titles missing (some sessions omit them): fall back to ONE
-        // light GET for the disk filenames. The file count must still match
-        // the session tracks — a scan mid-flight would produce a chapter list
-        // for a file set the player is not even playing.
-        final item = await api.getLibraryItemLite(itemId);
-        final media = item?['media'];
-        if (media is! Map<String, dynamic>) return;
-        final files = media['audioFiles'];
-        if (files is! List || files.isEmpty) return;
-        double cursor = 0;
-        var order = 0;
-        for (final f in files) {
-          if (f is! Map<String, dynamic>) continue;
-          order++;
-          final meta = (f['metadata'] as Map<String, dynamic>? ?? {});
-          final name = ((meta['filename'] ?? meta['path'] ?? '') as String);
-          final stem = name.contains('.')
-              ? name.substring(0, name.lastIndexOf('.'))
-              : name;
-          final dur = (f['duration'] as num?)?.toDouble() ?? 0;
-          built.add({
-            'title': stem.trim().isEmpty ? 'Chapter $order' : stem.trim(),
-            'start': double.parse(cursor.toStringAsFixed(3)),
-            'end': double.parse((cursor + dur).toStringAsFixed(3)),
-          });
-          cursor += dur;
-        }
-        if (built.length != trackCount) {
+        final file = files[k];
+        final ino = file['ino']?.toString() ?? '';
+        if (ino.isEmpty) {
           debugPrint(
-            '[AlignChapters] $itemId: audioFiles ${built.length} != session '
-            'tracks $trackCount - server scan still settling, skipping',
+            '[TimelineMap] queue sync skipped: track $k has no ino',
           );
           return;
         }
+        final contentUrl = '/api/items/$itemId/file/$ino';
+        final url = api.buildTrackUrl(contentUrl, preferPublicSession: false);
+        replacement.add(
+          AudioSource.uri(
+            Uri.parse(url),
+            headers: _withCacheKey(headers, itemId, url, ino: ino),
+            options: mp3ExtractorOptions(),
+          ),
+        );
+        urls.add(url);
+        trackMaps.add({
+          'contentUrl': contentUrl,
+          'index': 0,
+          'duration': map.durations[k],
+          'title': _audioFileChapterTitle(file, k),
+        });
+        durations.add(map.durations[k]);
       }
-      final ok = await api.updateItemChapters(itemId, built);
-      if (!ok) return;
-      debugPrint(
-        '[AlignChapters] $itemId: rebuilt ${built.length} chapters (had '
-        '${_chapters.length}) - POSTed to the server and adopted live',
-      );
-      adoptServerChapters(built);
-    } catch (e) {
-      debugPrint('[AlignChapters] failed: $e');
     }
+
+    _queueAppendInFlight = true;
+    try {
+      final oldChildCount = concat.children.length;
+      final oldTail = oldChildCount - baseChild;
+      if (replacement.isNotEmpty) {
+        try {
+          await concat.insertAll(baseChild, replacement);
+          await concat.removeRange(
+            baseChild + replacement.length,
+            oldChildCount + replacement.length,
+          );
+        } catch (e) {
+          debugPrint('[TimelineMap] live queue tail sync failed: $e');
+          return;
+        }
+      } else if (baseChild < oldChildCount) {
+        try {
+          await concat.removeRange(baseChild, oldChildCount);
+        } catch (e) {
+          debugPrint('[TimelineMap] live queue trim failed: $e');
+          return;
+        }
+      }
+      final expectedChildren = baseChild + replacement.length;
+      if (!identical(_timelineMap, map)) {
+        debugPrint(
+          '[TimelineMap] mapping replaced during queue sync - reloading '
+          'source at ${recoveryPos.toStringAsFixed(1)}s',
+        );
+        unawaited(_restartToMappedTimeline(recoveryPos));
+        return;
+      }
+      if (_currentItemId != itemId ||
+          _activeConcatSource != concat ||
+          concat.children.length != expectedChildren ||
+          _currentTrackIndex != cur) {
+        debugPrint(
+          '[TimelineMap] live queue tail sync abandoned after mutation '
+          '(children=${concat.children.length} expected=$expectedChildren)',
+        );
+        return;
+      }
+      // Keep all queue-indexed bookkeeping aligned with the rewritten tail.
+      map.sourceToNew.removeRange(baseChild, map.sourceToNew.length);
+      map.sourceStart.removeRange(baseChild, map.sourceStart.length);
+      map.queueDurations.removeRange(baseChild, map.queueDurations.length);
+      _activeStreamUrls.removeRange(baseChild, _activeStreamUrls.length);
+      tracks.removeRange(baseChild, tracks.length);
+      _trackDurations.removeRange(baseChild, _trackDurations.length);
+      if (_trackStartOffsets.length > baseChild) {
+        _trackStartOffsets.removeRange(baseChild, _trackStartOffsets.length);
+      }
+      for (var i = 0; i < replacement.length; i++) {
+        final k = curNew + 1 + i;
+        final childIdx = baseChild + i;
+        map.sourceToNew.add(k);
+        map.sourceStart.add(map.starts[k]);
+        map.queueDurations.add(durations[i]);
+        map.newToQueue[k] = childIdx;
+        _activeStreamUrls.add(urls[i]);
+        final trackMap = trackMaps[i]..['index'] = childIdx + 1;
+        tracks.add(trackMap);
+        _trackDurations.add(durations[i]);
+        _trackStartOffsets.add(map.starts[k]);
+      }
+      _trackStartOffsets.add(map.totalDuration);
+      _currentBookTrackCount = concat.children.length;
+      _activeSourceTokened =
+          _activeStreamUrls.any((u) => u.contains('token='));
+      _pendingTrackAdvanceRefresh = true;
+      _gapPrefetchKey = null;
+      debugPrint(
+        '[TimelineMap] live queue tail synced: source=$cur->new=$curNew, '
+        'tail $oldTail->${replacement.length} child(ren), '
+        'children=${concat.children.length}',
+      );
+      notifyListeners();
+      _maybePrefetchNextMappedQueueTrack();
+    } finally {
+      _queueAppendInFlight = false;
+    }
+  }
+
+  /// Prefetch the next valid queue child across a deleted-track gap so the
+  /// engine's skip after reaching the missing child lands on cached bytes.
+  void _maybePrefetchNextMappedQueueTrack() {
+    if (!Platform.isAndroid) return;
+    final map = _timelineMap;
+    final itemId = _currentItemId;
+    if (map == null ||
+        itemId == null ||
+        _api == null ||
+        _offline ||
+        _isOfflineMode ||
+        !_sourceIsNetwork) {
+      return;
+    }
+    final cur = _currentTrackIndex;
+    final queueLen = map.sourceToNew.length;
+    if (cur + 1 >= queueLen) return;
+    if (map.sourceToNew[cur + 1] != null) return;
+    var target = cur + 1;
+    while (target < queueLen && map.sourceToNew[target] == null) {
+      target++;
+    }
+    if (target >= queueLen) return;
+    final key = '$cur->$target';
+    if (_gapPrefetchKey == key) return;
+    final tracks = _lastSourceTracks;
+    if (tracks == null ||
+        target >= tracks.length ||
+        target >= _activeStreamUrls.length) {
+      return;
+    }
+    final t = tracks[target];
+    if (t is! Map) return;
+    final contentUrl = t['contentUrl'] as String? ?? '';
+    final ino = RegExp(r'/file/([^/?#]+)').firstMatch(contentUrl)?.group(1);
+    final url = _activeStreamUrls[target];
+    if (ino == null || ino.isEmpty || url.isEmpty) return;
+    _gapPrefetchKey = key;
+    final cacheKey = '$itemId|$ino';
+    debugPrint(
+      '[TimelineMap] prefetch next surviving track queue=$target '
+      '($key) key=$cacheKey',
+    );
+    unawaited(
+      AudioPlayer.prefetchToCache(
+        url: url,
+        headers: _activeStreamHeaders,
+        cacheKey: cacheKey,
+        bytes: 1024 * 1024,
+      ).catchError((Object e) {
+        debugPrint('[TimelineMap] prefetch failed: $e');
+      }),
+    );
+  }
+
+  int _displayTrackIndexForOffset(double sec) {
+    final starts = _timelineMap!.starts;
+    if (starts.isEmpty) return 0;
+    if (sec <= starts.first) return 0;
+    var lo = 0;
+    var hi = starts.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= sec) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  ({int mappedIndex, double localOffset})? _resolveDisplayPosition(
+    double sec, {
+    bool chapterJump = false,
+  }) {
+    final map = _timelineMap;
+    if (map == null) return null;
+    final clamped = sec.clamp(0.0, map.totalDuration).toDouble();
+    final idx = _displayTrackIndexForOffset(clamped);
+    var local = (clamped - map.starts[idx])
+        .clamp(0.0, map.durations[idx])
+        .toDouble();
+    if (chapterJump && local <= 1.0) local = 0.0;
+    return (mappedIndex: idx, localOffset: local);
+  }
+
+  int? _sourceTrackIndexForDisplayOffset(double sec) {
+    final map = _timelineMap;
+    if (map == null) return null;
+    final clamped = sec.clamp(0.0, map.totalDuration).toDouble();
+    final idx = _displayTrackIndexForOffset(clamped);
+    return map.sourceTrackForMapped(idx);
+  }
+
+  /// Android: seek to a mapped track that has no child in the active queue
+  /// yet (a restored/inserted file before the current one). Insert its source
+  /// at the current child's slot (before the current one, shifting it to the
+  /// next slot chronologically) and seek in place, instead of tearing down and
+  /// rebuilding the whole source/session for a ~0.7s idle/loading gap.
+  Future<bool> _seekInsertedMappedTrack(
+    _InodeTimelineMap map,
+    int mappedIndex,
+    double localOffset,
+    double displayTarget,
+  ) async {
+    if (!Platform.isAndroid ||
+        _queueAppendInFlight ||
+        _upcomingTokensRefreshing) {
+      return false;
+    }
+    final concat = _activeConcatSource;
+    final player = _player;
+    final api = _api;
+    final itemId = _currentItemId;
+    final item = _timelineItem;
+    if (concat == null ||
+        player == null ||
+        api == null ||
+        itemId == null ||
+        item == null) {
+      return false;
+    }
+    if (_isLoadingNewItem ||
+        _isPartialLocalPlay ||
+        _preloadedNextBook != null) {
+      return false;
+    }
+    final files = _sortedBookAudioFiles(item);
+    final tracks = _lastSourceTracks;
+    if (files == null ||
+        tracks == null ||
+        mappedIndex < 0 ||
+        mappedIndex >= files.length ||
+        map.sourceTrackForMapped(mappedIndex) != null) {
+      return false;
+    }
+    if (concat.children.length != _activeStreamUrls.length ||
+        concat.children.length != _currentBookTrackCount ||
+        concat.children.length != tracks.length ||
+        _trackDurations.length != tracks.length) {
+      return false;
+    }
+    final cur = _currentTrackIndex;
+    if (cur < 0 || cur >= concat.children.length) return false;
+    final curNew = map.mappedTrackForSource(cur);
+    // Only a restored/inserted track BEFORE the current one needs this path;
+    // tail tracks are handled by _syncActiveQueueTailToMapping.
+    if (curNew == null || mappedIndex >= curNew) return false;
+    final file = files[mappedIndex];
+    final ino = file['ino']?.toString() ?? '';
+    if (ino.isEmpty) return false;
+    final dur =
+        (file['duration'] as num?)?.toDouble() ?? map.durations[mappedIndex];
+    final p = cur;
+    final contentUrl = '/api/items/$itemId/file/$ino';
+    final url = api.buildTrackUrl(contentUrl, preferPublicSession: false);
+    final newSource = AudioSource.uri(
+      Uri.parse(url),
+      headers: _withCacheKey(
+        api.playbackSessionHeaders,
+        itemId,
+        url,
+        ino: ino,
+      ),
+      options: mp3ExtractorOptions(),
+    );
+    final trackMap = <String, dynamic>{
+      'contentUrl': contentUrl,
+      'index': p + 1,
+      'duration': dur,
+      'title': _audioFileChapterTitle(file, mappedIndex),
+    };
+    _queueAppendInFlight = true;
+    _muteIndexStream = true;
+    var inserted = false;
+    try {
+      await concat.insertAll(p, [newSource]);
+      inserted = true;
+      if (!identical(_timelineMap, map) ||
+          _currentItemId != itemId ||
+          _activeConcatSource != concat ||
+          _currentTrackIndex != cur ||
+          concat.children.length != _activeStreamUrls.length + 1) {
+        debugPrint(
+          '[TimelineMap] inserted-track seek abandoned after mutation',
+        );
+        try {
+          await concat.removeAt(p);
+        } catch (_) {}
+        return false;
+      }
+      // Shift old queue-indexed bookkeeping for children at/after the insert,
+      // then record the new child as the owner of [mappedIndex].
+      for (var i = 0; i < map.newToQueue.length; i++) {
+        final q = map.newToQueue[i];
+        if (q != null && q >= p) map.newToQueue[i] = q + 1;
+      }
+      map.newToQueue[mappedIndex] = p;
+      map.sourceToNew.insert(p, mappedIndex);
+      map.sourceStart.insert(p, map.starts[mappedIndex]);
+      map.queueDurations.insert(p, dur);
+      _activeStreamUrls.insert(p, url);
+      tracks.insert(p, trackMap);
+      _trackDurations.insert(p, dur);
+      if (p <= _trackStartOffsets.length) {
+        _trackStartOffsets.insert(p, map.starts[mappedIndex]);
+      } else {
+        _trackStartOffsets.add(map.starts[mappedIndex]);
+      }
+      _currentBookTrackCount = concat.children.length;
+      _activeSourceTokened =
+          _activeStreamUrls.any((u) => u.contains('token='));
+      _gapPrefetchKey = null;
+      _pendingTrackAdvanceRefresh = true;
+      if (_pausedAtS != null) {
+        _pausedAtS = displayTarget;
+        _resumeAnchorS = displayTarget;
+      }
+      _lastSeekTargetSeconds = displayTarget;
+      _lastSeekTime = DateTime.now();
+      debugPrint(
+        '[TimelineMap] Seek ${displayTarget.toStringAsFixed(1)}s -> '
+        'inserted mapped track $mappedIndex at queue child $p '
+        '(${localOffset.toStringAsFixed(1)}s)',
+      );
+      _currentTrackIndex = p;
+      await _seekEngine(
+        Duration(milliseconds: (localOffset * 1000).round()),
+        index: p,
+        generation: _seekIntentGeneration,
+      );
+      return true;
+    } catch (e) {
+      debugPrint('[TimelineMap] inserted-track queue sync failed: $e');
+      if (inserted) {
+        try {
+          await concat.removeAt(p);
+        } catch (_) {}
+      }
+      return false;
+    } finally {
+      _queueAppendInFlight = false;
+      _muteIndexStream = false;
+    }
+  }
+
+  Future<bool> _restartToMappedTimeline(double targetSec) async {
+    final api = _api;
+    final itemId = _currentItemId;
+    if (api == null || itemId == null) return false;
+    final item = _timelineItem;
+    final media = item?['media'];
+    final metadata = media is Map ? media['metadata'] : null;
+    final title = _currentTitle ??
+        (metadata is Map ? metadata['title']?.toString() : null) ??
+        '';
+    final author = _currentAuthor ??
+        (metadata is Map ? metadata['authorName']?.toString() : null) ??
+        '';
+    final chapters = List<dynamic>.from(_chapters);
+    debugPrint(
+      '[TimelineMap] target ${targetSec.toStringAsFixed(1)}s is outside the '
+      'loaded source queue - restarting source for $itemId',
+    );
+    await playItem(
+      api: api,
+      itemId: itemId,
+      title: title,
+      author: author,
+      coverUrl: _currentCoverUrl,
+      totalDuration: _totalDuration,
+      chapters: chapters,
+      startTime: targetSec,
+      forceStartTime: true,
+      libraryId: _currentLibraryId,
+      seriesId: _currentSeriesId,
+      fromUi: true,
+    );
+    return true;
+  }
+
+  double? _displayStartForSourceIndex(int sourceIndex) {
+    final map = _timelineMap;
+    if (map == null) return null;
+    return map.displayStartForSource(sourceIndex);
+  }
+
+  /// Audiobookshelf's folder watcher updates audio tracks when files change
+  /// on disk but does NOT rebuild chapters. This runs only for the item
+  /// carried by a `watcher-scan`-driven `item_updated` event, builds one
+  /// chapter per audio file from that fresh item payload (sorted by index,
+  /// times from the same file durations), and POSTs through the manual
+  /// chapter endpoint. No network fetches are needed; when the playing file
+  /// can be matched by inode the live player refreshes its chapter list/title
+  /// through a timeline map, otherwise it waits for the next start.
+  Future<void> alignChaptersFromWatcherItem(
+    Map<String, dynamic> item, {
+    ApiService? api,
+  }) async {
+    final itemId = item['id'] as String?;
+    if (itemId == null || itemId.isEmpty) return;
+    if (item['isMissing'] == true) return;
+    final mediaType = item['mediaType'];
+    if (mediaType is String &&
+        mediaType.isNotEmpty &&
+        mediaType != 'book') {
+      return;
+    }
+    if (!_alignInFlight.add(itemId)) return;
+    try {
+      if (!(await PlayerSettings.getAlignChaptersTracks())) return;
+      final effectiveApi = api ?? _api;
+      if (effectiveApi == null) return;
+      final files = _sortedBookAudioFiles(item);
+      if (files == null || files.length <= 1) return;
+      final signature = _audioFileSignature(files);
+      if (_alignedFileSignatures[itemId] == signature) return;
+      final built = _buildWatcherAlignedChapters(item, files);
+      if (built == null) return;
+      final media = item['media'];
+      final oldCount =
+          media is Map && media['chapters'] is List
+              ? (media['chapters'] as List).length
+              : 0;
+      final ok = await effectiveApi.updateItemChapters(itemId, built);
+      if (!ok) return;
+      if (_alignedFileSignatures.length > 128) {
+        _alignedFileSignatures.clear();
+      }
+      _alignedFileSignatures[itemId] = signature;
+      final oldChaptersRaw =
+          media is Map ? media['chapters'] : null;
+      if (oldChaptersRaw is List &&
+          oldChaptersRaw.isNotEmpty &&
+          oldChaptersRaw.length != built.length) {
+        await _saveWatcherRemapSource(itemId, oldChaptersRaw, signature);
+      }
+      debugPrint(
+        '[AlignChapters] watcher-scan $itemId: rebuilt ${built.length} '
+        'chapters (had $oldCount) - cached for next start',
+      );
+      if (_currentItemId == itemId && _currentEpisodeId == null) {
+        final merged = _mergeItemChapters(item, built);
+        final applied = _applyLiveChaptersUpdate(merged, built);
+        if (!applied && !ChapterLookup.equivalent(_chapters, built)) {
+          debugPrint(
+            '[AlignChapters] $itemId: current playback source cannot be '
+            'mapped to the new tracks - chapters apply on the next start',
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[AlignChapters] watcher-scan $itemId failed: $e');
+    } finally {
+      _alignInFlight.remove(itemId);
+    }
+  }
+
+  List<Map<String, dynamic>>? _sortedBookAudioFiles(
+    Map<String, dynamic> item,
+  ) {
+    final media = item['media'];
+    if (media is! Map) return null;
+    final raw = media['audioFiles'];
+    if (raw is! List || raw.isEmpty) return null;
+    final indexed = <({int index, int order, Map<String, dynamic> file})>[];
+    for (var i = 0; i < raw.length; i++) {
+      final entry = raw[i];
+      if (entry is! Map) continue;
+      final file = Map<String, dynamic>.from(entry);
+      final index = (file['index'] as num?)?.toInt() ?? i + 1;
+      indexed.add((index: index, order: i, file: file));
+    }
+    if (indexed.isEmpty) return null;
+    indexed.sort((a, b) {
+      final byIndex = a.index.compareTo(b.index);
+      return byIndex != 0 ? byIndex : a.order.compareTo(b.order);
+    });
+    return [for (final entry in indexed) entry.file];
+  }
+
+  String _audioFileChapterTitle(Map<String, dynamic> file, int order) {
+    final direct = (file['title'] as String? ?? '').trim();
+    if (direct.isNotEmpty) return direct;
+    final meta = file['metadata'];
+    if (meta is Map) {
+      final rawName =
+          (meta['filename'] ?? meta['path'] ?? '').toString().trim();
+      if (rawName.isNotEmpty) {
+        final normalized = rawName.replaceAll('\\', '/');
+        final slash = normalized.lastIndexOf('/');
+        final base =
+            slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        final dot = base.lastIndexOf('.');
+        final stem = dot > 0 ? base.substring(0, dot) : base;
+        if (stem.trim().isNotEmpty) return stem.trim();
+      }
+    }
+    return 'Chapter ${order + 1}';
+  }
+
+  String _audioFileSignature(List<Map<String, dynamic>> files) {
+    final buf = StringBuffer();
+    for (final file in files) {
+      final ino = file['ino']?.toString() ?? '';
+      final dur = (file['duration'] as num?)?.toDouble() ?? 0;
+      buf
+        ..write(ino)
+        ..write(':')
+        ..write(dur.toStringAsFixed(3))
+        ..write(';');
+    }
+    return buf.toString();
+  }
+
+  List<Map<String, dynamic>>? _buildWatcherAlignedChapters(
+    Map<String, dynamic> item,
+    List<Map<String, dynamic>> files,
+  ) {
+    final media = item['media'];
+    if (media is! Map) return null;
+    final rawChapters = media['chapters'];
+    if (rawChapters is! List || rawChapters.isEmpty) return null;
+    final trackCount = files.length;
+    if (trackCount <= 1) return null;
+    // Same count: already aligned, or embedded chapters on the same timeline.
+    if (rawChapters.length == trackCount) return null;
+    final built = <Map<String, dynamic>>[];
+    double cursor = 0;
+    for (var i = 0; i < trackCount; i++) {
+      final dur = (files[i]['duration'] as num?)?.toDouble() ?? 0;
+      if (dur <= 0) return null;
+      built.add({
+        'title': _audioFileChapterTitle(files[i], i),
+        'start': double.parse(cursor.toStringAsFixed(3)),
+        'end': double.parse((cursor + dur).toStringAsFixed(3)),
+      });
+      cursor += dur;
+    }
+    final timelineEnd = double.parse(cursor.toStringAsFixed(3));
+    final existingLastEnd = _chaptersEndSeconds(rawChapters);
+    final stale = existingLastEnd - timelineEnd > 5.0 ||
+        timelineEnd - existingLastEnd > 30.0;
+    if (!stale) return null;
+    return built;
+  }
+
+  /// True when the live player's loaded track list is the same file set as
+  /// [item]. Decides whether fresh server chapters may be adopted into the
+  /// running session without mismatching its audio timeline.
+  bool _sourceTracksMatchItem(Map<String, dynamic> item) {
+    final files = _sortedBookAudioFiles(item);
+    if (files == null) return false;
+    final tracks = _lastSourceTracks;
+    if (tracks == null ||
+        tracks.length != files.length ||
+        _trackDurations.length != files.length) {
+      return false;
+    }
+    final inoPattern = RegExp(r'/file/([^/?#]+)');
+    for (var i = 0; i < files.length; i++) {
+      final fileDur = (files[i]['duration'] as num?)?.toDouble() ?? 0;
+      final trackDur = _trackDurations[i];
+      if (fileDur > 0 && trackDur > 0 && (fileDur - trackDur).abs() > 1.0) {
+        return false;
+      }
+      final fileIno = files[i]['ino']?.toString();
+      final track = tracks[i];
+      final url = track is Map ? (track['contentUrl'] as String? ?? '') : '';
+      final trackIno = inoPattern.firstMatch(url)?.group(1);
+      if (fileIno != null &&
+          fileIno.isNotEmpty &&
+          trackIno != null &&
+          trackIno.isNotEmpty &&
+          fileIno != trackIno) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  String _trackListSignature(List<dynamic> tracks) {
+    final inoPattern = RegExp(r'/file/([^/?#]+)');
+    final buf = StringBuffer();
+    for (final t in tracks) {
+      if (t is! Map) continue;
+      final url = t['contentUrl'] as String? ?? '';
+      final ino = inoPattern.firstMatch(url)?.group(1) ?? '';
+      final dur = (t['duration'] as num?)?.toDouble() ?? 0;
+      buf
+        ..write(ino)
+        ..write(':')
+        ..write(dur.toStringAsFixed(3))
+        ..write(';');
+    }
+    return buf.toString();
+  }
+
+  String? _sessionTrackSignatureFromData(
+    Map<String, dynamic>? data, {
+    List<dynamic>? fallback,
+  }) {
+    final tracks = data?['audioTracks'] as List<dynamic>?;
+    final use = tracks != null && tracks.isNotEmpty ? tracks : fallback;
+    if (use == null || use.isEmpty) return null;
+    return _trackListSignature(use);
+  }
+
+  Future<void> _saveWatcherRemapSource(
+    String itemId,
+    List<dynamic> oldChapters,
+    String trackSignature,
+  ) async {
+    try {
+      await ScopedPrefs.setString(
+        'watcher_remap_$itemId',
+        jsonEncode({'chapters': oldChapters, 'tracks': trackSignature}),
+      );
+    } catch (e) {
+      debugPrint('[AlignChapters] $itemId: could not save remap source: $e');
+    }
+  }
+
+  Future<List<dynamic>?> _readWatcherRemapSource(
+    String? itemId,
+    List<dynamic> tracks,
+  ) async {
+    if (itemId == null) return null;
+    try {
+      final raw = await ScopedPrefs.getString('watcher_remap_$itemId');
+      if (raw == null) return null;
+      final data = jsonDecode(raw);
+      if (data is! Map) return null;
+      if (data['tracks'] is! String ||
+          data['tracks'] != _trackListSignature(tracks)) {
+        return null;
+      }
+      final chapters = data['chapters'];
+      return chapters is List && chapters.isNotEmpty ? chapters : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _clearWatcherRemapSource(String itemId) async {
+    try {
+      await ScopedPrefs.remove('watcher_remap_$itemId');
+    } catch (_) {}
   }
 
   /// Remap a saved absolute position from the STALE chapter/track timeline
@@ -12258,13 +13656,24 @@ class AudioPlayerService extends ChangeNotifier {
       if (!(await PlayerSettings.getAlignChaptersTracks())) return startSec;
       if (_currentEpisodeId != null) return startSec;
       final chapters = _chapters;
-      if (chapters.isEmpty || chapters.length == tracks.length) {
-        return startSec;
+      if (chapters.isEmpty) return startSec;
+      var staleChapters = chapters;
+      if (chapters.length == tracks.length) {
+        // A watcher alignment has already replaced the server chapters with
+        // one-per-track; the saved old chapters are kept separately until the
+        // next successful start so a front/middle file change still remaps
+        // the saved position.
+        final pending =
+            await _readWatcherRemapSource(_currentItemId, tracks);
+        if (pending == null || pending.length == tracks.length) {
+          return startSec;
+        }
+        staleChapters = pending;
       }
       // Which stale chapter holds the position?
       int? k;
-      for (var i = 0; i < chapters.length; i++) {
-        final c = chapters[i] as Map<String, dynamic>;
+      for (var i = 0; i < staleChapters.length; i++) {
+        final c = staleChapters[i] as Map<String, dynamic>;
         final s = (c['start'] as num?)?.toDouble() ?? 0;
         final e = (c['end'] as num?)?.toDouble() ?? double.infinity;
         if (startSec >= s && startSec < e) {
@@ -12273,29 +13682,58 @@ class AudioPlayerService extends ChangeNotifier {
         }
       }
       if (k == null) return startSec;
-      final ch = chapters[k] as Map<String, dynamic>;
+      final ch = staleChapters[k] as Map<String, dynamic>;
       final chStart = (ch['start'] as num?)?.toDouble() ?? 0;
       final title = (ch['title'] as String? ?? '').trim();
       if (title.isEmpty) return startSec;
-      // The same titles the alignment writes: match the stale chapter to the
-      // current track and re-anchor the intra-chapter offset onto that
-      // track's start on the NEW timeline.
-      int? j;
+      final chEnd = (ch['end'] as num?)?.toDouble() ?? startSec + 1.0;
+      final chapterSpan = (chEnd - chStart).clamp(0.0, double.infinity);
       double cursor = 0;
       final starts = List<double>.filled(tracks.length, 0);
+      final durations = List<double>.filled(tracks.length, 0);
+      final trackTitles = List<String>.filled(tracks.length, '');
       for (var i = 0; i < tracks.length; i++) {
         starts[i] = cursor;
         final t = tracks[i] as Map<String, dynamic>;
-        cursor += (t['duration'] as num?)?.toDouble() ?? 0;
-        if (j == null && (t['title'] as String? ?? '').trim() == title) {
-          j = i;
+        final dur = (t['duration'] as num?)?.toDouble() ?? 0;
+        durations[i] = dur;
+        trackTitles[i] = (t['title'] as String? ?? '').trim();
+        cursor += dur;
+      }
+      int? findTrack(List<String> labels) {
+        int? best;
+        double? bestScore;
+        for (var i = 0; i < labels.length; i++) {
+          if (!_chapterTitleMatches(title, labels[i])) continue;
+          final score = (durations[i] - chapterSpan).abs();
+          if (best == null || score < bestScore!) {
+            best = i;
+            bestScore = score;
+          }
+        }
+        return best;
+      }
+
+      var j = findTrack(trackTitles);
+      if (j == null) {
+        // Some sessions omit track titles; fall back to the cached item's
+        // audio-file names (same order as the tracks).
+        final itemId = _currentItemId;
+        if (itemId != null) {
+          Map<String, dynamic>? item = _api?.recentLibraryItem(itemId);
+          item ??= await _api?.getCachedLibraryItem(itemId);
+          final files = item == null ? null : _sortedBookAudioFiles(item);
+          if (files != null && files.length == tracks.length) {
+            final labels = [
+              for (var i = 0; i < files.length; i++)
+                _audioFileChapterTitle(files[i], i)
+            ];
+            j = findTrack(labels);
+          }
         }
       }
       if (j == null) return startSec;
-      final trackDur =
-          ((tracks[j] as Map<String, dynamic>)['duration'] as num?)
-              ?.toDouble() ??
-          0;
+      final trackDur = durations[j];
       final intra = (startSec - chStart).clamp(0.0, trackDur);
       final remapped = (starts[j] + intra).clamp(0.0, cursor);
       debugPrint(
@@ -12307,6 +13745,34 @@ class AudioPlayerService extends ChangeNotifier {
       debugPrint('[AlignChapters] resume remap failed: $e');
       return startSec;
     }
+  }
+
+  String _normalizeChapterTitle(String value) {
+    var s = value.trim().toLowerCase();
+    if (s.isEmpty) return '';
+    s = s.replaceAll('\\', '/');
+    final slash = s.lastIndexOf('/');
+    if (slash >= 0) s = s.substring(slash + 1);
+    final dot = s.lastIndexOf('.');
+    if (dot > 0 && s.length - dot <= 6) {
+      final ext = s.substring(dot + 1);
+      if (RegExp(r'^[a-z0-9]{1,5}$').hasMatch(ext)) {
+        s = s.substring(0, dot);
+      }
+    }
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  bool _chapterTitleMatches(String stale, String trackLabel) {
+    final a = _normalizeChapterTitle(stale);
+    final b = _normalizeChapterTitle(trackLabel);
+    if (a.isEmpty || b.isEmpty) return false;
+    if (a == b) return true;
+    String compact(String s) =>
+        s.replaceAll(RegExp(r'[\s\-_:：·.,，。!！?？\[\]()（）]'), '');
+    final ca = compact(a);
+    final cb = compact(b);
+    return ca.isNotEmpty && ca == cb;
   }
 
   /// A stall, a stream rebuild or a transient position reset can make the
@@ -13048,7 +14514,8 @@ class AudioPlayerService extends ChangeNotifier {
     await _progressSync.saveLocal(
       itemId: progressKey,
       currentTime: ct,
-      duration: _totalDuration,
+      duration:
+          _progressSync.knownServerDuration(progressKey) ?? _totalDuration,
       speed: speed,
     );
     // _logEvent(PlaybackEventType.syncLocal); // too noisy for history
@@ -13199,7 +14666,13 @@ class AudioPlayerService extends ChangeNotifier {
     if (api == null || sessionId == null) return;
     final itemId = _currentItemId;
     final episodeId = _currentEpisodeId;
-    final totalDuration = _totalDuration;
+    final progressKey = itemId == null
+        ? null
+        : (episodeId != null ? '$itemId-$episodeId' : itemId);
+    final totalDuration = (progressKey != null
+            ? _progressSync.knownServerDuration(progressKey)
+            : null) ??
+        _totalDuration;
     if (_isCachedStartReconcilePending) return;
     final ct = pos.inMilliseconds / 1000.0;
     // Incomplete download: stuck at the truncated file's end. Don't push that
@@ -13335,6 +14808,8 @@ class AudioPlayerService extends ChangeNotifier {
       }
       if (sessionData != null) {
         _playbackSessionId = sessionData['id'] as String?;
+        _playbackSessionTrackSignature =
+            _sessionTrackSignatureFromData(sessionData);
         debugPrint('[Player] Recovered session: $_playbackSessionId');
         _logEvent(PlaybackEventType.sessionStart, detail: 'recovery');
         _stashSessionUpgrade(sessionData);
@@ -14597,6 +16072,7 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
     _playbackSessionId = id;
+    _playbackSessionTrackSignature = null;
     _presenceSessionRetryAfter = null;
     _lastServerSync = DateTime.now();
     debugPrint('[Player] Presence session $id (stats-only, no track list)');
@@ -14626,6 +16102,8 @@ class AudioPlayerService extends ChangeNotifier {
         }
       } else if (sessionData != null) {
         _playbackSessionId = sessionData['id'] as String?;
+        _playbackSessionTrackSignature =
+            _sessionTrackSignatureFromData(sessionData);
         if (_playbackSessionId != null) {
           debugPrint(
             '[Player] Recreated session in sync tick: $_playbackSessionId',
@@ -14790,6 +16268,8 @@ class AudioPlayerService extends ChangeNotifier {
         }
         if (sessionData == null) return false;
         _playbackSessionId = sessionData['id'] as String?;
+        _playbackSessionTrackSignature =
+            _sessionTrackSignatureFromData(sessionData);
         _logEvent(PlaybackEventType.sessionStart, detail: 'dead source');
         _stashSessionUpgrade(sessionData);
       } catch (e) {
@@ -15123,6 +16603,8 @@ class AudioPlayerService extends ChangeNotifier {
       }
       if (sessionData != null) {
         _playbackSessionId = sessionData['id'] as String?;
+        _playbackSessionTrackSignature =
+            _sessionTrackSignatureFromData(sessionData);
         debugPrint(
           '[Player] Re-created session on resume: $_playbackSessionId',
         );
@@ -15683,10 +17165,13 @@ class AudioPlayerService extends ChangeNotifier {
         chapterIdx != null &&
         anchorIdx >= 0 &&
         anchorIdx < _trackStartOffsets.length - 1) {
-      final trackStartOff = _trackStartOffsets[anchorIdx];
+      final trackStartOff = _displayStartForSourceIndex(anchorIdx) ??
+          _trackStartOffsets[anchorIdx];
+      final displayAnchorIdx =
+          _timelineMap?.mappedTrackForSource(anchorIdx) ?? anchorIdx;
       final engineLocal = _player!.position.inMilliseconds / 1000.0;
       final double floorLocal;
-      if (chapterIdx == anchorIdx) {
+      if (chapterIdx == displayAnchorIdx) {
         floorLocal = 0; // chapter-per-file: file start == chapter start
       } else {
         floorLocal = (engineLocal - (posS - chapterStart))
@@ -16558,10 +18043,15 @@ class AudioPlayerService extends ChangeNotifier {
   // and is returned verbatim. The math itself lives in ChapterLookup so it can
   // be unit-tested without spinning up just_audio.
 
+  List<double> get _displayTrackOffsets =>
+      _timelineMap?.chapterOffsets ?? _trackStartOffsets;
+  List<double> get _displayTrackDurations =>
+      _timelineMap?.durations ?? _trackDurations;
+
   /// Whether chapter bounds must be read from the file timeline. Multi-file
   /// books are the only ones where the two timelines can disagree.
   bool get _useFileTimelineBounds =>
-      ChapterLookup.useFileTimeline(_trackStartOffsets, _trackDurations);
+      ChapterLookup.useFileTimeline(_displayTrackOffsets, _displayTrackDurations);
 
   double _chapterMetaStart(int i) => ChapterLookup.metaStart(_chapters, i);
 
@@ -16578,26 +18068,28 @@ class AudioPlayerService extends ChangeNotifier {
 
   ({List<double> starts, List<double> ends}) get _chapterBounds {
     final cached = _chapterBoundsCache;
+    final offsets = _displayTrackOffsets;
+    final durations = _displayTrackDurations;
     // _chapters is always replaced wholesale rather than mutated in place, so
     // reference identity plus length is a sufficient generation check.
     if (cached != null &&
         identical(_chapterBoundsChapters, _chapters) &&
-        identical(_chapterBoundsOffsets, _trackStartOffsets) &&
-        identical(_chapterBoundsDurations, _trackDurations) &&
+        identical(_chapterBoundsOffsets, offsets) &&
+        identical(_chapterBoundsDurations, durations) &&
         _chapterBoundsTotalDuration == _totalDuration &&
         _chapterBoundsCount == _chapters.length) {
       return cached;
     }
     final built = ChapterLookup.buildFileBounds(
       chapters: _chapters,
-      trackStartOffsets: _trackStartOffsets,
-      trackDurations: _trackDurations,
+      trackStartOffsets: offsets,
+      trackDurations: durations,
       totalDuration: _totalDuration,
     );
     _chapterBoundsCache = built;
     _chapterBoundsChapters = _chapters;
-    _chapterBoundsOffsets = _trackStartOffsets;
-    _chapterBoundsDurations = _trackDurations;
+    _chapterBoundsOffsets = offsets;
+    _chapterBoundsDurations = durations;
     _chapterBoundsTotalDuration = _totalDuration;
     _chapterBoundsCount = _chapters.length;
     return built;
@@ -16676,7 +18168,10 @@ class AudioPlayerService extends ChangeNotifier {
     if (ChromecastService().isCasting) {
       return;
     }
-    final targetTrack = _trackIndexForAbsolute(targetSec);
+    final mappedTarget = _sourceTrackIndexForDisplayOffset(targetSec);
+    final targetTrack = _timelineMap != null
+        ? (mappedTarget ?? -1)
+        : _trackIndexForAbsolute(targetSec);
     if (targetTrack < 0) {
       return;
     }
@@ -16827,10 +18322,11 @@ class AudioPlayerService extends ChangeNotifier {
       // never took effect: bail out and trust the source's own start position
       // instead of compounding the stale reading into an overshoot.
       final trackStart =
-          (_trackStartOffsets.isNotEmpty &&
-              _currentTrackIndex < _trackStartOffsets.length)
-          ? _trackStartOffsets[_currentTrackIndex]
-          : 0.0;
+          _displayStartForSourceIndex(_currentTrackIndex) ??
+          ((_trackStartOffsets.isNotEmpty &&
+                  _currentTrackIndex < _trackStartOffsets.length)
+              ? _trackStartOffsets[_currentTrackIndex]
+              : 0.0);
       final requestedInFile = request - trackStart;
       if (requestedInFile > tolerance && landed - trackStart <= 0.05) break;
       final shortfall = request - landed;
@@ -16999,7 +18495,10 @@ class AudioPlayerService extends ChangeNotifier {
       // the skip lands the moment the engine arrives, with the tail heard
       // first.
       final engineTrack = _player?.currentIndex;
-      final targetTrack = _trackIndexForAbsolute(target);
+      final mappedTarget = _sourceTrackIndexForDisplayOffset(target);
+      final targetTrack = _timelineMap != null
+          ? (mappedTarget ?? _trackStartOffsets.length - 1)
+          : _trackIndexForAbsolute(target);
       if (engineTrack != null && engineTrack < targetTrack) {
         if (_skipDeferLoggedChapterIdx != chapterIdx) {
           _skipDeferLoggedChapterIdx = chapterIdx;

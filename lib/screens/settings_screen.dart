@@ -18,6 +18,7 @@ import '../providers/auth_provider.dart';
 import 'open_source_licenses_screen.dart';
 import '../providers/library_provider.dart';
 import '../services/audio_player_service.dart';
+import '../services/serial_tracking_service.dart';
 import '../services/download_service.dart';
 import '../services/home_widget_service.dart';
 import '../services/android_auto_service.dart';
@@ -92,6 +93,7 @@ import '../widgets/card_background_picker.dart';
 import '../widgets/overlay_toast.dart';
 import '../widgets/server_address_field.dart'
     show
+        ServerAddressField,
         ServerAddressFieldState,
         displayServerUrl;
 import '../widgets/tips_sheet.dart';
@@ -476,6 +478,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int? _systemCodeCacheBytes;
   bool _localServerEnabled = false;
   String _localServerUrl = '';
+  String _localServerResolvedUrl = '';
   late final TextEditingController _localServerController;
   // Reaches into ServerAddressField for the resolved URL (protocol dropdown plus
   // the implied 13378 port), which the raw controller text no longer carries.
@@ -1368,7 +1371,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _openSerialSettingsSheet() async {
     var mode = await PlayerSettings.getSerialResumeMode();
     var caughtUpAction = await PlayerSettings.getSerialCaughtUpAction();
-    var keepFinished = await PlayerSettings.getKeepFinishedInAbsorbing();
+    var autoRemoveFinished =
+        await PlayerSettings.getAutoRemoveFinishedFromAbsorbing();
+    var everyStartNotice =
+        await PlayerSettings.getSerialUpdateNoticeEveryStart();
     final cs0 = Theme.of(context).colorScheme;
 
     await showStackableSheet<void>(
@@ -1468,19 +1474,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 SwitchListTile(
-                  title: Text(l.serialKeepFinishedTitle),
+                  title: Text(l.serialAutoRemoveFinishedTitle),
                   subtitle: Text(
-                    keepFinished
-                        ? l.serialKeepFinishedOnSubtitle
-                        : l.serialKeepFinishedOffSubtitle,
+                    autoRemoveFinished
+                        ? l.serialAutoRemoveFinishedOnSubtitle
+                        : l.serialAutoRemoveFinishedOffSubtitle,
                     style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                       color: cs.onSurfaceVariant,
                     ),
                   ),
-                  value: keepFinished,
+                  value: autoRemoveFinished,
                   onChanged: (v) {
-                    keepFinished = v;
-                    PlayerSettings.setKeepFinishedInAbsorbing(v);
+                    autoRemoveFinished = v;
+                    PlayerSettings.setAutoRemoveFinishedFromAbsorbing(v);
+                    setSheetState(() {});
+                  },
+                ),
+                SwitchListTile(
+                  title: Text(l.serialUpdateNoticeEveryStartTitle),
+                  subtitle: Text(
+                    everyStartNotice
+                        ? l.serialUpdateNoticeEveryStartOnSubtitle
+                        : l.serialUpdateNoticeEveryStartOffSubtitle,
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  value: everyStartNotice,
+                  onChanged: (v) {
+                    everyStartNotice = v;
+                    PlayerSettings.setSerialUpdateNoticeEveryStart(v);
+                    SerialTrackingService.instance.refreshNoticeVisibility();
                     setSheetState(() {});
                   },
                 ),
@@ -1838,6 +1862,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _streamingCacheSizeMb = cacheSizeMb;
         _localServerEnabled = localEnabled;
         _localServerUrl = localUrl;
+        _localServerResolvedUrl = localUrl;
         _localServerController.text = localUrl;
         _startScreen = startScreen;
         // cardBtnLayout removed (now managed in edit sheet)
@@ -2452,36 +2477,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
 
-    // Refresh sizes so the sheet reflects the current state.
-    final jsonBytes = await JsonFileCache.usageBytes();
-    final coverBytes = await _measureCoverBytes();
-    final transcriptBytes = await TranscriptLineStore.instance.cacheBytes();
-    final [streamBytes, sessionBytes, manifestBytes] = await Future.wait([
-      _measureStreamingCacheBytes(),
-      SessionCache.byteSize(),
-      PlaybackManifest.byteSize(),
-    ]);
-    final exportBytes = await _measureExportBytes();
-    final systemStats = await DownloadService.getStorageStats();
-    final ebookBytes = await _measureEbookBytes();
-    final ebookStreamBytes = await ebookStreamCacheUsageBytes();
-    if (!mounted) return;
-    setState(() {
-      _jsonCacheBytes = jsonBytes;
-      _coverCacheBytes = coverBytes;
-      _transcriptCacheBytes = transcriptBytes;
-      _streamingCacheBytes = streamBytes;
-      _sessionCacheBytes = sessionBytes;
-      _manifestCacheBytes = manifestBytes;
-      _ebookCacheBytes = ebookBytes;
-      _ebookStreamCacheBytes = ebookStreamBytes;
-      _exportCacheBytes = exportBytes;
-      _systemCacheBytes = systemStats?['cacheBytes'];
-      _systemDataBytes = systemStats?['dataBytes'];
-      _systemCodeCacheBytes = systemStats?['codeCacheBytes'];
-    });
+    // Measure sizes after the sheet is already visible: scanning the cache
+    // directories and platform storage stats before showing it delayed it by
+    // a second or two.
+    final clearedKeys = <String>{};
+    BuildContext? sheetContext;
+    StateSetter? sheetSetState;
 
-    showModalBottomSheet(
+    Future<void> measureInto<T>(
+      String key,
+      Future<T> future,
+      void Function(T value) apply,
+    ) async {
+      final T value;
+      try {
+        value = await future;
+      } catch (e) {
+        debugPrint('[Settings] Failed to measure $key cache: $e');
+        return;
+      }
+      if (!mounted || clearedKeys.contains(key)) return;
+      apply(value);
+      if (sheetContext?.mounted == true) sheetSetState?.call(() {});
+    }
+
+    final route = showModalBottomSheet<void>(
       context: context,
       backgroundColor: cs.surface,
       isScrollControlled: true,
@@ -2490,6 +2510,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          sheetContext = ctx;
+          sheetSetState = setSheetState;
           void refresh() {
             if (mounted) setState(() {});
             setSheetState(() {});
@@ -2570,6 +2592,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   enabled: _coverCacheBytes > 0,
                   clearedMessage: l.coverCacheCleared,
                   onClear: () async {
+                    clearedKeys.add('cover');
                     await CoverCacheManager.instance.clear(
                       clearMemory: false,
                     );
@@ -2591,6 +2614,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       0,
                   clearedMessage: l.appCacheCleared,
                   onClear: () async {
+                    clearedKeys.addAll(['json', 'session', 'manifest']);
                     await JsonFileCache.clearAll();
                     await SessionCache.clearAll();
                     // Start manifests are the third piece of "app data": tiny
@@ -2619,6 +2643,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _streamingCacheBytes + _pdfStreamCacheBytes + _ebookStreamCacheBytes > 0,
                   clearedMessage: l.streamingCacheCleared,
                   onClear: () async {
+                    clearedKeys.addAll(['stream', 'pdfStream', 'ebookStream']);
                     try {
                       await AudioPlayer.clearStreamingCache();
                     } catch (_) {}
@@ -2649,6 +2674,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       0,
                   clearedMessage: l.exportsCleared,
                   onClear: () async {
+                    clearedKeys.addAll(['export', 'transcript', 'ebook']);
                     await _clearTempFiles();
                     await TranscriptLineStore.instance.clearAll();
                     await clearEbookCache();
@@ -2674,7 +2700,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     icon: const Icon(Icons.delete_sweep_outlined),
                     label: Text(l.clearAllCaches),
                     onPressed: () async {
-                      await _clearAllCaches();
+                      final cleared = await _clearAllCaches();
+                      if (cleared) {
+                        clearedKeys.addAll([
+                          'json', 'cover', 'transcript', 'stream', 'session',
+                          'manifest', 'ebook', 'ebookStream', 'export',
+                          'pdfStream', 'system',
+                        ]);
+                      }
                       if (mounted) refresh();
                     },
                   ),
@@ -2685,6 +2718,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       ),
     );
+
+    unawaited(Future.wait<void>([
+      measureInto('json', JsonFileCache.usageBytes(),
+          (b) => _jsonCacheBytes = b),
+      measureInto('cover', _measureCoverBytes(),
+          (b) => _coverCacheBytes = b),
+      measureInto('transcript', TranscriptLineStore.instance.cacheBytes(),
+          (b) => _transcriptCacheBytes = b),
+      measureInto('stream', _measureStreamingCacheBytes(),
+          (b) => _streamingCacheBytes = b),
+      measureInto('session', SessionCache.byteSize(),
+          (b) => _sessionCacheBytes = b),
+      measureInto('manifest', PlaybackManifest.byteSize(),
+          (b) => _manifestCacheBytes = b),
+      measureInto('export', _measureExportBytes(),
+          (b) => _exportCacheBytes = b),
+      measureInto('ebook', _measureEbookBytes(),
+          (b) => _ebookCacheBytes = b),
+      measureInto('ebookStream', ebookStreamCacheUsageBytes(),
+          (b) => _ebookStreamCacheBytes = b),
+      measureInto('pdfStream', pdfStreamCacheUsageBytes(),
+          (b) => _pdfStreamCacheBytes = b),
+      measureInto<Map<String, int>?>(
+        'system',
+        DownloadService.getStorageStats(),
+        (s) {
+          if (s == null) return;
+          _systemCacheBytes = s['cacheBytes'];
+          _systemDataBytes = s['dataBytes'];
+          _systemCodeCacheBytes = s['codeCacheBytes'];
+        },
+      ),
+    ]));
+    unawaited(route.whenComplete(() {
+      sheetContext = null;
+      sheetSetState = null;
+    }));
   }
 
   Widget _cacheTile({
@@ -2726,7 +2796,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _clearAllCaches() async {
+  Future<bool> _clearAllCaches() async {
     final l = AppLocalizations.of(context)!;
     final ok = await showDialog<bool>(
       context: context,
@@ -2743,7 +2813,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted) return false;
     await JsonFileCache.clearAll();
     await _deleteCoverDirs();
     await clearEbookCache();
@@ -2766,7 +2836,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     // 下载分片（sweep 内部会跳过它们）。清完再查一次系统值，避免界面继续
     // 显示清除前的缓存数字。
     final systemStats = await DownloadService.getStorageStats();
-    if (!mounted) return;
+    if (!mounted) return true;
     setState(() {
       _jsonCacheBytes = 0;
       _coverCacheBytes = 0;
@@ -2784,6 +2854,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     showOverlayToast(context, l.cacheAllCleared,
         icon: Icons.delete_outline_rounded);
+    return true;
   }
 
   /// Deletes the home-widget (widget_covers) and Android Auto (aa_covers)
@@ -3299,6 +3370,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _localServerController.text.trim();
     if (url.isEmpty) return;
     _localServerUrl = url;
+    _localServerResolvedUrl = url;
+    if (mounted) setState(() {});
     await auth.setLocalServerConfig(enabled: _localServerEnabled, url: _localServerUrl);
     if (!mounted) return;
     FocusScope.of(context).unfocus();
@@ -6227,10 +6300,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: Text(
               l.clearCacheHint,
               style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            isThreeLine: true,
             titleAlignment: ListTileTitleAlignment.center,
             trailing: const Icon(Icons.chevron_right),
             onTap: _showClearCacheSheet,
@@ -6853,35 +6925,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (_localServerEnabled) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: TextField(
+              child: ServerAddressField(
+                key: _localServerFieldKey,
                 controller: _localServerController,
-                decoration: InputDecoration(
-                  labelText: l.localServerUrlLabel,
-                  hintText: l.localServerUrlHint,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-                onSubmitted: (_) => _saveLocalServerUrl(auth, l),
+                // An unreachable LAN address is still a valid setting to save
+                // (VPN off, server asleep), so no probe verdict is shown here.
+                validate: false,
+                label: l.localServerUrlLabel,
+                hint: l.localServerUrlHint,
+                helperText: l.loginServerHelper,
+                textInputAction: TextInputAction.done,
+                // An ABS LAN address is plain HTTP. Scheme inference is off so
+                // a hostname cannot be silently rewritten to HTTPS and point
+                // the app at a TLS port nothing listens on; the dropdown is
+                // still there if it ever is.
+                initialProtocol:
+                    _localServerUrl.trim().startsWith('https://')
+                        ? 'https://'
+                        : 'http://',
+                inferProtocol: false,
+                onResolvedUrlChanged: (url) {
+                  if (mounted && url != _localServerResolvedUrl) {
+                    setState(() => _localServerResolvedUrl = url);
+                  }
+                },
+                onSubmitted: () => _saveLocalServerUrl(auth, l),
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.check_rounded, size: 18),
-                  label: Text(l.setTooltip),
-                  onPressed: () => _saveLocalServerUrl(auth, l),
-                ),
+              child: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _localServerController,
+                builder: (context, value, _) {
+                  final input = value.text.trim();
+                  final hasInput = input.isNotEmpty;
+                  final connected = hasInput && auth.useLocalServer;
+                  final secondLine = !hasInput
+                      ? l.localServerUrlEmptyPrompt
+                      : (_localServerResolvedUrl.isNotEmpty
+                          ? _localServerResolvedUrl
+                          : input);
+                  return Row(
+                    children: [
+                      // Always show the connection state, including the first
+                      // open / empty input where it explains what to enter.
+                      Icon(
+                        connected
+                            ? Icons.check_circle_rounded
+                            : Icons.cloud_off_rounded,
+                        size: 20,
+                        color: connected
+                            ? Colors.greenAccent.shade400
+                            : cs.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              connected
+                                  ? l.localServerOnConnectedSubtitle
+                                  : l.localServerUrlNotConnectedTitle,
+                              style: tt.bodyMedium,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              secondLine,
+                              style: tt.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(l.setTooltip),
+                        onPressed: () => _saveLocalServerUrl(auth, l),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
-            if (auth.useLocalServer) ...[
-              ListTile(
-                leading: Icon(Icons.check_circle_rounded, color: Colors.greenAccent.shade400),
-                title: Text(l.localServerOnConnectedSubtitle),
-                subtitle: Text(_localServerUrl,
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-              ),
-            ],
           ],
           SettingsSwitchTile(
             title: l.trustAllCertificates,
@@ -7272,9 +7403,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             SettingsSwitchTile(
               title: l.chapterBarrier,
-              subtitle: l.chapterBarrierSubtitle,
-              value: r.chapterBarrier,
-              onChanged: (v) => _saveRewind(rewind(barrier: v)),
+              // Stored `chapterBarrier` is the "don't cross" barrier: true is
+              // the default. The switch exposes the opposite (allow crossing),
+              // so OFF keeps auto-rewind inside the current chapter.
+              subtitle: !r.chapterBarrier
+                  ? l.chapterBarrierOnSubtitle
+                  : l.chapterBarrierOffSubtitle,
+              value: !r.chapterBarrier,
+              onChanged: (v) => _saveRewind(rewind(barrier: !v)),
             ),
             SettingsSwitchTile(
               title: l.rewindOnSessionStart,

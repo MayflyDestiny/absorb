@@ -272,8 +272,11 @@ class UpdateCheckerService {
   /// prompt, which falls back to a generic message on null.
   static Future<String?> fetchReleaseNotes(String tag) async {
     try {
+      final url = await PlayerSettings.githubProxyFor(
+        'https://api.github.com/repos/$_repo/releases/tags/$tag',
+      );
       final response = await http.get(
-        Uri.parse('https://api.github.com/repos/$_repo/releases/tags/$tag'),
+        Uri.parse(url),
         headers: {'Accept': 'application/vnd.github.v3+json'},
       ).timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return null;
@@ -304,8 +307,9 @@ class UpdateCheckerService {
   /// GitHub release carries no notes.
   static Future<String?> fetchChangelogSection(String version) async {
     try {
+      final url = await PlayerSettings.githubProxyFor(_readmeRawUrl);
       final response = await http
-          .get(Uri.parse(_readmeRawUrl))
+          .get(Uri.parse(url))
           .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return null;
       return changelogSectionFor(response.body, version);

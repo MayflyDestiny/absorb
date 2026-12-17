@@ -99,6 +99,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     // Latest prefetch wins; an older one stops at its next chunk.
     private static volatile int sPrefetchGeneration;
 
+
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     static synchronized void configureCache(Context context, long maxBytes) {
         if (maxBytes <= 0) {
@@ -943,12 +944,14 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             httpDataSourceFactory.setDefaultRequestProperties(stringHeaders);
         }
         DataSource.Factory baseFactory = new DefaultDataSource.Factory(context, httpDataSourceFactory);
+        final DataSource.Factory chunkedFactory = () ->
+            new ChunkedRangeDataSource(baseFactory.createDataSource());
 
         // Wrap with disk cache if enabled
         if (sCache != null && !bypassCache) {
             CacheDataSource.Factory cacheFactory = new CacheDataSource.Factory()
                 .setCache(sCache)
-                .setUpstreamDataSourceFactory(baseFactory)
+                .setUpstreamDataSourceFactory(chunkedFactory)
                 .setCacheWriteDataSinkFactory(
                     new CacheDataSink.Factory()
                         .setCache(sCache)
@@ -960,7 +963,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             }
             return cacheFactory;
         }
-        return baseFactory;
+        return chunkedFactory;
     }
 
     private void load(final MediaSource mediaSource, final long initialPosition, final Integer initialIndex, final Result result) {

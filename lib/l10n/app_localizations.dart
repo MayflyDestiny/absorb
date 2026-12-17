@@ -1311,7 +1311,7 @@ abstract class AppLocalizations {
   /// No description provided for @serialBadgeFollowing.
   ///
   /// In en, this message translates to:
-  /// **'Following'**
+  /// **'Ongoing'**
   String get serialBadgeFollowing;
 
   /// No description provided for @serialCaughtUpLabel.
@@ -1335,7 +1335,7 @@ abstract class AppLocalizations {
   /// No description provided for @serialFinishedDisabledToast.
   ///
   /// In en, this message translates to:
-  /// **'Followed books can\'t be marked finished. Unfollow first.'**
+  /// **'Ongoing books can\'t be marked finished. Unfollow first.'**
   String get serialFinishedDisabledToast;
 
   /// No description provided for @serialCaughtUpActionTitle.
@@ -1356,23 +1356,41 @@ abstract class AppLocalizations {
   /// **'Show waiting hint'**
   String get serialCaughtUpShowHint;
 
-  /// No description provided for @serialKeepFinishedTitle.
+  /// No description provided for @serialAutoRemoveFinishedTitle.
   ///
   /// In en, this message translates to:
-  /// **'Keep finished books in Absorbing'**
-  String get serialKeepFinishedTitle;
+  /// **'Auto-remove finished books from Absorbing'**
+  String get serialAutoRemoveFinishedTitle;
 
-  /// No description provided for @serialKeepFinishedOnSubtitle.
+  /// No description provided for @serialAutoRemoveFinishedOnSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'On - finished books stay in Absorbing until you remove them'**
-  String get serialKeepFinishedOnSubtitle;
+  /// **'On - finished books are removed from Absorbing automatically'**
+  String get serialAutoRemoveFinishedOnSubtitle;
 
-  /// No description provided for @serialKeepFinishedOffSubtitle.
+  /// No description provided for @serialAutoRemoveFinishedOffSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Off - finished books are removed from Absorbing'**
-  String get serialKeepFinishedOffSubtitle;
+  /// **'Off - finished books stay in Absorbing until you remove them'**
+  String get serialAutoRemoveFinishedOffSubtitle;
+
+  /// No description provided for @serialUpdateNoticeEveryStartTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Repeat new-chapter notice on cold starts'**
+  String get serialUpdateNoticeEveryStartTitle;
+
+  /// No description provided for @serialUpdateNoticeEveryStartOnSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'On - show the unread new-chapter count again on every cold start'**
+  String get serialUpdateNoticeEveryStartOnSubtitle;
+
+  /// No description provided for @serialUpdateNoticeEveryStartOffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Off - show it once per batch of new chapters; later cold starts stay quiet'**
+  String get serialUpdateNoticeEveryStartOffSubtitle;
 
   /// No description provided for @serialSettingsTitle.
   ///
@@ -1383,7 +1401,7 @@ abstract class AppLocalizations {
   /// No description provided for @serialSettingsSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Resume position after updates and caught-up behavior'**
+  /// **'Resume, completion and notice behavior for serial updates'**
   String get serialSettingsSubtitle;
 
   /// No description provided for @serialResumePositionTitle.
@@ -6027,14 +6045,20 @@ abstract class AppLocalizations {
   /// No description provided for @chapterBarrier.
   ///
   /// In en, this message translates to:
-  /// **'Auto-rewind stays within the chapter'**
+  /// **'Auto-rewind crosses chapters'**
   String get chapterBarrier;
 
-  /// No description provided for @chapterBarrierSubtitle.
+  /// No description provided for @chapterBarrierOnSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Auto-rewind (resume / new session) stops at the current chapter start instead of entering the previous chapter.'**
-  String get chapterBarrierSubtitle;
+  /// **'On - rewind can enter the previous chapter'**
+  String get chapterBarrierOnSubtitle;
+
+  /// No description provided for @chapterBarrierOffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Off - rewind stops at the current chapter start'**
+  String get chapterBarrierOffSubtitle;
 
   /// No description provided for @rewindInstant.
   ///
@@ -6681,7 +6705,7 @@ abstract class AppLocalizations {
   /// No description provided for @clearCacheHint.
   ///
   /// In en, this message translates to:
-  /// **'Covers, progress, streaming and leftovers. Clear each separately.'**
+  /// **'Covers, progress, streaming and leftovers.'**
   String get clearCacheHint;
 
   /// No description provided for @clearCacheSheetTitle.
@@ -7092,6 +7116,12 @@ abstract class AppLocalizations {
   /// **'192.168.1.100'**
   String get localServerUrlHint;
 
+  /// No description provided for @localServerUrlEmptyPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a local server address'**
+  String get localServerUrlEmptyPrompt;
+
   /// No description provided for @localServerUrlNotConnectedTitle.
   ///
   /// In en, this message translates to:
@@ -7179,13 +7209,13 @@ abstract class AppLocalizations {
   /// No description provided for @alignChaptersTracksInfoContent.
   ///
   /// In en, this message translates to:
-  /// **'Audiobookshelf updates the audio tracks when files change on the server but does not rebuild the chapters - a deleted episode leaves its chapter behind, so playback shows that title over the next episode\'s audio. When on, a playback start - or a server track update arriving while the book is playing - whose chapter count differs from the track count rebuilds the chapters one-per-track on the server (titles from the track titles, file names as fallback; times from the current track durations) and applies them immediately. Only the book currently playing is ever checked - no batch pass, no library scan. Auto-detected chapters inside a single whole-file book always sit on the current timeline and are never flattened or overwritten.'**
+  /// **'Audiobookshelf\'s automatic library watcher updates audio tracks when files change on the server but does not rebuild the chapters - a deleted episode leaves its chapter behind, so playback shows that title over the next episode\'s audio. When on, receiving the watcher-triggered update for a book rebuilds that book\'s chapters one-per-track on the server when the chapter count differs and the timelines clearly disagree (titles from audio file names; times from the book\'s audio file durations), then updates the local caches. Only changes detected by the server\'s automatic library watcher are handled; manual chapter edits and other updates are left alone. If server chapters or files change while a book is playing and the current audio files can be matched by inode, the existing audio keeps playing while the local chapter list, progress and now-playing title refresh automatically; only when the playing file itself was removed, replaced or cannot be matched are old chapters kept until the next start. Single whole-file books are never flattened or overwritten.'**
   String get alignChaptersTracksInfoContent;
 
   /// No description provided for @alignChaptersTracksOnSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'On - rebuilds server chapters when the counts differ'**
+  /// **'On - rebuilds chapters when the library watcher detects file changes'**
   String get alignChaptersTracksOnSubtitle;
 
   /// No description provided for @alignChaptersTracksOffSubtitle.
@@ -10951,7 +10981,7 @@ abstract class AppLocalizations {
   /// No description provided for @githubProxySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Route update downloads through a mirror for faster, more reliable downloads where GitHub is slow.'**
+  /// **'Route update downloads and release notes through a mirror.'**
   String get githubProxySubtitle;
 
   /// No description provided for @githubProxyEnabledLabel.

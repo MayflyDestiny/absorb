@@ -10,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'achievements.dart';
 import 'auth_tokens.dart';
 import 'chapter_cache.dart';
+import 'session_cache.dart';
 import 'ebook_cache.dart';
 import 'playback_manifest.dart';
 import 'json_file_cache.dart';
@@ -4097,12 +4098,28 @@ class ApiService {
     return [];
   }
 
-  /// In-flight full-item reads keyed by item id, so a cold book opened from
-  /// several places at once shares one `expanded=1` request.
-  final Map<String, Future<Map<String, dynamic>?>> _libraryItemInFlight = {};
+  /// In-flight full-item reads keyed by server + item id. Static on purpose:
+  /// [ApiService.forSession] hands out a fresh instance per access, and
+  /// cold-start callers (card refresh, serial check, player refresh) each hold
+  /// their own instance, so an instance map would let them all fetch the same
+  /// multi-MB item concurrently.
+  static final Map<String, Future<Map<String, dynamic>?>> _libraryItemInFlight =
+      {};
 
-  /// Get a single library item with full detail (expanded=1 gives chapters,
-  /// tracks, etc.)
+  /// Full-item reads owned by a playback start's cancellable client. Other
+  /// callers wait on one instead of opening a second multi-MB GET.
+  static final Map<String, Future<Map<String, dynamic>?>> _startItemFetches =
+      {};
+
+  String _libraryItemInFlightKey(String itemId, {bool expanded = true}) =>
+      '$_cleanBaseUrl|$itemId|${expanded ? 'expanded' : 'light'}';
+
+  /// Get a single library item (expanded=1 gives chapters, tracks, etc.).
+  ///
+  /// [expanded] false asks for the much smaller `expanded=0` payload used by
+  /// cards and playback starts: it still carries audioFiles, chapters and the
+  /// ebook file, just not the duplicated `media.tracks` list. Missing summary
+  /// fields are derived locally so the payload stays usable from disk cache.
   ///
   /// This is the heaviest read in the app: a chapter-rich book yields a
   /// multi-MB body, which is exactly the request that dies first on a weak
@@ -4112,16 +4129,83 @@ class ApiService {
   /// Concurrent callers asking for the same id share one in-flight read: every
   /// caller still sees the same payload, but the multi-MB body is fetched only
   /// once instead of once per caller.
-  Future<Map<String, dynamic>?> getLibraryItem(String itemId) {
-    final existing = _libraryItemInFlight[itemId];
+  Future<Map<String, dynamic>?> getLibraryItem(
+    String itemId, {
+    bool expanded = true,
+  }) async {
+    final key = _libraryItemInFlightKey(itemId, expanded: expanded);
+    final existing = _libraryItemInFlight[key];
     if (existing != null) return existing;
-    final future = _fetchLibraryItem(itemId);
-    _libraryItemInFlight[itemId] = future;
+    if (!expanded) {
+      final fullExisting =
+          _libraryItemInFlight[_libraryItemInFlightKey(itemId)];
+      if (fullExisting != null) return fullExisting;
+    }
+    final background = _backgroundItemTransfers[itemId];
+    if (background != null && (background.expanded || !expanded)) {
+      return background.future;
+    }
+    final startFetch = _startItemFetches[key] ??
+        (!expanded
+            ? _startItemFetches[_libraryItemInFlightKey(itemId)]
+            : null);
+    if (startFetch != null) {
+      Map<String, dynamic>? started;
+      try {
+        started = await startFetch;
+      } catch (_) {}
+      if (started != null) return started;
+      // The short-budget start fetch gave up; retry as a normal shared read.
+      final retry = _libraryItemInFlight[key];
+      if (retry != null) return retry;
+    }
+    final future = _fetchLibraryItem(itemId, expanded: expanded);
+    _libraryItemInFlight[key] = future;
     unawaited(future.then(
-      (_) => _clearLibraryItemInFlight(itemId, future),
-      onError: (Object _) => _clearLibraryItemInFlight(itemId, future),
+      (_) => _clearLibraryItemInFlight(key, future),
+      onError: (Object _) => _clearLibraryItemInFlight(key, future),
     ));
     return future;
+  }
+
+  /// Start a cancellable item read for playback. Other callers asking for
+  /// the same item share this request instead of launching a duplicate.
+  Future<Map<String, dynamic>?> getLibraryItemForStart(
+    String itemId,
+    http.Client client, {
+    void Function(int bytes)? onProgress,
+    Duration timeout = const Duration(seconds: 30),
+    bool fallbackToCache = true,
+    bool cacheOnTimeout = true,
+    bool expanded = true,
+  }) {
+    final existing = libraryItemFetchInFlight(itemId, expanded: expanded);
+    if (existing != null) return existing;
+    final key = _libraryItemInFlightKey(itemId, expanded: expanded);
+    final future = getLibraryItemCancellable(
+      itemId,
+      client,
+      onProgress: onProgress,
+      timeout: timeout,
+      fallbackToCache: fallbackToCache,
+      cacheOnTimeout: cacheOnTimeout,
+      expanded: expanded,
+    );
+    _startItemFetches[key] = future;
+    unawaited(future.then(
+      (_) => _clearStartItemFetch(key, future),
+      onError: (Object _) => _clearStartItemFetch(key, future),
+    ));
+    return future;
+  }
+
+  void _clearStartItemFetch(
+    String key,
+    Future<Map<String, dynamic>?> future,
+  ) {
+    if (identical(_startItemFetches[key], future)) {
+      _startItemFetches.remove(key);
+    }
   }
 
   /// Whether the server definitively says this item no longer exists (HTTP
@@ -4141,11 +4225,11 @@ class ApiService {
   }
 
   void _clearLibraryItemInFlight(
-    String itemId,
+    String key,
     Future<Map<String, dynamic>?> future,
   ) {
-    if (identical(_libraryItemInFlight[itemId], future)) {
-      _libraryItemInFlight.remove(itemId);
+    if (identical(_libraryItemInFlight[key], future)) {
+      _libraryItemInFlight.remove(key);
     }
   }
 
@@ -4186,25 +4270,55 @@ class ApiService {
     entry.client.close();
   }
 
-  /// The in-flight background fetch for [itemId], if any. playItem reuses it
-  /// instead of canceling it and opening a duplicate request.
-  Future<Map<String, dynamic>?>? backgroundItemFetchFor(String itemId) =>
-      _backgroundItemTransfers[itemId]?.future;
+  /// The in-flight item read for [itemId], whether started by
+  /// [getLibraryItem] or the background channel. Playback starts reuse it
+  /// instead of opening a second multi-MB request.
+  ///
+  /// A light (`expanded=0`) request can also reuse an in-flight expanded read
+  /// because that payload is a superset; an expanded request never accepts a
+  /// light one because it may need `media.tracks`.
+  Future<Map<String, dynamic>?>? libraryItemFetchInFlight(
+    String itemId, {
+    bool expanded = true,
+  }) {
+    final background = _backgroundItemTransfers[itemId];
+    if (background != null && (background.expanded || !expanded)) {
+      return background.future;
+    }
+    final keys = expanded
+        ? [_libraryItemInFlightKey(itemId)]
+        : [
+            _libraryItemInFlightKey(itemId, expanded: false),
+            _libraryItemInFlightKey(itemId),
+          ];
+    for (final key in keys) {
+      final startFetch = _startItemFetches[key];
+      if (startFetch != null) return startFetch;
+      final shared = _libraryItemInFlight[key];
+      if (shared != null) return shared;
+    }
+    return null;
+  }
 
   /// Fetch an item on the low-priority channel. At most one transfer runs at a
   /// time; returns null when another item is already in flight. Successful
   /// payloads land in the same disk cache as [getLibraryItem].
-  Future<Map<String, dynamic>?> fetchLibraryItemBackground(String itemId) {
+  Future<Map<String, dynamic>?> fetchLibraryItemBackground(
+    String itemId, {
+    bool expanded = true,
+  }) {
     final paused = backgroundItemFetchPaused;
     if (paused != null && paused()) {
       debugPrint('[BgTrace] background fetch paused for playback $itemId');
       return Future.value(null);
     }
     final existing = _backgroundItemTransfers[itemId];
-    if (existing != null) {
+    if (existing != null && (existing.expanded || !expanded)) {
       debugPrint('[BgTrace] background fetch reuse $itemId');
       return existing.future;
     }
+    final inFlight = libraryItemFetchInFlight(itemId, expanded: expanded);
+    if (inFlight != null) return inFlight;
     if (_backgroundItemTransfers.isNotEmpty) {
       debugPrint('[BgTrace] background fetch skip (busy) $itemId');
       return Future.value(null);
@@ -4213,7 +4327,11 @@ class ApiService {
     final sw = Stopwatch()..start();
     debugPrint('[BgTrace] background fetch start $itemId');
     late final _BackgroundItemTransfer entry;
-    final future = getLibraryItemCancellable(itemId, client)
+    final future = getLibraryItemCancellable(
+      itemId,
+      client,
+      expanded: expanded,
+    )
         .catchError((Object _) => null)
         .whenComplete(() {
       debugPrint(
@@ -4224,18 +4342,108 @@ class ApiService {
       }
       client.close();
     });
-    entry = _BackgroundItemTransfer(client, future);
+    entry = _BackgroundItemTransfer(client, future, expanded: expanded);
     _backgroundItemTransfers[itemId] = entry;
     return future;
   }
 
-  Future<Map<String, dynamic>?> _fetchLibraryItem(String itemId) async {
+  Uri _itemUri(
+    String itemId, {
+    required bool expanded,
+    bool includeProgress = false,
+  }) {
+    final query = expanded
+        ? (includeProgress ? '?expanded=1&include=progress' : '?expanded=1')
+        : '?expanded=0';
+    return Uri.parse('$_cleanBaseUrl/api/items/$itemId$query');
+  }
+
+  /// `expanded=0` keeps audioFiles/chapters/ebookFile but drops the duplicated
+  /// `media.tracks` list (~3MB on a 2551-track book) plus server-computed
+  /// summary keys. Derive those summaries locally so the cached payload still
+  /// behaves like an expanded item for the rest of the app.
+  static void _enrichLightLibraryItem(Map<String, dynamic> data) {
+    final media = data['media'];
+    if (media is! Map<String, dynamic>) return;
+    final audioFiles = media['audioFiles'];
+    final chapters = media['chapters'];
+    var duration = (media['duration'] as num?)?.toDouble() ?? 0;
+    if (duration <= 0) {
+      if (audioFiles is List) {
+        for (final f in audioFiles) {
+          if (f is Map) duration += (f['duration'] as num?)?.toDouble() ?? 0;
+        }
+      }
+      if (duration <= 0 && chapters is List && chapters.isNotEmpty) {
+        final last = chapters.last;
+        if (last is Map) duration = (last['end'] as num?)?.toDouble() ?? 0;
+      }
+      if (duration > 0) media['duration'] = duration;
+    }
+    if (media['ebookFormat'] == null) {
+      final ebook = media['ebookFile'];
+      if (ebook is Map) {
+        final fmt = ebook['ebookFormat'];
+        if (fmt is String && fmt.isNotEmpty) {
+          media['ebookFormat'] = fmt;
+        } else {
+          final meta = ebook['metadata'];
+          final ext = meta is Map ? meta['ext'] : null;
+          if (ext is String && ext.isNotEmpty) {
+            media['ebookFormat'] =
+                ext.startsWith('.') ? ext.substring(1) : ext;
+          }
+        }
+      }
+    }
+    if (audioFiles is List && audioFiles.isNotEmpty) {
+      media['numAudioFiles'] ??= audioFiles.length;
+      media['numTracks'] ??= audioFiles.length;
+    }
+    final metadata = media['metadata'];
+    if (metadata is Map<String, dynamic>) {
+      final authors = _itemMetadataNames(metadata['authors']);
+      metadata['authorName'] ??= authors.join(', ');
+      metadata['authorNameLF'] ??=
+          authors.map(_lastFirstItemName).join(', ');
+      metadata['narratorName'] ??=
+          _itemMetadataNames(metadata['narrators']).join(', ');
+      metadata['seriesName'] ??=
+          _itemMetadataNames(metadata['series']).join(', ');
+    }
+  }
+
+  static List<String> _itemMetadataNames(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final item in raw) {
+      if (item is String) {
+        final name = item.trim();
+        if (name.isNotEmpty) out.add(name);
+      } else if (item is Map) {
+        final name = item['name'];
+        if (name is String && name.trim().isNotEmpty) out.add(name.trim());
+      }
+    }
+    return out;
+  }
+
+  static String _lastFirstItemName(String name) {
+    final idx = name.lastIndexOf(' ');
+    if (idx <= 0 || idx == name.length - 1) return name;
+    return '${name.substring(idx + 1)}, ${name.substring(0, idx)}';
+  }
+
+  Future<Map<String, dynamic>?> _fetchLibraryItem(
+    String itemId, {
+    bool expanded = true,
+  }) async {
     final cacheKey = 'library_item|$itemId';
     final sw = Stopwatch()..start();
     debugPrint('[NetTrace] item GET(shared) start $itemId');
     try {
       final response = await _authGetRetrying(
-        Uri.parse('$_cleanBaseUrl/api/items/$itemId?expanded=1&include=progress'),
+        _itemUri(itemId, expanded: expanded, includeProgress: expanded),
         timeout: const Duration(seconds: 30),
         attempts: 3,
         totalDeadline: const Duration(seconds: 60),
@@ -4247,21 +4455,8 @@ class ApiService {
           '[NetTrace] item GET(shared) done $itemId ${sw.elapsedMilliseconds}ms '
           '${response.bodyBytes.length}B',
         );
-        unawaited(JsonFileCache.write(cacheKey, data));
-        _rememberRecentItem(itemId, data);
-        // Leave a tiny start manifest behind: a later start with no snapshot
-        // and no session cache can then build its source from the file ids
-        // instead of waiting for this multi-MB payload again.
-        unawaited(PlaybackManifest.saveFromItem(itemId, data));
-        final media = data['media'];
-        if (media is Map && media['chapters'] is List) {
-          unawaited(ChapterCache.write(
-            itemId,
-            (data['updatedAt'] as num?)?.toInt(),
-            media['chapters'] as List,
-            ebookFile: resolveEbookFile(data),
-          ));
-        }
+        if (!expanded) _enrichLightLibraryItem(data);
+        _persistLibraryItemPayload(itemId, data);
         return data;
       }
       // 404 = the item is gone from the server. Don't fall back to the disk
@@ -4296,6 +4491,12 @@ class ApiService {
   /// large, and the adoption only ever needs the latest fetch.
   static final Map<String, Map<String, dynamic>> _recentItemPayloads = {};
   static const _recentItemPayloadsMax = 1;
+  // Locally applied chapter edits (our own POST) while the in-memory payload
+  // still carries the pre-POST updatedAt. When the server's next revision tick
+  // reports the timestamp our own POST bumped, the recent payload can satisfy
+  // that revision without paying another multi-MB item GET.
+  static final Map<String, ({int atMs, List<dynamic> chapters})>
+      _localChapterRevisions = {};
 
   String _recentItemKey(String itemId) => '$_cleanBaseUrl|$itemId';
 
@@ -4304,7 +4505,9 @@ class ApiService {
     _recentItemPayloads.remove(key);
     _recentItemPayloads[key] = data;
     while (_recentItemPayloads.length > _recentItemPayloadsMax) {
-      _recentItemPayloads.remove(_recentItemPayloads.keys.first);
+      final evicted = _recentItemPayloads.keys.first;
+      _recentItemPayloads.remove(evicted);
+      _localChapterRevisions.remove(evicted);
     }
   }
 
@@ -4312,6 +4515,139 @@ class ApiService {
   /// this server, if still in memory.
   Map<String, dynamic>? recentLibraryItem(String itemId) =>
       _recentItemPayloads[_recentItemKey(itemId)];
+
+  void _persistLibraryItemPayload(
+    String itemId,
+    Map<String, dynamic> data,
+  ) {
+    _localChapterRevisions.remove(_recentItemKey(itemId));
+    _rememberRecentItem(itemId, data);
+    unawaited(JsonFileCache.write('library_item|$itemId', data));
+    // Leave a tiny start manifest behind: a later start with no snapshot and
+    // no session cache can then build its source from the file ids instead of
+    // waiting for this multi-MB payload again.
+    unawaited(PlaybackManifest.saveFromItem(itemId, data));
+    final media = data['media'];
+    if (media is Map && media['chapters'] is List) {
+      unawaited(ChapterCache.write(
+        itemId,
+        (data['updatedAt'] as num?)?.toInt(),
+        media['chapters'] as List,
+        ebookFile: resolveEbookFile(data),
+      ));
+    }
+  }
+
+  /// Store an expanded item payload received outside an HTTP GET. The official
+  /// Socket.IO `item_updated` / `items_updated` events already carry
+  /// `toOldJSONExpanded()`, so feeding that payload into the same cache +
+  /// recent-item path avoids following every push with another multi-MB GET.
+  void ingestLibraryItemPayload(Map<String, dynamic> data) {
+    final itemId = data['id'] as String?;
+    if (itemId == null || itemId.isEmpty) return;
+    final media = data['media'];
+    if (media is! Map) return;
+    final chapters = media['chapters'];
+    final audioFiles = media['audioFiles'];
+    final episodes = media['episodes'];
+    final hasMediaList = (chapters is List && chapters.isNotEmpty) ||
+        (audioFiles is List && audioFiles.isNotEmpty) ||
+        (episodes is List && episodes.isNotEmpty);
+    if (!hasMediaList) return;
+    _persistLibraryItemPayload(itemId, data);
+  }
+
+  /// After our own chapter POST succeeds, mirror the new chapter list into the
+  /// in-memory/disk caches so the following socket echo does not need a full
+  /// item GET to pick it up.
+  Future<void> applyLocalChapters(
+    String itemId,
+    List<dynamic> chapters,
+  ) async {
+    try {
+      final recent = recentLibraryItem(itemId);
+      Map<String, dynamic>? updated;
+      if (recent != null) {
+        final media = recent['media'];
+        if (media is Map) {
+          updated = {
+            ...recent,
+            'media': {
+              ...Map<String, dynamic>.from(media),
+              'chapters': chapters,
+            },
+          };
+          _rememberRecentItem(itemId, updated);
+          _localChapterRevisions[_recentItemKey(itemId)] = (
+            atMs: DateTime.now().millisecondsSinceEpoch,
+            chapters: chapters,
+          );
+          unawaited(JsonFileCache.write('library_item|$itemId', updated));
+        }
+      }
+      if (chapters.isEmpty) {
+        unawaited(ChapterCache.invalidate(itemId));
+      } else {
+        final meta = await ChapterCache.readMeta(itemId);
+        await ChapterCache.write(
+          itemId,
+          (updated?['updatedAt'] as num?)?.toInt() ?? meta?.updatedAt,
+          chapters,
+          ebookFile: meta?.ebookFile ??
+              (updated == null ? null : resolveEbookFile(updated)),
+        );
+      }
+      await SessionCache.updateChapters(itemId, chapters);
+    } catch (e) {
+      debugPrint('[API] applyLocalChapters $itemId failed: $e');
+    }
+  }
+
+  /// The in-memory full item for [itemId] only when it is at least as new as
+  /// [updatedAt]. Revision followers (serial check, card refetch, player
+  /// chapter refresh) can reuse the fetch that accompanied the revision
+  /// instead of launching another multi-MB request after it landed.
+  Map<String, dynamic>? recentLibraryItemForRevision(
+    String itemId,
+    int? updatedAt,
+  ) {
+    if (updatedAt == null) return null;
+    final key = _recentItemKey(itemId);
+    final recent = _recentItemPayloads[key];
+    if (recent == null) return null;
+    final ts = (recent['updatedAt'] as num?)?.toInt();
+    if (ts != null && ts >= updatedAt) return recent;
+    final marker = _localChapterRevisions[key];
+    if (marker == null) return null;
+    if (DateTime.now().millisecondsSinceEpoch - marker.atMs > 60000) {
+      _localChapterRevisions.remove(key);
+      return null;
+    }
+    final media = recent['media'];
+    if (media is! Map || !identical(media['chapters'], marker.chapters)) {
+      _localChapterRevisions.remove(key);
+      return null;
+    }
+    _localChapterRevisions.remove(key);
+    final updated = {...recent, 'updatedAt': updatedAt};
+    _rememberRecentItem(itemId, updated);
+    unawaited(JsonFileCache.write('library_item|$itemId', updated));
+    if (marker.chapters.isNotEmpty) {
+      unawaited(ChapterCache.write(
+        itemId,
+        updatedAt,
+        marker.chapters,
+        ebookFile: resolveEbookFile(updated),
+      ));
+    } else {
+      unawaited(ChapterCache.invalidate(itemId));
+    }
+    debugPrint(
+      '[CacheTrace] adopted local chapter revision item=$itemId '
+      'updatedAt=$updatedAt (no item GET)',
+    );
+    return updated;
+  }
 
   Future<Map<String, dynamic>?> getCachedLibraryItem(String itemId) async {
     final recent = recentLibraryItem(itemId);
@@ -4356,7 +4692,9 @@ class ApiService {
       debugPrint(
           '[API] updateItemChapters $itemId: HTTP ${response.statusCode} '
           '(${chapters.length} chapters)');
-      return response.statusCode >= 200 && response.statusCode < 300;
+      final ok = response.statusCode >= 200 && response.statusCode < 300;
+      if (ok) await applyLocalChapters(itemId, chapters);
+      return ok;
     } catch (e) {
       debugPrint('[API] updateItemChapters $itemId failed: $e');
       return false;
@@ -4457,6 +4795,7 @@ class ApiService {
     Duration timeout = const Duration(seconds: 30),
     bool fallbackToCache = true,
     bool cacheOnTimeout = true,
+    bool expanded = true,
   }) async {
     final cacheKey = 'library_item|$itemId';
     final sw = Stopwatch()..start();
@@ -4467,9 +4806,7 @@ class ApiService {
         client,
         http.Request(
           'GET',
-          Uri.parse(
-            '$_cleanBaseUrl/api/items/$itemId?expanded=1&include=progress',
-          ),
+          _itemUri(itemId, expanded: expanded, includeProgress: expanded),
         )..headers.addAll(_headers),
         label: 'item GET $itemId',
         timeout: timeout,
@@ -4486,21 +4823,8 @@ class ApiService {
           '[NetTrace] item GET done $itemId ${sw.elapsedMilliseconds}ms '
           '${response.bodyBytes.length}B',
         );
-        unawaited(JsonFileCache.write(cacheKey, data));
-        _rememberRecentItem(itemId, data);
-        unawaited(PlaybackManifest.saveFromItem(itemId, data));
-        // Seed the chapter-only cache too: the low-priority card fetch is the
-        // normal path for the shelves, and a cold start otherwise has no
-        // chapter list to paint until this multi-MB body arrives again.
-        final media = data['media'];
-        if (media is Map && media['chapters'] is List) {
-          unawaited(ChapterCache.write(
-            itemId,
-            (data['updatedAt'] as num?)?.toInt(),
-            media['chapters'] as List,
-            ebookFile: resolveEbookFile(data),
-          ));
-        }
+        if (!expanded) _enrichLightLibraryItem(data);
+        _persistLibraryItemPayload(itemId, data);
         return data;
       }
       debugPrint(
@@ -6293,10 +6617,11 @@ class ApiService {
       );
       if (r.statusCode != 200) {
         debugPrint('[API] updateChapters failed: ${r.statusCode}');
-      } else {
-        debugPrint('[API] updateChapters $itemId: ${chapters.length} chapters saved');
+        return false;
       }
-      return r.statusCode == 200;
+      debugPrint('[API] updateChapters $itemId: ${chapters.length} chapters saved');
+      await applyLocalChapters(itemId, chapters);
+      return true;
     } catch (e) {
       debugPrint('[API] updateChapters error: $e');
       return false;
@@ -6755,10 +7080,11 @@ class ApiService {
 /// One low-priority item GET plus its cancellable client. Kept as a record so
 /// playItem can reuse the in-flight future without opening a second request.
 class _BackgroundItemTransfer {
-  _BackgroundItemTransfer(this.client, this.future);
+  _BackgroundItemTransfer(this.client, this.future, {required this.expanded});
 
   final http.Client client;
   final Future<Map<String, dynamic>?> future;
+  final bool expanded;
 }
 
 /// A pause gate for a streaming response body. The request may be opened and

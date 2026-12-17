@@ -842,8 +842,6 @@
   "rewindAlwaysLabel": "Zawsze",
   "rewindAlwaysDescription": "Cofa przy każdym wznowieniu, nawet po krótkich przerwach",
   "rewindAfterDescription": "Cofa tylko po pauzie trwającej co najmniej {seconds} s",
-  "chapterBarrier": "Granica rozdziału",
-  "chapterBarrierSubtitle": "Nie cofaj automatycznie poza początek bieżącego rozdziału",
   "rewindInstant": "Natychmiast",
   "rewindPause": "Pauza {duration}",
   "rewindNoRewind": "bez cofania",

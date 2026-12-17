@@ -21,11 +21,13 @@ mixin _StateMixin on ChangeNotifier {
   String? _errorMessage;
 
   final Map<String, int> _itemUpdatedAt = {};
+  final Map<String, Map<String, dynamic>> _itemListSummaries = {};
   final Set<String> _itemsWithoutCover = {};
   final Map<String, Timer> _serialCheckTimers = {};
   final Set<String> _serialCheckInFlight = {};
   final Map<String, DateTime> _serialCheckDoneAt = {};
   final Set<String> _serialRecoveryInFlight = {};
+  final Set<String> _revisionReconcileInFlight = {};
   final List<String> _serialCheckQueue = [];
   Timer? _serialCheckQueueTimer;
 
@@ -361,7 +363,82 @@ mixin _StateMixin on ChangeNotifier {
   // a pre-change snapshot must not write an older timestamp over a newer one, or
   // it would mask a server change (e.g. an ebook file just added) from widgets
   // watching the tick.
-  void registerUpdatedAt(String id, int ts, {bool invalidateCaches = true}) {
+  /// Chapters/tracks/duration/ebook summary used to skip full item reads when
+  /// a list updatedAt changes but the book's media shape did not.
+  Map<String, dynamic>? _summaryOfItem(Map<String, dynamic>? item) {
+    final media = item?['media'];
+    if (media is! Map) return null;
+    final chapters = media['chapters'];
+    final audioFiles = media['audioFiles'];
+    final numChapters = (media['numChapters'] as num?)?.toInt() ??
+        (chapters is List ? chapters.length : null);
+    final numTracks = (media['numTracks'] as num?)?.toInt() ??
+        (media['numAudioFiles'] as num?)?.toInt() ??
+        (audioFiles is List ? audioFiles.length : null);
+    final duration = (media['duration'] as num?)?.toDouble();
+    String? ebookFormat = (media['ebookFormat'] as String?)?.trim();
+    if (ebookFormat == null || ebookFormat.isEmpty) {
+      final ef = media['ebookFile'];
+      if (ef is Map) {
+        final fmt = ef['ebookFormat'];
+        if (fmt is String && fmt.isNotEmpty) {
+          ebookFormat = fmt;
+        } else {
+          final meta = ef['metadata'];
+          final ext = meta is Map ? meta['ext'] : null;
+          if (ext is String && ext.isNotEmpty) {
+            ebookFormat = ext.startsWith('.') ? ext.substring(1) : ext;
+          }
+        }
+      }
+    }
+    final out = <String, dynamic>{};
+    if (numChapters != null) out['chapters'] = numChapters;
+    if (numTracks != null) out['tracks'] = numTracks;
+    if (duration != null && duration > 0) out['duration'] = duration;
+    if (ebookFormat != null && ebookFormat.isNotEmpty) {
+      out['ebook'] = ebookFormat;
+    }
+    return out.isEmpty ? null : out;
+  }
+
+  bool _summaryMatches(
+    Map<String, dynamic>? listSummary,
+    Map<String, dynamic>? oldSummary,
+  ) {
+    if (listSummary == null || oldSummary == null) return false;
+    var compared = false;
+    for (final key in const ['chapters', 'tracks']) {
+      final a = listSummary[key];
+      final b = oldSummary[key];
+      if (a is num && b is num) {
+        compared = true;
+        if (a.toInt() != b.toInt()) return false;
+      }
+    }
+    final listDuration = listSummary['duration'];
+    final oldDuration = oldSummary['duration'];
+    if (listDuration is num && oldDuration is num) {
+      compared = true;
+      if ((listDuration - oldDuration).abs() > 0.5) return false;
+    }
+    final listEbook = listSummary['ebook'];
+    final oldEbook = oldSummary['ebook'];
+    if (listEbook is String && oldEbook is String) {
+      compared = true;
+      if (listEbook != oldEbook) return false;
+    }
+    return compared;
+  }
+
+  void registerUpdatedAt(
+    String id,
+    int ts, {
+    bool invalidateCaches = true,
+    Map<String, dynamic>? item,
+  }) {
+    final summary = _summaryOfItem(item);
+    if (summary != null) _itemListSummaries[id] = summary;
     final cur = _itemUpdatedAt[id];
     if (cur == null || ts > cur) {
       final advanced = cur != null && ts > cur;
@@ -382,19 +459,19 @@ mixin _StateMixin on ChangeNotifier {
   }
 
   /// A newer updatedAt arrived from a list / pull-to-refresh / background
-  /// catch-up (not only the socket). Drop the per-item caches that still hold
-  /// the old chapter/track snapshot, let the player refresh its live chapter
-  /// list, and re-check a finished book whose media grew.
+  /// catch-up (not only the socket). Keep the per-item caches until a single
+  /// fresh item fetch can compare the file list; let the player refresh its
+  /// live chapter list, and re-check a finished book whose media grew.
   void _handleItemRevisionAdvanced(String id) {
     final finished = _locallyFinishedItems.contains(id) ||
         _progressMap[id]?['isFinished'] == true ||
         ((_localProgressOverrides[id] ?? 0) >= 0.999);
     final oldItem = finished ? JsonFileCache.readMap('library_item|$id') : null;
     final oldChapters = finished ? ChapterCache.read(id) : null;
-    SessionCache.clear(itemId: id);
-    unawaited(JsonFileCache.invalidate('library_item|$id'));
-    unawaited(ChapterCache.invalidate(id));
-    unawaited(PlaybackManifest.clear(id));
+    unawaited(_reconcileItemRevisionCaches(
+      id,
+      listSummary: _itemListSummaries[id],
+    ));
     unawaited(AudioPlayerService().refreshChaptersFromServerIfCurrent(id));
     if (finished &&
         (oldItem != null ||
@@ -404,6 +481,89 @@ mixin _StateMixin on ChangeNotifier {
     } else if (!finished) {
       (this as LibraryProvider)._scheduleSerialStructureCheck(id);
     }
+  }
+
+  /// Fetch the fresh item once per revision and only then decide whether the
+  /// cached playback session is still valid. Concurrent callers share the
+  /// in-flight `getLibraryItem` future, and successful fetches already
+  /// overwrite the item/chapter/manifest caches in `_fetchLibraryItem`; the
+  /// session cache is reconciled by comparing the old track file identities
+  /// against the new audio file list.
+  Future<void> _reconcileItemRevisionCaches(
+    String id, {
+    Map<String, dynamic>? listSummary,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    final expectedUpdatedAt = _itemUpdatedAt[id];
+    final key = '$id|${expectedUpdatedAt ?? 0}';
+    if (!_revisionReconcileInFlight.add(key)) return;
+    final authKey = _lastAuthKey;
+    try {
+      var item = recentItemForRevision(id);
+      if (item == null) {
+        final cached = await JsonFileCache.readMap('library_item|$id');
+        if (cached == null) {
+          final session = await SessionCache.load(itemId: id);
+          if (session == null) return;
+        } else if (listSummary != null &&
+            _summaryMatches(listSummary, _summaryOfItem(cached))) {
+          debugPrint(
+            '[CacheTrace] revision reconcile $id: summary unchanged - '
+            'skipping item fetch',
+          );
+          return;
+        }
+        if (_lastAuthKey != authKey) return;
+        item = await api.getLibraryItem(id, expanded: false);
+      }
+      if (_lastAuthKey != authKey) return;
+      if (item == null) {
+        debugPrint(
+          '[CacheTrace] revision reconcile $id: item fetch failed - '
+          'keeping caches',
+        );
+        return;
+      }
+      final fetchedAt = (item['updatedAt'] as num?)?.toInt();
+      final latestExpected = _itemUpdatedAt[id] ?? expectedUpdatedAt;
+      if (latestExpected != null &&
+          fetchedAt != null &&
+          fetchedAt < latestExpected) {
+        debugPrint(
+          '[CacheTrace] revision reconcile $id: stale item '
+          '($fetchedAt < $latestExpected) - keeping caches',
+        );
+        return;
+      }
+      ProgressSyncService().updateServerDurationFromItem(id, item);
+      await SessionCache.reconcileWithItem(id, item);
+      final finished = _locallyFinishedItems.contains(id) ||
+          _progressMap[id]?['isFinished'] == true ||
+          ((_localProgressOverrides[id] ?? 0) >= 0.999);
+      final serial = SerialTrackingService.instance;
+      final eligible = serial.isFollowed(id) ||
+          (this as LibraryProvider)._absorbingBookIds.contains(id);
+      if (!finished && eligible) {
+        // The serial structure check has its own queue/cooldown and can yield
+        // to playback or time out while this shared fetch is still running.
+        // Always feed the fresh payload into tracking here so an appended
+        // chapter cannot be missed just because the slow fetch outlived that
+        // check's timeout.
+        (this as LibraryProvider)
+            ._applySerialObservedItem(id, item, source: 'revision');
+      }
+    } catch (e) {
+      debugPrint('[CacheTrace] revision reconcile $id failed: $e');
+    } finally {
+      _revisionReconcileInFlight.remove(key);
+    }
+  }
+
+  /// A fetched full item for [id] can serve revision followers such as the
+  /// serial check and card refresh instead of starting another multi-MB GET.
+  Map<String, dynamic>? recentItemForRevision(String id) {
+    return _api?.recentLibraryItemForRevision(id, _itemUpdatedAt[id]);
   }
 
   /// A downloaded book shows its saved cover in Android Auto, on the watch

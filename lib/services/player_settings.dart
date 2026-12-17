@@ -31,10 +31,9 @@ class AutoRewindSettings {
     this.minRewind = 1.0,
     this.maxRewind = 30.0,
     this.activationDelay = 0.0, // 0 = always rewind on resume
-    // Default ON: an auto-rewind that pulls the resume point back past the
-    // chapter boundary re-presents the PREVIOUS chapter's tail — the same
-    // wrong-chapter family as the rewind-button barrier. Opting out remains
-    // one toggle away in settings.
+    // Default ON (barrier active): auto-rewind stops at the current chapter
+    // start instead of entering the previous chapter. The settings switch is
+    // inverted (OFF = stay inside the chapter), so it defaults to OFF.
     this.chapterBarrier = true,
     this.sessionStartRewind = false,
   });
@@ -1073,17 +1072,32 @@ class PlayerSettings {
     await _set('serialCaughtUpAction', value, notify: true);
   }
 
-  /// Keep a finished book in Absorbing instead of removing it on completion.
-  static bool keepFinishedInAbsorbing = false;
-  static Future<bool> getKeepFinishedInAbsorbing() async {
-    final value = await _get('keepFinishedInAbsorbing', false);
-    keepFinishedInAbsorbing = value;
+  /// Remove a finished book from Absorbing automatically. Off by default:
+  /// finished books stay in Absorbing until the user removes them.
+  static bool autoRemoveFinishedFromAbsorbing = false;
+  static Future<bool> getAutoRemoveFinishedFromAbsorbing() async {
+    final value = await _get('autoRemoveFinishedFromAbsorbing', false);
+    autoRemoveFinishedFromAbsorbing = value;
     return value;
   }
 
-  static Future<void> setKeepFinishedInAbsorbing(bool value) async {
-    keepFinishedInAbsorbing = value;
-    await _set('keepFinishedInAbsorbing', value, notify: true);
+  static Future<void> setAutoRemoveFinishedFromAbsorbing(bool value) async {
+    autoRemoveFinishedFromAbsorbing = value;
+    await _set('autoRemoveFinishedFromAbsorbing', value, notify: true);
+  }
+
+  /// Show the new-chapter notice on every cold start instead of only once per
+  /// update. Off by default (show once).
+  static bool serialUpdateNoticeEveryStart = false;
+  static Future<bool> getSerialUpdateNoticeEveryStart() async {
+    final value = await _get('serialUpdateNoticeEveryStart', false);
+    serialUpdateNoticeEveryStart = value;
+    return value;
+  }
+
+  static Future<void> setSerialUpdateNoticeEveryStart(bool value) async {
+    serialUpdateNoticeEveryStart = value;
+    await _set('serialUpdateNoticeEveryStart', value, notify: true);
   }
 
   static bool showEbookBadge = true;
@@ -1101,14 +1115,19 @@ class PlayerSettings {
     await _set('mp3IndexSeeking', value);
   }
 
-  /// Advanced: align chapters with tracks. Audiobookshelf updates the audio
-  /// tracks when files change on disk but does NOT rebuild the chapters, so a
-  /// deleted episode file leaves its chapter entry behind — playback then
-  /// shows the removed episode's title over the NEXT episode's audio. When
-  /// this is on, a playback start whose chapter count differs from the track
-  /// count rebuilds the chapters "one per track" from the disk audioFiles and
-  /// PATCHes them back to the server (the same manual-edit endpoint the ABS
-  /// web UI uses). Only the PLAYING item, never a batch.
+  /// Advanced: align chapters with tracks. Audiobookshelf's folder watcher
+  /// updates audio tracks when files change on disk but does NOT rebuild the
+  /// chapters, so a deleted episode file leaves its chapter entry behind —
+  /// playback then shows the removed episode's title over the NEXT episode's
+  /// audio. When this is on, a watcher-scan-triggered item update for a book
+  /// whose chapter count differs from its audio file count and whose timeline
+  /// span clearly disagrees rebuilds the chapters "one per track" from that
+  /// item's audioFiles and POSTs them back to the server (the same manual-edit
+  /// endpoint the ABS web UI uses). Manual edits and other scan types are not
+  /// handled. While a book is playing, chapter/file changes whose current
+  /// audio files can be matched by inode refresh the live chapter list, title
+  /// and progress without interrupting audio; only an unmappable or removed
+  /// current file waits for the next start.
   static Future<bool> getAlignChaptersTracks() =>
       _get('alignChaptersTracks', false);
   static Future<void> setAlignChaptersTracks(bool value) =>

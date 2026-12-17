@@ -2022,7 +2022,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         if (id == null || ts == null) continue;
         final cur = _itemUpdatedAt[id];
         if (cur == null || ts.toInt() > cur) {
-          registerUpdatedAt(id, ts.toInt());
+          registerUpdatedAt(id, ts.toInt(), item: item);
           changed = true;
         }
         // This routine exists to repair socket events the app missed, and the
@@ -2067,6 +2067,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     socket.onProgressUpdated = _onRemoteProgressUpdated;
     socket.onAuthenticated = _onSocketAuthenticated;
     socket.onItemUpdated = _onRemoteItemUpdated;
+    socket.onWatcherItemUpdated = _onWatcherItemUpdated;
     socket.onItemRemoved = _onRemoteItemRemoved;
     socket.onSeriesUpdated = _onRemoteSeriesUpdated;
     socket.onCollectionUpdated = _onRemoteCollectionUpdated;
@@ -2409,9 +2410,16 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final oldChaptersSnapshot = id != null
         ? ChapterCache.read(id)
         : Future<List<dynamic>?>.value(null);
+    // ABS pushes full expanded items on item_updated/items_updated. Reuse that
+    // payload for the caches and revision followers instead of issuing a
+    // second multi-MB GET right after receiving the socket event.
+    if (id != null) {
+      _api?.ingestLibraryItemPayload(data);
+      ProgressSyncService().updateServerDurationFromItem(id, data);
+    }
     final ts = data['updatedAt'] as num?;
     if (id != null && ts != null) {
-      registerUpdatedAt(id, ts.toInt(), invalidateCaches: false);
+      registerUpdatedAt(id, ts.toInt(), invalidateCaches: false, item: data);
       // Mirror into AA/CarPlay so the next browse-tree refresh hands out a
       // ts-suffixed cover URI and the native cover cache can invalidate.
       AndroidAutoService.notifyItemUpdated(id, ts.toInt());
@@ -2421,36 +2429,45 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       // about the cover, so it must not pin the item as coverless.
       registerHasCoverFromItem(id, data);
     }
-    // Invalidate cached session metadata - track URLs may have changed
-    if (id != null) {
-      SessionCache.clear(itemId: id);
-      // The expanded per-item cache (chapters, tracks, ebook files) is fed by
-      // detail-page fetches; without this eviction a server-side chapter edit
-      // keeps serving the pre-edit snapshot to the cache-first readers.
-      unawaited(JsonFileCache.invalidate('library_item|$id'));
-      unawaited(ChapterCache.invalidate(id));
-      unawaited(PlaybackManifest.clear(id));
-    }
+    // Keep the cached item/chapter/session snapshot until the fresh fetch
+    // lands: `_reconcileItemRevisionCaches` compares the new audio file list
+    // against the cached session tracks before deciding whether it is stale.
     _invalidatePayloadCaches();
     _invalidateLibraryScreenCaches();
     loadPersonalizedView(force: true);
     _checkSubscribedPodcastUpdate(data);
     if (id != null) {
+      unawaited(
+          (this as LibraryProvider)._reconcileItemRevisionCaches(id));
       unawaited(_reevaluateFinishedAfterItemUpdate(
         id,
         oldItemSnapshot,
         oldChaptersSnapshot,
       ));
       // The server just touched THIS item's media — if it is the book playing
-      // right now, run the chapter-track alignment immediately instead of
-      // waiting for the next playback start. All guards (toggle, offline,
-      // count mismatch, span direction, cooldown) live inside the call.
+      // right now, refresh its live chapter list (the refresh maps the new
+      // chapters onto the live timeline when the current files can be
+      // matched by inode). Chapter alignment itself runs only for
+      // watcher-scan-triggered item updates.
       if (id == AudioPlayerService().currentItemId) {
         unawaited(AudioPlayerService().refreshChaptersFromServerIfCurrent(id));
-        unawaited(AudioPlayerService().alignChaptersWithTracksIfStale());
       }
       (this as LibraryProvider)._scheduleSerialStructureCheck(id);
     }
+  }
+
+  /// ABS's folder watcher runs a `watcher-scan` task when files change on the
+  /// server. The task itself only carries libraryId/libraryName; the affected
+  /// book is in the full `item_updated` payload emitted while that task runs.
+  /// Run chapter-track alignment for exactly that item.
+  void _onWatcherItemUpdated(Map<String, dynamic> data) {
+    final id = data['id'] as String?;
+    if (id == null || id.isEmpty) return;
+    if (data['isMissing'] == true) return;
+    final api = _api;
+    if (api == null) return;
+    unawaited(
+        AudioPlayerService().alignChaptersFromWatcherItem(data, api: api));
   }
 
   /// A server-side media update landed for an item this device marks
@@ -2533,9 +2550,20 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _serialCheckInFlight.add(id);
     () async {
       try {
-        final item = await api
-            .getLibraryItem(id)
-            .timeout(const Duration(seconds: 10));
+        final cachedFresh =
+            (this as LibraryProvider).recentItemForRevision(id);
+        var item = cachedFresh;
+        if (item == null) {
+          final cached = await JsonFileCache.readMap('library_item|$id');
+          if (cached != null &&
+              _summaryMatches(_itemListSummaries[id], _summaryOfItem(cached))) {
+            debugPrint(
+              '[Serial] revision check $id skipped: summary unchanged',
+            );
+            return;
+          }
+          item = await api.getLibraryItem(id, expanded: false);
+        }
         if (item != null) _applySerialObservedItem(id, item, source: 'revision');
       } catch (e) {
         debugPrint('[Serial] revision check for $id failed: $e');
@@ -2842,16 +2870,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       return;
     }
 
-    // The eviction above ran fire-and-forget; re-await it so the fetch below
-    // cannot read the stale pre-update snapshot back out of the cache.
-    try {
-      await JsonFileCache.invalidate('library_item|$itemId');
-      await ChapterCache.invalidate(itemId);
-    } catch (_) {}
+    // The caches are intentionally left in place until the fresh fetch lands:
+    // it overwrites item/chapters/manifest itself and provider reconciliation
+    // decides whether the session tracks are still valid.
     Map<String, dynamic>? newItem;
     try {
-      newItem =
-          await api.getLibraryItem(itemId).timeout(const Duration(seconds: 10));
+      newItem = (this as LibraryProvider).recentItemForRevision(itemId) ??
+          await api.getLibraryItem(itemId);
     } catch (_) {}
     final newMedia = newItem?['media'];
     if (newMedia is! Map<String, dynamic>) return;
@@ -3346,7 +3371,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         final id = e['id'] as String?;
         final ts = e['updatedAt'] as num?;
         if (id == null) continue;
-        if (ts != null) registerUpdatedAt(id, ts.toInt());
+        if (ts != null) registerUpdatedAt(id, ts.toInt(), item: e);
         // Only assert "has no cover" when the entity actually carries a media
         // map. Series entities and partial shelf payloads omit it; pinning
         // their ids into _itemsWithoutCover would make getCoverUrl() return

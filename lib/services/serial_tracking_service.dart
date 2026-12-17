@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'player_settings.dart';
 import 'scoped_prefs.dart';
 import 'user_account_service.dart';
 
@@ -60,6 +61,8 @@ class SerialTrack {
   bool wasFinished;
   bool autoFollowDisabled;
   bool caughtUp;
+  bool updateNoticeShown;
+  bool pendingNoticeVisible;
   int? updatedAt;
   int chapterCount;
   double chaptersEnd;
@@ -83,6 +86,8 @@ class SerialTrack {
     this.wasFinished = false,
     this.autoFollowDisabled = false,
     this.caughtUp = false,
+    this.updateNoticeShown = false,
+    this.pendingNoticeVisible = false,
     this.updatedAt,
     this.chapterCount = 0,
     this.chaptersEnd = 0,
@@ -119,6 +124,7 @@ class SerialTrack {
     'wf': wasFinished,
     if (autoFollowDisabled) 'afd': true,
     if (caughtUp) 'cu': true,
+    if (updateNoticeShown) 'ns': true,
     if (updatedAt != null) 'ua': updatedAt,
     'c': chapterCount,
     'ce': chaptersEnd,
@@ -144,6 +150,7 @@ class SerialTrack {
         wasFinished: j['wf'] == true,
         autoFollowDisabled: j['afd'] == true,
         caughtUp: j['cu'] == true,
+        updateNoticeShown: j['ns'] == true,
         updatedAt: (j['ua'] as num?)?.toInt(),
         chapterCount: (j['c'] as num?)?.toInt() ?? 0,
         chaptersEnd: (j['ce'] as num?)?.toDouble() ?? 0,
@@ -189,6 +196,7 @@ class SerialTrackingService extends ChangeNotifier {
   Future<void> load() async {
     final scope = UserAccountService().activeScopeKey;
     try {
+      final everyStart = await PlayerSettings.getSerialUpdateNoticeEveryStart();
       final raw = await ScopedPrefs.getString(_prefsKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -206,6 +214,10 @@ class SerialTrackingService extends ChangeNotifier {
             }
           }
         }
+      }
+      for (final track in _items.values) {
+        track.pendingNoticeVisible = track.hasPendingUpdate &&
+            (everyStart || !track.updateNoticeShown);
       }
     } catch (e) {
       debugPrint('[Serial] failed to load tracking data: $e');
@@ -240,6 +252,36 @@ class SerialTrackingService extends ChangeNotifier {
 
   bool hasPendingUpdate(String itemId) =>
       itemId.length <= 36 && (_items[itemId]?.hasPendingUpdate ?? false);
+
+  bool shouldShowUpdateNotice(String itemId) {
+    final t = itemId.length <= 36 ? _items[itemId] : null;
+    return t != null && t.hasPendingUpdate && t.pendingNoticeVisible;
+  }
+
+  bool isUpdateNoticeMarked(String itemId) =>
+      itemId.length <= 36 && (_items[itemId]?.updateNoticeShown ?? false);
+
+  void markUpdateNoticeShown(String itemId) {
+    final t = itemId.length <= 36 ? _items[itemId] : null;
+    if (t == null || !t.hasPendingUpdate || t.updateNoticeShown) return;
+    t.updateNoticeShown = true;
+    _scheduleSave();
+  }
+
+  /// Re-evaluate badge visibility after the "every cold start" setting changes.
+  void refreshNoticeVisibility() {
+    final everyStart = PlayerSettings.serialUpdateNoticeEveryStart;
+    var changed = false;
+    for (final t in _items.values) {
+      final visible =
+          t.hasPendingUpdate && (everyStart || !t.updateNoticeShown);
+      if (t.pendingNoticeVisible != visible) {
+        t.pendingNoticeVisible = visible;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
 
   double resumeTimeFor(String itemId) {
     if (itemId.length > 36) return 0;
@@ -399,54 +441,112 @@ class SerialTrackingService extends ChangeNotifier {
         existing.chaptersEnd > 0 ||
         existing.duration > 0;
     final grew = hadShape && (chapterGrew || trackGrew || durationGrew);
+    final oldUnits = math.max(
+      existing.chapterCount,
+      math.max(existing.trackCount, existing.episodeCount),
+    );
+    final newUnits = math.max(
+      s.chapterCount,
+      math.max(s.trackCount, s.episodeCount),
+    );
 
     SerialGrowth? result;
     if (grew) {
-      final oldEnd =
-          existing.chaptersEnd > 0 ? existing.chaptersEnd : existing.duration;
+      final oldEnd = existing.contentEnd;
       final newEnd = math.max(s.chaptersEnd, s.duration);
-      var addedChapters = math.max(0, s.chapterCount - existing.chapterCount);
-      if (addedChapters == 0) {
-        addedChapters = math.max(0, s.trackCount - existing.trackCount);
-      }
-      if (addedChapters == 0) {
-        addedChapters = math.max(0, s.episodeCount - existing.episodeCount);
-      }
+      // Chapters and audio files can arrive in separate payloads (the server
+      // updates the file list first, chapter alignment follows). Count the
+      // combined unit ceiling so the same new file is not counted once as a
+      // track and again when its chapter lands.
+      final addedChapters = math.max(0, newUnits - oldUnits);
       final addedSeconds = newEnd > oldEnd ? newEnd - oldEnd : 0.0;
-      if (existing.resumeAt <= 0 && oldEnd > 0) {
-        existing.resumeAt = oldEnd;
-        final oldLastStart = existing.lastChapterStart;
-        existing.resumeFromLastOldChapter =
-            existing.chapterCount > 0 && oldLastStart >= 0 && oldLastStart <= oldEnd
-                ? oldLastStart
-                : oldEnd;
+      if (addedChapters > 0 || addedSeconds > 0) {
+        if (existing.resumeAt <= 0 && oldEnd > 0) {
+          existing.resumeAt = oldEnd;
+          final oldLastStart = existing.lastChapterStart;
+          existing.resumeFromLastOldChapter =
+              existing.chapterCount > 0 && oldLastStart >= 0 && oldLastStart <= oldEnd
+                  ? oldLastStart
+                  : oldEnd;
+        }
+        existing.pendingChapters += addedChapters;
+        existing.pendingSeconds += addedSeconds;
+        existing.growthEvents++;
+        existing.changedAt = DateTime.now().millisecondsSinceEpoch;
+        existing.updateNoticeShown = false;
+        existing.pendingNoticeVisible = true;
+        existing.wasFinished =
+            existing.wasFinished || isFinished || existing.caughtUp;
+        existing.caughtUp = false;
+        var autoFollowed = false;
+        if (!existing.followed &&
+            !existing.autoFollowDisabled &&
+            (hasProgress || existing.growthEvents >= 2)) {
+          existing.followed = true;
+          autoFollowed = true;
+        }
+        result = SerialGrowth(
+          addedChapters: addedChapters,
+          addedSeconds: addedSeconds,
+          resumeAt: existing.resumeAt > 0 ? existing.resumeAt : oldEnd,
+          autoFollowed: autoFollowed,
+          contentEnd: newEnd,
+          totalChapters: s.chapterCount,
+        );
       }
-      existing.pendingChapters += addedChapters;
-      existing.pendingSeconds += addedSeconds;
-      existing.growthEvents++;
-      existing.changedAt = DateTime.now().millisecondsSinceEpoch;
-      existing.wasFinished =
-          existing.wasFinished || isFinished || existing.caughtUp;
-      existing.caughtUp = false;
-      var autoFollowed = false;
-      if (!existing.followed &&
-          !existing.autoFollowDisabled &&
-          (hasProgress || existing.growthEvents >= 2)) {
-        existing.followed = true;
-        autoFollowed = true;
-      }
-      result = SerialGrowth(
-        addedChapters: addedChapters,
-        addedSeconds: addedSeconds,
-        resumeAt: existing.resumeAt > 0 ? existing.resumeAt : oldEnd,
-        autoFollowed: autoFollowed,
-        contentEnd: newEnd,
-        totalChapters: s.chapterCount,
-      );
     }
 
-    // Keep monotonic peaks so a re-encode or a smaller repack cannot hide
-    // later growth, and a partial payload cannot shrink the baseline.
+    // An authoritative full item can also shrink (a newly added file was
+    // deleted again). Fold that back into the pending count and lower the
+    // baseline so re-adding the file later is detected as fresh growth.
+    // Layout/minified payloads have no file or episode list here, so they can
+    // never shrink the baseline.
+    var shrunk = false;
+    if (!grew && (s.trackCount > 0 || s.episodeCount > 0)) {
+      final oldEnd = existing.contentEnd;
+      final newEnd = math.max(s.chaptersEnd, s.duration);
+      final removedUnits = math.max(0, oldUnits - newUnits);
+      final removedSeconds = oldEnd > newEnd ? oldEnd - newEnd : 0.0;
+      if (removedUnits > 0 || removedSeconds > 30) {
+        if (existing.hasPendingUpdate) {
+          if (removedUnits > 0) {
+            existing.pendingChapters =
+                math.max(0, existing.pendingChapters - removedUnits);
+          }
+          if (removedSeconds > 0) {
+            existing.pendingSeconds =
+                math.max(0.0, existing.pendingSeconds - removedSeconds);
+          }
+          if (existing.pendingChapters == 0 &&
+              existing.pendingSeconds <= 30) {
+            _clearPending(existing);
+          }
+        }
+        if (removedUnits > 0) {
+          if (s.chapterCount > 0 &&
+              s.chapterCount < existing.chapterCount) {
+            existing.chapterCount = s.chapterCount;
+          }
+          if (s.trackCount > 0 && s.trackCount < existing.trackCount) {
+            existing.trackCount = s.trackCount;
+          }
+          if (s.episodeCount > 0 &&
+              s.episodeCount < existing.episodeCount) {
+            existing.episodeCount = s.episodeCount;
+          }
+          if (s.chaptersEnd > 0 && s.chaptersEnd < existing.chaptersEnd) {
+            existing.chaptersEnd = s.chaptersEnd;
+          }
+          if (s.duration > 0 && s.duration < existing.duration) {
+            existing.duration = s.duration;
+          }
+        }
+        shrunk = true;
+      }
+    }
+
+    // Keep monotonic peaks for metadata/minified touches so a smaller repack
+    // cannot hide later growth, and a partial payload cannot shrink the baseline.
     if (s.chapterCount > existing.chapterCount) {
       existing.chapterCount = s.chapterCount;
     }
@@ -465,7 +565,7 @@ class SerialTrackingService extends ChangeNotifier {
     if (s.duration > existing.duration) existing.duration = s.duration;
 
     _scheduleSave();
-    if (result != null) notifyListeners();
+    if (result != null || shrunk) notifyListeners();
     return result;
   }
 
@@ -586,6 +686,8 @@ class SerialTrackingService extends ChangeNotifier {
     t.resumeFromLastOldChapter = -1;
     t.wasFinished = false;
     t.changedAt = 0;
+    t.updateNoticeShown = false;
+    t.pendingNoticeVisible = false;
   }
 
   void _scheduleSave({bool immediate = false}) {

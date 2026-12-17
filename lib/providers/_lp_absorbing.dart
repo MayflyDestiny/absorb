@@ -95,8 +95,8 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
             isFinished: (this as LibraryProvider).isItemFinishedByKey(key),
             addedAfterFinish: _finishedManualAbsorbAdds.contains(key),
             isActive: player.hasBook && key == activeKey,
-            keepFinished: PlayerSettings.keepFinishedInAbsorbing ||
-                (key.length <= 36 &&
+            keepFinished: key.length <= 36 &&
+                (!PlayerSettings.autoRemoveFinishedFromAbsorbing ||
                     SerialTrackingService.instance.isFollowed(key)),
           )) {
         continue;
@@ -124,8 +124,8 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
           isFinished: (this as LibraryProvider).isItemFinishedByKey(key),
           addedAfterFinish: _finishedManualAbsorbAdds.contains(key),
           isActive: player.hasBook && key == activeKey,
-          keepFinished: PlayerSettings.keepFinishedInAbsorbing ||
-              (key.length <= 36 &&
+          keepFinished: key.length <= 36 &&
+              (!PlayerSettings.autoRemoveFinishedFromAbsorbing ||
                   SerialTrackingService.instance.isFollowed(key)),
         );
 
@@ -755,12 +755,12 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
       force: true,
       knownProgress: isOffline ? null : _progressMap.values.toList(),
     );
-    final keepFinished =
-        itemId.length <= 36 && PlayerSettings.keepFinishedInAbsorbing;
+    final autoRemove = itemId.length > 36 ||
+        PlayerSettings.autoRemoveFinishedFromAbsorbing;
     if (fromRemote) {
-      // Finished on another device: leave Absorbing right away unless the
-      // keep-finished setting is on.
-      if (!keepFinished) _absorbingBookIds.remove(itemId);
+      // Finished on another device: leave Absorbing right away when auto-remove
+      // is on; otherwise keep it until the user removes it.
+      if (autoRemove) _absorbingBookIds.remove(itemId);
     } else if (_absorbingBookIds.remove(itemId)) {
       _absorbingBookIds.insert(0, itemId);
     }
@@ -869,7 +869,7 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
         await _refreshProgress();
         refreshProgressShelves(force: true, reason: 'item-finished');
         final keep = itemId.length <= 36 &&
-            (PlayerSettings.keepFinishedInAbsorbing ||
+            (!PlayerSettings.autoRemoveFinishedFromAbsorbing ||
                 SerialTrackingService.instance.isFollowed(itemId));
         if (keep) return;
         final player = AudioPlayerService();
@@ -882,7 +882,7 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
 
     if (isOffline) {
       final keep = itemId.length <= 36 &&
-          (PlayerSettings.keepFinishedInAbsorbing ||
+          (!PlayerSettings.autoRemoveFinishedFromAbsorbing ||
               SerialTrackingService.instance.isFollowed(itemId));
       if (!keep) removeFromAbsorbing(itemId);
     }

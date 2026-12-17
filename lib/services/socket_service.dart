@@ -20,6 +20,12 @@ class SocketService {
   String? _serverUrl;
   DateTime? _connectedAt;
 
+  /// Task ids of `watcher-scan` tasks currently running on the server. ABS's
+  /// folder watcher only puts libraryId/libraryName on the task itself; the
+  /// affected book arrives as the full item payload on `item_updated` while
+  /// one of these tasks is active.
+  final Set<String> _activeWatcherScanTasks = {};
+
   /// Set by the app: gets a new access token, which comes back through
   /// [updateToken]. True once there is one.
   Future<bool> Function()? onTokenExpired;
@@ -123,6 +129,10 @@ class SocketService {
 
   /// Called when a library item is added, updated, or removed.
   void Function(Map<String, dynamic> data)? onItemUpdated;
+
+  /// Called for `item_updated` events emitted while a server `watcher-scan`
+  /// task is active (the library's automatic file-change detector).
+  void Function(Map<String, dynamic> data)? onWatcherItemUpdated;
 
   /// Called when a library item is removed.
   void Function(Map<String, dynamic> data)? onItemRemoved;
@@ -265,6 +275,7 @@ class SocketService {
   void _handleTaskStarted(dynamic data) {
     final task = normalizeSocketMap(data);
     if (task == null) return;
+    _markWatcherScanTask(task, active: true);
     debugPrint('[Socket] Task started: ${task['action'] ?? task['id']}');
     _emitTaskStarted(task);
   }
@@ -277,9 +288,35 @@ class SocketService {
   void _handleTaskFinished(dynamic data) {
     final task = normalizeSocketMap(data);
     if (task == null) return;
+    _markWatcherScanTask(task, active: false);
     debugPrint('[Socket] Task finished: ${task['action'] ?? task['id']}');
     if (task['action'] == 'encode-m4b') onEncodeFinished?.call(task);
     _emitTaskFinished(task);
+  }
+
+  void _markWatcherScanTask(
+    Map<String, dynamic> task, {
+    required bool active,
+  }) {
+    if (task['action'] != 'watcher-scan') return;
+    final rawId = task['id'];
+    final id =
+        rawId is String && rawId.isNotEmpty ? rawId : '__watcher_scan__';
+    if (active) {
+      _activeWatcherScanTasks.add(id);
+    } else {
+      _activeWatcherScanTasks.remove(id);
+    }
+  }
+
+  void _dispatchItemUpdated(dynamic data) {
+    if (data is Map<String, dynamic>) {
+      final fromWatcher = _activeWatcherScanTasks.isNotEmpty;
+      onItemUpdated?.call(data);
+      if (fromWatcher) onWatcherItemUpdated?.call(data);
+    }
+    _emitItemUpdated(data);
+    _emitItemsChanged();
   }
 
   // Library-item change fan-out so screens can react to scan/watcher-driven
@@ -448,10 +485,9 @@ class SocketService {
         _emitItemsChanged();
       });
       _socket!.on('item_updated', (data) {
-        debugPrint('[Socket] Item updated');
-        if (data is Map<String, dynamic>) onItemUpdated?.call(data);
-        _emitItemUpdated(data);
-        _emitItemsChanged();
+        debugPrint('[Socket] Item updated'
+            '${_activeWatcherScanTasks.isNotEmpty ? ' (watcher-scan)' : ''}');
+        _dispatchItemUpdated(data);
       });
       _socket!.on('item_removed', (data) {
         debugPrint('[Socket] Item removed');
@@ -548,6 +584,7 @@ class SocketService {
             : 0;
         debugPrint('[Socket] Disconnected after ${duration}s (Reason: $reason)');
         _connectedAt = null;
+        _activeWatcherScanTasks.clear();
       });
 
       _socket!.onConnectError((err) {
@@ -558,6 +595,7 @@ class SocketService {
         debugPrint('[Socket] Reconnection attempts exhausted — giving up');
         _socket?.dispose();
         _socket = null;
+        _activeWatcherScanTasks.clear();
         onReconnectFailed?.call();
       });
     } catch (e) {
@@ -585,6 +623,7 @@ class SocketService {
     onProgressUpdated = null;
     onAuthenticated = null;
     onItemUpdated = null;
+    onWatcherItemUpdated = null;
     onItemRemoved = null;
     onSeriesUpdated = null;
     onCollectionUpdated = null;
@@ -593,6 +632,7 @@ class SocketService {
     onReconnectFailed = null;
     onEncodeFinished = null;
     onEreaderDevicesUpdated = null;
+    _activeWatcherScanTasks.clear();
   }
 
   /// Disconnect the socket but keep callbacks and credentials so we can
@@ -602,6 +642,7 @@ class SocketService {
     debugPrint('[Battery] Socket DISCONNECTED (soft, battery saving)');
     _socket!.dispose();
     _socket = null;
+    _activeWatcherScanTasks.clear();
   }
 
   /// Switch to a different server URL (e.g. local/remote swap).
@@ -658,9 +699,7 @@ class SocketService {
         _emitItemsChanged();
       });
       _socket!.on('item_updated', (data) {
-        if (data is Map<String, dynamic>) onItemUpdated?.call(data);
-        _emitItemUpdated(data);
-        _emitItemsChanged();
+        _dispatchItemUpdated(data);
       });
       _socket!.on('item_removed', (data) {
         if (data is Map<String, dynamic>) {
@@ -715,6 +754,7 @@ class SocketService {
             : 0;
         debugPrint('[Socket] Disconnected after ${duration}s (Reason: $reason)');
         _connectedAt = null;
+        _activeWatcherScanTasks.clear();
       });
 
       _socket!.onConnectError((err) {
@@ -725,6 +765,7 @@ class SocketService {
         debugPrint('[Socket] Reconnection attempts exhausted — giving up');
         _socket?.dispose();
         _socket = null;
+        _activeWatcherScanTasks.clear();
         onReconnectFailed?.call();
       });
     } catch (e) {

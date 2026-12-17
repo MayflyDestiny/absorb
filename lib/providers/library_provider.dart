@@ -22,7 +22,6 @@ import '../services/chromecast_service.dart';
 import '../services/bookmark_service.dart';
 import '../services/metadata_override_service.dart';
 import '../services/session_cache.dart';
-import '../services/playback_manifest.dart';
 import '../services/socket_service.dart';
 import '../services/book_search_index.dart';
 import '../services/home_widget_service.dart';
@@ -310,6 +309,7 @@ class LibraryProvider extends ChangeNotifier
         _absorbingItemCache.clear();
         _rollingDownloadSeries.clear();
         _itemUpdatedAt.clear();
+        _itemListSummaries.clear();
         _seriesBooksCache.clear();
         _seriesTabCache.clear();
         _personalizedInFlight = null;
@@ -488,6 +488,7 @@ class LibraryProvider extends ChangeNotifier
       _progressMap = {};
       _localProgressOverrides.clear();
       _itemUpdatedAt.clear();
+      _itemListSummaries.clear();
       _selectedLibraryId = null;
       _errorMessage = null;
       _connectivitySub?.cancel();
@@ -830,7 +831,9 @@ class LibraryProvider extends ChangeNotifier
             if (b is Map<String, dynamic>) {
               final id = b['id'] as String?;
               final ts = b['updatedAt'] as num?;
-              if (id != null && ts != null) registerUpdatedAt(id, ts.toInt());
+              if (id != null && ts != null) {
+                registerUpdatedAt(id, ts.toInt(), item: b);
+              }
             }
           }
         }

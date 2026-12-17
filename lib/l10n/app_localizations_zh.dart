@@ -653,7 +653,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serialUnfollowedToast => '已取消追更';
 
   @override
-  String get serialBadgeFollowing => '追更中';
+  String get serialBadgeFollowing => '连载中';
 
   @override
   String get serialCaughtUpLabel => '已追到最新';
@@ -665,7 +665,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serialFollowFinishedClearedToast => '已加入追更，已完成状态已取消';
 
   @override
-  String get serialFinishedDisabledToast => '追更中的书籍不能标记为已完成，请先取消追更';
+  String get serialFinishedDisabledToast => '连载中的书籍不能标记为已完成，请先取消追更';
 
   @override
   String get serialCaughtUpActionTitle => '已追到最新时点击播放';
@@ -677,19 +677,30 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serialCaughtUpShowHint => '显示等待更新提示';
 
   @override
-  String get serialKeepFinishedTitle => '播完后保留在正在收听';
+  String get serialAutoRemoveFinishedTitle => '播完后自动从正在收听移除';
 
   @override
-  String get serialKeepFinishedOnSubtitle => '开启 - 听完的书仍留在正在收听，直到手动移除';
+  String get serialAutoRemoveFinishedOnSubtitle => '开启 - 听完的书会自动从正在收听移除';
 
   @override
-  String get serialKeepFinishedOffSubtitle => '关闭 - 听完后从正在收听移除';
+  String get serialAutoRemoveFinishedOffSubtitle => '关闭 - 听完的书仍留在正在收听，直到手动移除';
+
+  @override
+  String get serialUpdateNoticeEveryStartTitle => '冷启动时重复显示新章节提示';
+
+  @override
+  String get serialUpdateNoticeEveryStartOnSubtitle =>
+      '开启 - 每次冷启动都会再次显示未读的新增章节数';
+
+  @override
+  String get serialUpdateNoticeEveryStartOffSubtitle =>
+      '关闭 - 每次新增章节只显示一次，后续冷启动不再显示';
 
   @override
   String get serialSettingsTitle => '追更设置';
 
   @override
-  String get serialSettingsSubtitle => '更新后的续播位置与收尾行为';
+  String get serialSettingsSubtitle => '更新后的续播位置、收尾与提示行为';
 
   @override
   String get serialResumePositionTitle => '更新后续播位置';
@@ -3306,10 +3317,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get chapterBarrier => '自动倒回不跨越章节';
+  String get chapterBarrier => '自动倒回跨越章节';
 
   @override
-  String get chapterBarrierSubtitle => '暂停恢复或新会话倒回时，最多退到当前章节开头，不进入上一章';
+  String get chapterBarrierOnSubtitle => '开启 - 倒回时可进入上一章';
+
+  @override
+  String get chapterBarrierOffSubtitle => '关闭 - 倒回最多退到当前章节开头';
 
   @override
   String get rewindInstant => '立即';
@@ -3665,7 +3679,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appCacheCleared => '进度缓存已清除';
 
   @override
-  String get clearCacheHint => '封面、进度、流媒体和残留文件，可分别清理。';
+  String get clearCacheHint => '封面、进度、流媒体和残留，分别清理。';
 
   @override
   String get clearCacheSheetTitle => '缓存清理';
@@ -3875,6 +3889,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localServerUrlHint => '192.168.1.100';
 
   @override
+  String get localServerUrlEmptyPrompt => '请输入本地服务器地址';
+
+  @override
   String get localServerUrlNotConnectedTitle => '未连接到本地服务器';
 
   @override
@@ -3919,10 +3936,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get alignChaptersTracksInfoContent =>
-      '服务器更新音轨后不会自动更新章节：例如删除了一集音频，章节里仍会保留那一集，播放时就显示它的标题但播的是下一集的内容。开启后，播放这本书时或服务器更新它的音轨时，若发现章节数与音轨数不一致，会按「每条音轨一章」在服务器上重建章节（标题取音轨标题，缺失时用文件名；起止按当前音轨时长累计），并立即生效。只检查正在播放的这本书，不会批量扫描书库。单个整文件内自动识别的章节（起止与本轨时间线一致）永远不会被扁平化或覆盖。';
+      '服务器的“自动检测媒体库变化”功能发现音频文件变化并更新音轨后不会重建章节：例如删除了一集音频，章节里仍会保留那一集，播放时就显示它的标题但播的是下一集的内容。开启后，应用收到该检测产生的对应书籍更新时，若章节数与音轨数不一致且章节时间线明显超出或不足，会按「每条音轨一章」在服务器上重建这本书的章节（标题取音频文件名；起止按该书的音轨时长累计），并更新本地缓存。只处理自动检测媒体库变化触发的更新，不响应手动编辑章节或其他更新。播放中若服务器章节或文件列表变化，只要能按文件 inode 对应到当前音轨，就会保持原音频继续播放并自动刷新本地章节列表、进度和正在播放标题；只有当前播放文件被删除、替换或无法对应时，才保留旧章节到下次起播。单个整文件内自动识别的章节永远不会被扁平化或覆盖。';
 
   @override
-  String get alignChaptersTracksOnSubtitle => '开启 - 章节数与音轨数不一致时自动重建';
+  String get alignChaptersTracksOnSubtitle => '开启 - 自动检测媒体库变化后按该书音轨重建章节';
 
   @override
   String get alignChaptersTracksOffSubtitle => '关闭 - 不自动修改服务器章节';
@@ -6016,7 +6033,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get githubProxyTitle => 'GitHub 加速代理';
 
   @override
-  String get githubProxySubtitle => '将更新下载通过镜像代理转发，在 GitHub 访问缓慢的地区可明显提速';
+  String get githubProxySubtitle => '更新下载与更新说明经镜像代理加速';
 
   @override
   String get githubProxyEnabledLabel => '启用代理';
