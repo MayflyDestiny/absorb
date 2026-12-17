@@ -2205,6 +2205,7 @@ class _StatsScreenState extends State<StatsScreen>
     final cardTint = coloredIconsNotifier.value ? tint : null;
     final isTappable = onTap != null;
     final tints = StatsTints(cs);
+    final iconColor = cardTint == null ? null : tints.of(cardTint);
     return Builder(builder: (context) {
     // Its corners as one of a joined group of cards, when it is in one.
     final cell = ExpressiveCell.cornersOf(context);
@@ -2212,21 +2213,24 @@ class _StatsScreenState extends State<StatsScreen>
     final card = Container(
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
       decoration: BoxDecoration(
-        color: tints.fill(cardTint, cs.onSurface.withValues(alpha: cell != null ? 0.05 : 0.04)),
+        // Keep the card surface neutral: the category tint lives on the icon
+        // only, so a grid of colored icons does not turn the whole page loud.
+        color: cs.onSurface.withValues(alpha: cell != null ? 0.05 : 0.04),
         borderRadius: corners,
         border: cell != null
             ? null
-            : Border.all(color: tints.border(cardTint, cs.onSurface.withValues(alpha: 0.06))),
+            : Border.all(color: cs.onSurface.withValues(alpha: 0.06)),
       ),
       child: Row(children: [
         Container(
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: tints.iconFill(cardTint),
+            color: iconColor?.withValues(alpha: 0.12) ??
+                cs.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(cell != null ? 20 : 12),
           ),
-          child: Icon(icon, color: tints.icon(cardTint), size: 22),
+          child: Icon(icon, color: iconColor ?? cs.onSurfaceVariant, size: 22),
         ),
         const SizedBox(width: 10),
         Expanded(

@@ -990,7 +990,10 @@ class _CardSpeedButtonInlineState extends State<CardSpeedButtonInline> {
 
 class CardSpeedSheet extends StatefulWidget {
   final AudioPlayerService player; final Color accent; final String? itemId; final String? libraryId;
-  const CardSpeedSheet({super.key, required this.player, required this.accent, this.itemId, this.libraryId});
+  /// Lets an owner (the reader's speed chip) show the new rate at once, even
+  /// before a book is loaded into the player.
+  final ValueChanged<double>? onSpeedChanged;
+  const CardSpeedSheet({super.key, required this.player, required this.accent, this.itemId, this.libraryId, this.onSpeedChanged});
   @override State<CardSpeedSheet> createState() => _CardSpeedSheetState();
 }
 
@@ -1045,8 +1048,9 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
     if (mounted) setState(() => _speed = (speed * 20).round() / 20.0);
   }
   void _setSpeed(double v) {
-    final s = (v * 20).round() / 20.0;
-    setState(() => _speed = s.clamp(0.5, 5.0));
+    final s = ((v * 20).round() / 20.0).clamp(0.5, 5.0);
+    setState(() => _speed = s);
+    widget.onSpeedChanged?.call(s);
     if (_isCasting) {
       ChromecastService().setSpeed(_speed);
     } else if (widget.player.hasBook) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:provider/provider.dart';
 import '../l10n/app_localizations.dart';
@@ -14,6 +15,7 @@ import '../services/ebook_progress_store.dart';
 import '../services/progress_sync_service.dart';
 import '../services/foliate_book_server.dart';
 import '../services/volume_key_service.dart';
+import '../utils/app_platform.dart';
 import 'adaptive_modal.dart';
 import 'open_at_row.dart';
 import 'tints.dart';
@@ -77,6 +79,8 @@ class _FoliateReaderViewState extends State<FoliateReaderView> with WidgetsBindi
   String? _tocLabel;
   List<_TocItem> _toc = [];
   bool _showControls = true;
+  bool _hcppActive = false;
+  bool _hcppChecked = false;
 
   // Tap handling. Taps arrive from a Flutter Listener (works on iOS) and a JS
   // click fallback (Android); both funnel through _readerTapAt, debounced so
@@ -96,11 +100,29 @@ class _FoliateReaderViewState extends State<FoliateReaderView> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (AppPlatform.isAndroid) {
+      unawaited(_detectHcpp());
+    } else {
+      _hcppChecked = true;
+    }
     _api = context.read<AuthProvider>().apiService;
     _lib = context.read<LibraryProvider>();
     _lib?.setReaderQuiet(true);
     _prepare();
     _volumeNav.attach();
+  }
+
+  Future<void> _detectHcpp() async {
+    if (!AppPlatform.isAndroid) return;
+    bool active = false;
+    try {
+      active = await HybridAndroidViewController.checkIfSupported();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _hcppActive = active;
+      _hcppChecked = true;
+    });
   }
 
   // Flush on background so an OS kill can't lose the last pages read.
@@ -437,7 +459,7 @@ Future<void> _loadInitialCfi() async {
     final l = AppLocalizations.of(context)!;
 
     Widget body;
-    if (_loading) {
+    if (_loading || !_hcppChecked) {
       body = const Center(child: CircularProgressIndicator());
     } else if (_error != null || _port == 0) {
       body = Center(
@@ -477,11 +499,11 @@ Future<void> _loadInitialCfi() async {
                     allowFileAccessFromFileURLs: true,
                     allowUniversalAccessFromFileURLs: true,
                     mediaPlaybackRequiresUserGesture: false,
-                    // Texture (virtual display) rendering instead of hybrid
-                    // composition: the latter stacks the native WebView over
-                    // the Flutter surface, so disposing it on pop flashes a
-                    // black frame.
-                    useHybridComposition: false,
+                    // Texture (virtual display) rendering when HCPP is not in
+                    // use; with HCPP active the engine takes the native hybrid
+                    // path regardless, but the plugin needs to skip its
+                    // non-hybrid workarounds so native selection handles work.
+                    useHybridComposition: _hcppActive,
                   ),
                   onWebViewCreated: (c) {
                     _controller = c;

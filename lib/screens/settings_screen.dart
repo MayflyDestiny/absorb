@@ -18,6 +18,7 @@ import '../providers/auth_provider.dart';
 import 'open_source_licenses_screen.dart';
 import '../providers/library_provider.dart';
 import '../services/audio_player_service.dart';
+import '../services/chromecast_service.dart';
 import '../services/serial_tracking_service.dart';
 import '../services/download_service.dart';
 import '../services/home_widget_service.dart';
@@ -330,6 +331,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _notifSpeedBookmark = false;
   bool _duckBriefInterruptions = false;
   bool _keepPlayingWithOtherApps = false;
+  bool _castThroughPhone = false;
   bool _autoplayOnCarConnect = false;
   bool _keepScreenOnPlayer = false;
   bool _keepScreenOnCarMode = false;
@@ -1756,6 +1758,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final carPodcastSort = await PlayerSettings.getCarPodcastSort();
     final carEpisodesOldestFirst = await PlayerSettings.getCarEpisodesOldestFirst();
     final carGroupContinue = await PlayerSettings.getCarGroupContinue();
+    final castThroughPhone = await PlayerSettings.getCastThroughPhone();
     unawaited(JsonFileCache.usageBytes().then((b) {
       if (mounted) setState(() => _jsonCacheBytes = b);
     }));
@@ -1794,6 +1797,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _liquidGlassNav = liquidGlassNav;
         _liquidGlassSupported = liquidGlassSupported;
         _keepPlayingWithOtherApps = keepPlayingWithOtherApps;
+        _castThroughPhone = castThroughPhone;
         _podcastTabLibraryId = podcastTabLibraryId;
         _episodeNotifMinutes = episodeNotifMinutes;
         _sleepRewindSeconds = sleepRewind;
@@ -5671,6 +5675,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ],
       ),
+      // BookOrbit always casts through the phone, so there is nothing to pick.
+      if (AppPlatform.isAndroid &&
+          !AppPlatform.isTv &&
+          ChromecastService.castSupported &&
+          !context.read<AuthProvider>().isBookOrbit)
+        SettingsGroup(
+          label: l.settingsGroupCasting,
+          children: [
+            SettingsSwitchTile(
+              title: l.castThroughPhoneLabel,
+              subtitle: l.castThroughPhoneSubtitle,
+              value: _castThroughPhone,
+              onChanged: _loaded ? (v) {
+                setState(() => _castThroughPhone = v);
+                PlayerSettings.setCastThroughPhone(v);
+              } : null,
+            ),
+          ],
+        ),
     ];
   }
 

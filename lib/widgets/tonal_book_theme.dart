@@ -52,9 +52,13 @@ ThemeData tonalBookThemeData(ThemeData theme, Color cover) {
 /// it; until then, and with Tonal off, the app's theme passes through
 /// untouched.
 class TonalBookTheme extends StatefulWidget {
-  const TonalBookTheme({super.key, required this.child});
+  const TonalBookTheme({super.key, required this.child, this.initialCover});
 
   final Widget child;
+
+  /// A cover colour already known when the sheet opens, so its first frame
+  /// is painted in the book's tonal shades instead of the app's.
+  final Color? initialCover;
 
   static void setCover(BuildContext context, Color? cover) =>
       context.findAncestorStateOfType<_TonalBookThemeState>()?._setCover(cover);
@@ -75,6 +79,12 @@ class _TonalBookThemeState extends State<TonalBookTheme> {
   ]);
 
   Color? _cover;
+
+  @override
+  void initState() {
+    super.initState();
+    _cover = widget.initialCover;
+  }
 
   void _setCover(Color? cover) {
     if (cover == _cover) return;

@@ -11630,6 +11630,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get readerSettings => 'リーダー設定';
 
   @override
+  String get readerBarDisplay => 'Reading';
+
+  @override
   String get readerFontSize => '文字サイズ';
 
   @override

@@ -11842,6 +11842,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerSettings => 'Reader Settings';
 
   @override
+  String get readerBarDisplay => 'Reading';
+
+  @override
   String get readerFontSize => 'Font Size';
 
   @override

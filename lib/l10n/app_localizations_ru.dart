@@ -12015,6 +12015,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get readerSettings => 'Настройки читалки';
 
   @override
+  String get readerBarDisplay => 'Reading';
+
+  @override
   String get readerFontSize => 'Размер шрифта';
 
   @override

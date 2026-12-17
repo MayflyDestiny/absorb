@@ -16,7 +16,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'dictionary_sheet.dart';
 import 'expressive.dart';
 import 'tints.dart';
-import '../services/dictionary_service.dart';
 import '../services/saved_words.dart';
 import 'saved_words_tab.dart';
 import 'package:provider/provider.dart';
@@ -226,7 +225,13 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   DateTime _readingActiveAt = DateTime.now();
   bool _readingAudioWasOn = false;
   double _audioTotal = 0;
-  bool _showControls = false;
+  final ValueNotifier<bool> _controlsShown = ValueNotifier(false);
+  bool get _showControls => _controlsShown.value;
+  set _showControls(bool value) {
+    if (_controlsShown.value == value) return;
+    _controlsShown.value = value;
+    if (mounted) _syncFrameTouch();
+  }
   // Where the remote's keys land: page turns, and OK for the controls.
   final _keysFocus = FocusNode(debugLabel: 'reader keys');
   // The controls bar: OK on a TV puts the remote straight in it, since from
@@ -266,6 +271,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   double? _touchDownX;
   double? _touchDownY;
   DateTime? _touchDownAt;
+  DateTime? _viewerDownAt;
   double? _ptrDownX;
   double? _ptrDownY;
 
@@ -561,6 +567,12 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   bool _entered = false;
   Animation<double>? _routeAnim;
 
+  // Whether the engine is actually using Hybrid Composition++. When it is,
+  // the WebView keeps its native selection handles and magnifier; otherwise
+  // the plugin falls back to the texture path.
+  bool _hcppActive = false;
+  bool _hcppChecked = false;
+
   // In-reader media controls (immersion reading) drive the shared player.
   int _forwardSkip = 15;
   int _backSkip = 15;
@@ -578,6 +590,9 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   bool _startingAudio = false;
   // Which control sits in the player bar's left slot.
   String _barAction = 'speed';
+  /// The book's effective audio speed, shown in the bottom-left chip even
+  /// before a book is loaded into the player (when player.speed is still 1.0).
+  double _readerSpeed = 1.0;
   // Held from initState so dispose can lift the quiet without a context read.
   late final LibraryProvider _quietLib;
 
@@ -586,6 +601,11 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ReadListenSync.instance.readerOpened(widget.itemId);
+    if (AppPlatform.isAndroid) {
+      unawaited(_detectHcpp());
+    } else {
+      _hcppChecked = true;
+    }
     unawaited(LyricsService.instance.reloadDisplayPrefs());
     _readingApi = context.read<AuthProvider>().apiService;
     // BookOrbit keeps reading time as reading, the way its own reader logs
@@ -1248,6 +1268,22 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     PlayerSettings.getBackSkip().then((v) {
       if (mounted && v != _backSkip) setState(() => _backSkip = v);
     });
+    _loadReaderSpeed();
+  }
+
+  Future<void> _loadReaderSpeed() async {
+    final player = AudioPlayerService();
+    double speed;
+    if (player.hasBook && player.currentItemId == widget.itemId) {
+      speed = player.speed;
+    } else {
+      final saved = await PlayerSettings.getBookSpeed(widget.itemId);
+      speed = saved ??
+          await PlayerSettings.defaultSpeedFor(libraryId: _quietLib.selectedLibraryId);
+    }
+    if (mounted && (speed - _readerSpeed).abs() > 0.001) {
+      setState(() => _readerSpeed = speed);
+    }
   }
 
   @override
@@ -1505,7 +1541,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         _armControlsHide();
         return;
       }
-      setState(() => _showControls = false);
+      _showControls = false;
     });
   }
 
@@ -1542,6 +1578,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         'notes' => Icons.sticky_note_2_outlined,
         'autoscroll' => Icons.swap_vert_rounded,
         'chapters' => Icons.toc_rounded,
+        'settings' => Icons.tune_rounded,
         _ => Icons.text_fields_rounded,
       };
 
@@ -1752,6 +1789,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _keysFocus.dispose();
     _controlsScope.dispose();
     _topBarScope.dispose();
+    _controlsShown.dispose();
     _sentenceAutoTimer?.cancel();
     _sentenceSyncTimer?.cancel();
     _narrationSpotTimer?.cancel();
@@ -1987,7 +2025,11 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
 
   void _toggleControls() {
     _wakeScreenAgain();
-    setState(() => _showControls = !_showControls);
+    if (AppPlatform.isTv) {
+      setState(() => _showControls = !_showControls);
+    } else {
+      _showControls = !_showControls;
+    }
     _armControlsHide();
     if (AppPlatform.isTv) {
       if (!_showControls) {
@@ -2053,6 +2095,9 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     // zone editor covers the page the same way, and a press on its card has
     // turned the page beneath it on e-ink readers.
     if (_autoScroll || _editingTapZones || _pinchStart != null) return;
+    // A long press that just raised the selection menu must not also count
+    // as a page-turn / menu tap when the finger lifts.
+    if (_selectionText != null || _selectionCfi != null || _selectionRect != null) return;
     final now = DateTime.now();
     final sinceMs = now.difference(_lastReaderTap).inMilliseconds;
     if (sinceMs < 350) {
@@ -2267,7 +2312,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   void _queueCurlShot() {
     if (!_curlOn) return;
     _curlShotTimer?.cancel();
-    _curlShotTimer = Timer(const Duration(milliseconds: 300), () async {
+    _curlShotTimer = Timer(const Duration(milliseconds: 120), () async {
       if (!mounted || _curling || !_curlOn) return;
       final cfi = _currentCfi;
       final shot = await _pictureOfPage();
@@ -2513,8 +2558,14 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         }
         function onTap(e, kind){
           try {
-            var win = e.view || window;
-            var sel = win.getSelection ? win.getSelection() : null;
+            var doc = (e.target && e.target.ownerDocument) ||
+              (e.currentTarget && e.currentTarget.ownerDocument) ||
+              (e.view && e.view.document) || document;
+            var win = null;
+            try { win = doc.defaultView; } catch(err){}
+            if (!win) win = e.view || window;
+            var sel = null;
+            try { sel = win.getSelection ? win.getSelection() : null; } catch(err){}
             if (sel && String(sel).length > 0) return; // selecting text, not a tap
             // The book's own frame is as wide as every page of the chapter
             // side by side, so a spot in it is placed on the screen through
@@ -2536,9 +2587,9 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           try {
             // Track the touch start and whether the gesture became a drag, so a
             // swipe doesn't fall through to a center-tap (menu toggle) on release.
-            var _tsx=null,_tsy=null,_dragged=false;
+            var _tsx=null,_tsy=null,_dragged=false,_tdownAt=0;
             doc.addEventListener('touchstart',function(e){
-              if(e.touches.length===1){_tsx=e.touches[0].clientX;_tsy=e.touches[0].clientY;_dragged=false;}
+              if(e.touches.length===1){_tsx=e.touches[0].clientX;_tsy=e.touches[0].clientY;_dragged=false;_tdownAt=Date.now();}
               else{_tsx=null;}
             },{passive:true});
             // In scroll mode nothing moves sideways, and a listener that can
@@ -2548,8 +2599,18 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
               if(_tsx==null)return;
               var dx=Math.abs(e.touches[0].clientX-_tsx),dy=Math.abs(e.touches[0].clientY-_tsy);
               if(dx>10||dy>10)_dragged=true;
-              // Swallow horizontal drags so epub.js can't partially scroll the column.
-              if(dx>dy&&!scrolled)e.preventDefault();
+              // Dragging a selection handle is a horizontal drag the browser
+              // must keep; page turns are already blocked while selecting.
+              var sel=null;
+              try { sel = doc.defaultView ? doc.defaultView.getSelection() : null; } catch(err){}
+              if(sel && String(sel).length>0) return;
+              // A long press belongs to text selection (including dragging the
+              // word out), not to our swipe blocker.
+              if(Date.now()-_tdownAt>350) return;
+              // Swallow horizontal drags so epub.js can't partially scroll the column,
+              // but only once it really is a drag - a tiny jitter must not
+              // cancel the browser's long-press selection.
+              if(_dragged&&dx>dy&&dx>10&&!scrolled)e.preventDefault();
             },{passive:scrolled});
             function onTapGuarded(e,kind){
               if(_dragged){ if(kind==='touchend')_dragged=false; return; }
@@ -3365,6 +3426,9 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _hasBookmarkAtCurrent = cfi != null &&
         _annotations.any((a) => a.type == AnnotationType.bookmark && a.cfi == cfi);
   }
+
+  bool get _hasSelection =>
+      _selectionText != null || _selectionCfi != null || _selectionRect != null;
 
   void _clearSelection() {
     _selectionText = null;
@@ -8471,6 +8535,19 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     return _viewerPadding!;
   }
 
+  Future<void> _detectHcpp() async {
+    if (!AppPlatform.isAndroid) return;
+    bool active = false;
+    try {
+      active = await HybridAndroidViewController.checkIfSupported();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _hcppActive = active;
+      _hcppChecked = true;
+    });
+  }
+
   Widget _buildViewerArea(Widget viewer) {
 if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
     final palette = _resolvePalette(context);
@@ -8493,6 +8570,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 onPointerDown: (e) {
                   _ptrDownX = e.localPosition.dx;
                   _ptrDownY = e.localPosition.dy;
+                  _viewerDownAt = DateTime.now();
                   _pinchDown(e);
                   _curlDragDown(e);
                   _pageDragDown(e);
@@ -8510,6 +8588,8 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 },
                 onPointerUp: (e) {
                   final pinched = _pinchStart != null || _sizePreview != null;
+                  final downAt = _viewerDownAt;
+                  _viewerDownAt = null;
                   _pinchUp(e);
                   _pageDragUp(e);
                   final w = cons.maxWidth;
@@ -8518,6 +8598,13 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                   _ptrDownX = null;
                   _ptrDownY = null;
                   if (_curlDragUp(e) || pinched) return;
+                  if (downAt != null &&
+                      DateTime.now().difference(downAt).inMilliseconds >= 400) {
+                    return;
+                  }
+                  if (_selectionText != null || _selectionCfi != null || _selectionRect != null) {
+                    return;
+                  }
                   if (!_scroll &&
                       !_inkHoldsPage &&
                       dragMovesPage(dx: dx, dy: dy, slop: 16, scroll: false, swipeTurns: _swipeTurns)) {
@@ -8863,6 +8950,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
   Listenable? _readerActionListenable(String id) => switch (id) {
         'cast' => ChromecastService(),
         'download' => DownloadService(),
+        'speed' => Listenable.merge([AudioPlayerService(), PlayerSettings.settingsChanged]),
         _ => null,
       };
 
@@ -8899,6 +8987,12 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                   player: player,
                   accent: accent,
                   itemId: widget.itemId,
+                  libraryId: _quietLib.selectedLibraryId,
+                  onSpeedChanged: (s) {
+                    if (mounted && (s - _readerSpeed).abs() > 0.001) {
+                      setState(() => _readerSpeed = s);
+                    }
+                  },
                 ),
               ),
         );
@@ -9016,8 +9110,12 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
   /// The player bar's left slot. Long press swaps what sits there.
   Widget _barShortcut(Color fg, Color dim) {
     final id = _barActionId;
+    final player = AudioPlayerService();
     Widget build() {
       final a = _readerAction(id);
+      final shownSpeed = player.hasBook && player.currentItemId == widget.itemId
+          ? player.speed
+          : _readerSpeed;
       return GestureDetector(
         onLongPress: _pickBarAction,
         child: id == 'speed'
@@ -9030,7 +9128,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 onPressed: a.onTap,
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(_speedLabel(AudioPlayerService().speed),
+                  child: Text(_speedLabel(shownSpeed),
                       maxLines: 1,
                       softWrap: false,
                       style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
@@ -9618,7 +9716,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
     final on = _barButtonLit(id);
     final label = switch (id) {
       'notes' => l.notes,
-      'settings' => l.readerSectionText,
+      'settings' => l.readerBarDisplay,
       _ => _barButtonLabel(l, id),
     };
     return Semantics(
@@ -9685,7 +9783,9 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
 
     // Hold the heavy WebView until the open animation finishes — mounting it
     // mid-transition (e.g. for an already-cached book) stutters the slide-in.
-    if (_loading || !_entered) {
+    // Also wait for the HCPP probe so the WebView is created in the right
+    // platform view mode from its first frame.
+    if (_loading || !_entered || !_hcppChecked) {
       return _wrap(const SizedBox.expand(), bg);
     }
 
@@ -9713,7 +9813,8 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
           // bar pinned, it is a shorter box under the bar rather than a full
           // page with the bar over it, so nothing the page shows is hidden
           // and read along and auto scroll measure the page they can see.
-          _withPinnedTopBar(bg, fg, fgDim, accent, _buildViewerArea(EpubViewer(
+          _withPinnedTopBar(bg, fg, fgDim, accent, _buildViewerArea(
+              EpubViewer(
               key: ValueKey(_viewerKey),
               epubSource: EpubSource.fromSource(_ebookSource!),
               epubController: _epubController!,
@@ -9776,7 +9877,13 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 setState(() => _error = AppLocalizations.of(context)!.readerCouldNotOpen);
               },
               suppressNativeContextMenu: true,
+              useHybridComposition: _hcppActive,
               onSelection: _onSelection,
+              onSelectionChanging: () {
+                if (mounted && _selectionRect != null) {
+                  setState(() => _selectionRect = null);
+                }
+              },
               onDeselection: () {
                 if (mounted) setState(() => _clearSelection());
               },
@@ -9939,11 +10046,18 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 // onTouchDown doesn't fire reliably on iOS; if we never got a
                 // down point, treat this as a tap (0 movement) instead of
                 // rejecting it, otherwise no taps register at all.
+                final downAt = _touchDownAt;
                 final dx = _touchDownX != null ? (x - _touchDownX!).abs() : 0.0;
                 final dy = _touchDownY != null ? (y - _touchDownY!).abs() : 0.0;
                 _touchDownX = null;
                 _touchDownY = null;
                 _touchDownAt = null;
+                if ((downAt != null &&
+                        DateTime.now().difference(downAt).inMilliseconds >= 400) ||
+                    _selectionText != null ||
+                    _selectionCfi != null) {
+                  return;
+                }
                 if (dx > 0.05 || dy > 0.05) {
                   // Disappearing Ink holds the page: a swipe moved nothing.
                   if (_inkHoldsPage) return;
@@ -9969,19 +10083,12 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
           // at the bottom now, in thumb reach. Pinned, it sits above the page
           // in the column built below instead of fading in over it.
           if (!_pinTop)
-            AnimatedOpacity(
-              opacity: _showControls ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 200),
-              child: IgnorePointer(
-                ignoring: !_showControls,
-                child: ExcludeFocus(
-                excluding: AppPlatform.isTv && !_showControls,
-                // Solid behind everything in the bar, so the page never shows
-                // through its text; the fade into the page comes after it.
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: _controlsShown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                     _controlsTouchGuard(Container(
                       color: bg,
                       child: SafeArea(
@@ -10019,12 +10126,30 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                       ),
                     ),
                   ],
-                )),
+                ),
+              builder: (context, show, child) => AnimatedOpacity(
+                opacity: show ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 200),
+                child: IgnorePointer(
+                  ignoring: !show,
+                  child: ExcludeFocus(
+                    excluding: AppPlatform.isTv && !show,
+                    child: child!,
+                  ),
+                ),
               ),
             ),
 
           if (!AppPlatform.isTv)
-            Positioned(left: 0, right: 0, bottom: 0, child: _buildDock(bg, fg, accent)),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _controlsShown,
+                builder: (context, _, __) => _buildDock(bg, fg, accent),
+              ),
+            ),
 
           // On a TV the controls stay one bar along the bottom for the remote.
           if (AppPlatform.isTv)
@@ -10238,7 +10363,17 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
       },
       child: _wrap(viewerBody, bg),
     );
-    if (!AppPlatform.isTv) return reader;
+    if (!AppPlatform.isTv) {
+      // Back dismisses an active text selection before it closes the book.
+      return PopScope(
+        canPop: !_hasSelection,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (_hasSelection) _dismissSelection();
+        },
+        child: reader,
+      );
+    }
     // On a TV, Back puts the controls away before it closes the book, and
     // the remote goes back to turning pages.
     return PopScope(

@@ -11987,6 +11987,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get readerSettings => 'Reader-Einstellungen';
 
   @override
+  String get readerBarDisplay => 'Reading';
+
+  @override
   String get readerFontSize => 'Schriftgröße';
 
   @override

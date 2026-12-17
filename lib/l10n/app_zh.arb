@@ -6611,6 +6611,7 @@
   "moreActions": "更多",
   "readerChapters": "章节",
   "readerSettings": "阅读器设置",
+  "readerBarDisplay": "阅读设置",
   "readerFontSize": "字体大小",
   "readerLineSpacing": "行距",
   "readerTextAlignment": "对齐方式",

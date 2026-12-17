@@ -12007,6 +12007,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get readerSettings => 'Paramètres du lecteur';
 
   @override
+  String get readerBarDisplay => 'Reading';
+
+  @override
   String get readerFontSize => 'Taille de la police';
 
   @override

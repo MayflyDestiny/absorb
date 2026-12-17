@@ -107,8 +107,20 @@ class CoverAccents {
   static final Map<String, Future<Color?>> _inFlight = {};
   static Map<String, int>? _saved;
 
+  /// Load the saved seeds so [known] can answer synchronously for a cover
+  /// that was already extracted in an earlier run.
+  static Future<void> preload() => _loadSaved();
+
   /// The accent of the cover at [url] when it is already known, else null.
-  static Color? known(String url) => _known[_keyOf(url)];
+  static Color? known(String url) {
+    final key = _keyOf(url);
+    if (_known.containsKey(key)) return _known[key];
+    final argb = _saved?[key];
+    if (argb == null) return null;
+    final color = Color(argb);
+    _known[key] = color;
+    return color;
+  }
 
   /// The accent of the cover at [url], read through [provider] when it is
   /// not known yet. Null when the cover has no usable color.

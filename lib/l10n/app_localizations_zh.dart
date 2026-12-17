@@ -11454,6 +11454,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerSettings => '阅读器设置';
 
   @override
+  String get readerBarDisplay => '阅读设置';
+
+  @override
   String get readerFontSize => '字体大小';
 
   @override

@@ -58,6 +58,7 @@ class EpubViewer extends StatefulWidget {
     this.onLoadError,
     this.onTouchDown,
     this.onTouchUp,
+    this.useHybridComposition = false,
     this.suppressNativeContextMenu = false,
     this.clearSelectionOnPageChange = true,
     this.selectAnnotationRange = false,
@@ -130,6 +131,13 @@ class EpubViewer extends StatefulWidget {
   ///Provides the CFI range and the selection rect (same format as onSelection)
   final void Function(String cfiRange, Map<String, dynamic>? rect)?
   onAnnotationClicked;
+
+  /// Whether the Android WebView should take the native hybrid-view path.
+  ///
+  /// True is for when the engine is using Hybrid Composition++ (or classic
+  /// hybrid composition), so the WebView keeps native selection handles and
+  /// the system magnifier. False renders through the texture path.
+  final bool useHybridComposition;
 
   /// Context menu for text selection.
   /// If null, the default context menu will be used.
@@ -237,32 +245,13 @@ class _EpubViewerState extends State<EpubViewer> {
 
   Timer?
   _selectionCheckTimer; // Timer to periodically verify selection still exists
+  Timer? _longPressStartTimer;
+  Timer? _longPressPollTimer;
 
   InAppWebViewController? webViewController;
 
-  InAppWebViewSettings settings = InAppWebViewSettings(
-    isInspectable: kDebugMode,
-    javaScriptEnabled: true,
-    mediaPlaybackRequiresUserGesture: false,
-    transparentBackground: true,
-    // Render the Android WebView into a texture (virtual display) instead of
-    // stacking the native view over the Flutter surface (hybrid composition).
-    // With hybrid composition, disposing the platform view while the reader
-    // page is popped flashes a black frame; the texture path has no native
-    // surface to tear down, so the exit is clean.
-    useHybridComposition: false,
-    supportZoom: false,
-    allowsInlineMediaPlayback: true,
-    disableLongPressContextMenuOnLinks: false,
-    iframeAllowFullscreen: true,
-    allowsLinkPreview: false,
-    verticalScrollBarEnabled: false,
-    selectionGranularity: SelectionGranularity.CHARACTER,
-    // The page lives on a file: URL and fetches the book from the loopback
-    // server; without this the browser treats that as a cross-origin request
-    // from a file page and refuses it.
-    allowUniversalAccessFromFileURLs: true,
-  );
+  InAppWebViewSettings? _settings;
+  InAppWebViewSettings get settings => _settings!;
 
   LocalBookServer? _bookServer;
   ZipBookServer? _zipServer;
@@ -270,6 +259,28 @@ class _EpubViewerState extends State<EpubViewer> {
   @override
   void initState() {
     super.initState();
+    _settings = InAppWebViewSettings(
+      isInspectable: kDebugMode,
+      javaScriptEnabled: true,
+      mediaPlaybackRequiresUserGesture: false,
+      transparentBackground: true,
+      // With HCPP active this makes the plugin take its native hybrid-view
+      // path (no virtual-display container/focus hacks), so native selection
+      // handles and the system magnifier keep working. Without HCPP it falls
+      // back to the texture path, which also avoids the old hybrid-exit flash.
+      useHybridComposition: widget.useHybridComposition,
+      supportZoom: false,
+      allowsInlineMediaPlayback: true,
+      disableLongPressContextMenuOnLinks: false,
+      iframeAllowFullscreen: true,
+      allowsLinkPreview: false,
+      verticalScrollBarEnabled: false,
+      selectionGranularity: SelectionGranularity.CHARACTER,
+      // The page lives on a file: URL and fetches the book from the loopback
+      // server; without this the browser treats that as a cross-origin request
+      // from a file page and refuses it.
+      allowUniversalAccessFromFileURLs: true,
+    );
   }
 
   /// Block or unblock gestures using CSS touch-action when selection is active
@@ -804,25 +815,25 @@ class _EpubViewerState extends State<EpubViewer> {
           // On iPad, long press creates selection but events don't fire
           // Trigger JavaScript to check for selection after a delay
           // Also set up periodic checking for selection changes (when handles are dragged)
-          Future.delayed(const Duration(milliseconds: 300), () {
-            controller.evaluateJavascript(
-              source: 'checkSelectionAfterLongPress()',
-            );
+          _longPressStartTimer?.cancel();
+          _longPressPollTimer?.cancel();
+          _longPressStartTimer = Timer(const Duration(milliseconds: 300), () {
+            if (!mounted || controller != webViewController) return;
+            unawaited(_runJs(controller, 'checkSelectionAfterLongPress()'));
 
             // Set up periodic checking for selection changes (when handles are dragged)
             // Check every 150ms for up to 10 seconds after long press
             var checkCount = 0;
             var maxChecks = 67; // 67 * 150ms = ~10 seconds
-            Timer.periodic(const Duration(milliseconds: 150), (timer) {
+            _longPressPollTimer = Timer.periodic(const Duration(milliseconds: 150), (timer) {
               checkCount++;
-              if (checkCount > maxChecks) {
+              if (checkCount > maxChecks || !mounted || controller != webViewController) {
                 timer.cancel();
+                if (identical(_longPressPollTimer, timer)) _longPressPollTimer = null;
                 return;
               }
 
-              controller.evaluateJavascript(
-                source: 'checkSelectionPeriodically()',
-              );
+              unawaited(_runJs(controller, 'checkSelectionPeriodically()'));
             });
           });
         },
@@ -871,9 +882,19 @@ class _EpubViewerState extends State<EpubViewer> {
     _selectionCheckTimer = null;
   }
 
+  Future<void> _runJs(InAppWebViewController controller, String source) async {
+    try {
+      await controller.evaluateJavascript(source: source);
+    } catch (_) {}
+  }
+
   @override
   void dispose() {
     _stopSelectionMonitoring();
+    _longPressStartTimer?.cancel();
+    _longPressStartTimer = null;
+    _longPressPollTimer?.cancel();
+    _longPressPollTimer = null;
     _bookServer?.stop();
     _bookServer = null;
     _zipServer?.stop();

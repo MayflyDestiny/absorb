@@ -12059,6 +12059,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get readerSettings => 'Ustawienia czytnika';
 
   @override
+  String get readerBarDisplay => 'Reading';
+
+  @override
   String get readerFontSize => 'Rozmiar czcionki';
 
   @override

@@ -35,14 +35,24 @@ abstract final class PlayerCardSlot {
   static Rect of(BuildContext context, {required bool workspace}) {
     final screen = MediaQuery.sizeOf(context);
     if (workspace) return _inPane(context, screen);
+    bool fits(Rect r) =>
+        (Offset.zero & screen).contains(r.center) &&
+        r.width > 0 &&
+        r.height > 0 &&
+        r.width <= screen.width &&
+        r.height <= screen.height &&
+        r.left >= -1 &&
+        r.top >= -1 &&
+        r.right <= screen.width + 1 &&
+        r.bottom <= screen.height + 1;
     final measured = measure?.call();
-    if (measured != null && (Offset.zero & screen).contains(measured.center)) {
+    if (measured != null && fits(measured)) {
       _last = measured;
       _lastScreen = screen;
       return measured;
     }
     final last = _last;
-    if (last != null && _lastScreen == screen) return last;
+    if (last != null && _lastScreen == screen && fits(last)) return last;
     // The Absorbing page hasn't been opened yet: where its card will be,
     // going by its header, page dots and the tab bar.
     final p = MediaQuery.viewPaddingOf(context);
@@ -128,6 +138,12 @@ class CoverOrigin extends StatefulWidget {
       final tapped = TapSpot.of(context);
       if (tapped == null) return null;
       for (final o in CoverOriginState._all) {
+        if (!o.mounted) continue;
+        // Routes under the current one (a reader, another sheet) are still
+        // mounted with their covers laid out; a tap on the top page must not
+        // pick one of those hidden tiles as the thing this card grows from.
+        final route = ModalRoute.of(o.context);
+        if (route != null && !route.isCurrent) continue;
         final rect = o.shown ? o.rect : null;
         if (rect != null && tapped.inflate(1).contains(rect.topLeft) && tapped.inflate(1).contains(rect.bottomRight)) {
           return o;

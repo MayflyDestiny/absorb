@@ -25,6 +25,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cached_network_image_platform_interface/cached_network_image_platform_interface.dart'
     show ImageRenderMethodForWeb;
 import '../utils/cover_accent.dart';
+import '../services/cover_cache_manager.dart';
+import '../services/cover_palette_cache.dart';
+import 'stable_cached_network_image.dart' show coverCacheIdentity;
 import '../utils/series_id.dart';
 import '../tv/tv_book_screen.dart' show openTvBook;
 import '../utils/app_platform.dart';
@@ -98,6 +101,98 @@ import '../utils/desktop_workspace.dart';
 /// still-running animation; deferring it until the sheet settles and caching
 /// the derived scheme per (brightness, cover) keeps repeat opens jank-free.
 final Map<String, ColorScheme> _coverSchemeCache = {};
+final Map<String, Color> _coverSeedCache = {};
+
+/// The cover colours already available without decoding anything: the sheet's
+/// in-memory cache, the cover-accent seeds (memory or prefs from an earlier
+/// run), or the palette cache shared with the home/absorbing cards.
+({Color? seed, ColorScheme scheme})? _cachedCoverColours(
+  String url,
+  String sampleUrl,
+  Brightness brightness,
+) {
+  final key = '$brightness|$url';
+  final cachedScheme = _coverSchemeCache[key];
+  final seed = CoverAccents.known(url) ??
+      _coverSeedCache[key] ??
+      CoverPaletteCache.instance.accentFor(coverCacheIdentity(sampleUrl));
+  if (seed == null) {
+    return cachedScheme == null ? null : (seed: null, scheme: cachedScheme);
+  }
+  final scheme = cachedScheme ?? schemeFromCover(seed, brightness);
+  _coverSchemeCache[key] = scheme;
+  _coverSeedCache[key] = seed;
+  return (seed: seed, scheme: scheme);
+}
+
+/// Reads a small cover through the same stable disk-cache key the cover tiles
+/// use, so a cover already on screen comes from disk instead of the network.
+ImageProvider _coverAccentProvider(LibraryProvider lib, String url) {
+  if (isLocalFilePath(url)) {
+    return ResizeImage(FileImage(File(url)), width: 96, height: 96);
+  }
+  return ResizeImage(
+    CachedNetworkImageProvider(
+      url,
+      headers: lib.mediaHeaders,
+      cacheKey: coverCacheIdentity(url),
+    ),
+    width: 96,
+    height: 96,
+  );
+}
+
+final Map<String, Future<Color?>> _coverAccentRequests = {};
+
+/// Reuses whichever cover copy the tiles already cached - grid tiles key by
+/// the stable identity, cards may keep the raw URL - before going to network.
+Future<Color?> _coverAccentFor(
+  LibraryProvider lib,
+  String itemId,
+  String seedUrl,
+) {
+  final key = coverCacheIdentity(seedUrl);
+  final running = _coverAccentRequests[key];
+  if (running != null) return running;
+  final found = _findCoverAccent(lib, itemId, seedUrl).whenComplete(() {
+    _coverAccentRequests.remove(key);
+  });
+  _coverAccentRequests[key] = found;
+  return found;
+}
+
+Future<Color?> _findCoverAccent(
+  LibraryProvider lib,
+  String itemId,
+  String seedUrl,
+) async {
+  if (isLocalFilePath(seedUrl)) {
+    return CoverAccents.seed(seedUrl, _coverAccentProvider(lib, seedUrl));
+  }
+  final keys = <String>[];
+  void addKey(String url) {
+    keys.add(coverCacheIdentity(url));
+    keys.add(url);
+  }
+
+  addKey(seedUrl);
+  for (final width in const [200, 800, 1200]) {
+    final url = lib.getCoverUrl(itemId, width: width);
+    if (url != null && url.isNotEmpty && !isLocalFilePath(url)) addKey(url);
+  }
+  final seen = <String>{};
+  for (final key in keys) {
+    if (!seen.add(key)) continue;
+    try {
+      final info = await CoverCacheManager.instance.getFileFromCache(key);
+      final file = info?.file;
+      if (file == null || !file.existsSync() || file.lengthSync() == 0) continue;
+      final provider = ResizeImage(FileImage(file), width: 96, height: 96);
+      return await CoverAccents.seed(seedUrl, provider);
+    } catch (_) {}
+  }
+  return CoverAccents.seed(seedUrl, _coverAccentProvider(lib, seedUrl));
+}
 
 /// A book's details, the size and place of a player card. Opened from a
 /// cover they grow out of it, and given a player card as [front] they are its
@@ -122,34 +217,92 @@ void showBookDetailSheet(
   }
   final origin = front == null ? CoverOrigin.within(context) : null;
   final lib = context.read<LibraryProvider>();
-  showStackableCard(
-    context,
-    address: WebLocation.bookPopup(itemId),
-    BookDetailsCardRoute(
-      workspace: isDesktopWorkspace(context),
-      still: PlayerSettings.einkMode || MediaQuery.disableAnimationsOf(context),
-      front: front,
-      origin: origin,
-      from: front == null ? cardSpot(context) : null,
-      cover: origin == null ? null : _bigCover(lib, itemId, square: origin.isSquare),
-      onClosed: stackableCardClosed,
-      builder: (ctx, sc) => TonalBookTheme(
-      child: _BookDetailSheetContent(
-        itemId: itemId,
-        scrollController: sc,
-        initialItem: (lib.isOffline ? _keptItem(itemId) : null) ??
-            WholeBooks.of(context.read<AuthProvider>(), itemId) ??
-            initialItem ??
-            item ??
-            origin?.widget.item,
-        coverShown: front?.backCover != null,
-        sourcePlaylistId: sourcePlaylistId,
-        sourceCollectionId: sourceCollectionId,
-        sourceCollectionName: sourceCollectionName,
+  final resolvedItem = (lib.isOffline ? _keptItem(itemId) : null) ??
+      WholeBooks.of(context.read<AuthProvider>(), itemId) ??
+      initialItem ??
+      item ??
+      origin?.widget.item;
+  final brightness = Theme.of(context).brightness;
+  final coverUrl = PlayerSettings.einkMode
+      ? null
+      : lib.getCoverUrl(itemId, width: 800);
+  final sampleUrl = PlayerSettings.einkMode
+      ? null
+      : lib.getCoverUrl(itemId, width: 400);
+  final initialColours = coverUrl == null
+      ? null
+      : _cachedCoverColours(coverUrl, sampleUrl ?? coverUrl, brightness);
+
+  void present(({Color? seed, ColorScheme scheme})? colours) {
+    if (!context.mounted) return;
+    showStackableCard(
+      context,
+      address: WebLocation.bookPopup(itemId),
+      BookDetailsCardRoute(
+        workspace: isDesktopWorkspace(context),
+        still: PlayerSettings.einkMode || MediaQuery.disableAnimationsOf(context),
+        front: front,
+        origin: origin,
+        from: front == null ? _safeCardSpot(context) : null,
+        cover: origin == null ? null : _bigCover(lib, itemId, square: origin.isSquare),
+        onClosed: stackableCardClosed,
+        builder: (ctx, sc) => TonalBookTheme(
+          initialCover: colours?.seed,
+          child: _BookDetailSheetContent(
+            itemId: itemId,
+            scrollController: sc,
+            initialItem: resolvedItem,
+            initialCoverScheme: colours?.scheme,
+            initialCoverUrl: coverUrl,
+            coverShown: front?.backCover != null,
+            sourcePlaylistId: sourcePlaylistId,
+            sourceCollectionId: sourceCollectionId,
+            sourceCollectionName: sourceCollectionName,
+          ),
+        ),
       ),
-      ),
-    ),
-  );
+    );
+  }
+
+  // A cover already seen, or one whose colour was saved by an earlier run,
+  // paints the gradient on the very first frame. For a never-seen cover read
+  // it from the tile's already-cached image (a few ms) before opening; never
+  // keep the tap waiting on a slow network fetch.
+  if (initialColours != null ||
+      coverUrl == null ||
+      front != null ||
+      PlayerSettings.einkMode) {
+    present(initialColours);
+    return;
+  }
+  final seedUrl = sampleUrl ?? coverUrl;
+  final request = _coverAccentFor(lib, itemId, seedUrl);
+  unawaited(() async {
+    Color? seed;
+    try {
+      seed = await request.timeout(const Duration(milliseconds: 120));
+    } catch (_) {}
+    if (!context.mounted) return;
+    ColorScheme? scheme;
+    if (seed != null) {
+      scheme = schemeFromCover(seed, brightness);
+      final key = '$brightness|$coverUrl';
+      _coverSchemeCache[key] = scheme;
+      _coverSeedCache[key] = seed;
+    }
+    present(seed == null || scheme == null ? null : (seed: seed, scheme: scheme));
+  }());
+}
+
+/// The tapped thing's rect, kept inside the screen so an off-screen or
+/// partially scrolled tile can never make the card start outside the window.
+Rect? _safeCardSpot(BuildContext context) {
+  final spot = cardSpot(context);
+  if (spot == null) return null;
+  final screen = Offset.zero & MediaQuery.sizeOf(context);
+  final clipped = spot.intersect(screen);
+  if (clipped.width < 16 || clipped.height < 16) return null;
+  return clipped;
 }
 
 /// The book as it was saved with its download or kept ebook.
@@ -300,6 +453,10 @@ class _BookDetailSheetContent extends StatefulWidget {
   /// The player card has a cover for the book, whatever the copy it was
   /// opened with says.
   final bool coverShown;
+  /// Colours resolved before the sheet opened, so its first frame already
+  /// paints the cover gradient instead of the plain scaffold background.
+  final ColorScheme? initialCoverScheme;
+  final String? initialCoverUrl;
   const _BookDetailSheetContent({
     required this.itemId,
     required this.scrollController,
@@ -309,6 +466,8 @@ class _BookDetailSheetContent extends StatefulWidget {
     this.sourceCollectionId,
     this.sourceCollectionName,
     this.coverShown = false,
+    this.initialCoverScheme,
+    this.initialCoverUrl,
   });
   @override State<_BookDetailSheetContent> createState() => _BookDetailSheetContentState();
 }
@@ -368,15 +527,16 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
   }
   String? _coverSchemeUrl; // URL the current scheme was derived from
   Timer? _coverSchemeTimer;
-  // Cross-fades a new cover-derived scheme over the current one so the accent
-  // and background don't pop in harshly the moment the palette resolves.
-  late final AnimationController _schemeAnim =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
-  late final Animation<double> _schemeCurve = CurvedAnimation(
-      parent: _schemeAnim, curve: Curves.easeInOutCubic)
-    ..addListener(() {
-      if (mounted && !_dismissing) setState(() {});
-    });
+  // Fades the cover-derived background gradient in when the palette arrives
+  // after the sheet is already showing. Starting from the dark sheet surface
+  // and fading straight to the final cover gradient avoids a pass through a
+  // neutral theme tint.
+  late final AnimationController _schemeAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 700),
+      value: 1.0);
+  late final Animation<double> _schemeCurve =
+      CurvedAnimation(parent: _schemeAnim, curve: Curves.easeInOutCubic);
 
   /// Set once the sheet starts closing (drag past a slack, or the modal route
   /// reversing). Stops the cover cross-fade mid-flight so exiting never
@@ -425,24 +585,25 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     if (everywhere) {
       return manualColorScheme(manualSeedNotifier.value, Theme.of(context).brightness);
     }
-    final target = _rawCoverScheme;
-    if (target == null) return null;
-    final from = Theme.of(context).colorScheme;
-    if (!_schemeAnim.isAnimating) return target;
-    return ColorScheme.lerp(from, target, _schemeCurve.value);
+    return _rawCoverScheme;
   }
 
-  /// Update the cover-derived scheme with a smooth cross-fade. Every resolution
-  /// fades in from the app's neutral color scheme (never from whatever tint was
-  /// shown before), so switching between books always starts from the theme
-  /// color instead of bleeding the previous book's palette into the fade.
+  /// Sets the cover-derived scheme. A colour already present before the first
+  /// frame is painted at full strength; one that arrives while the sheet is
+  /// already open fades the background gradient in directly from the sheet's
+  /// base surface.
   void _applyCoverScheme(ColorScheme? target) {
     if (target == null || !mounted || _dismissing) return;
-    if (!_schemeAnim.isAnimating && target == _coverScheme) return;
+    final firstColour = _rawCoverScheme == null;
+    if (!firstColour && target == _rawCoverScheme) return;
     setState(() {
       _rawCoverScheme = target;
     });
-    _schemeAnim.forward(from: 0);
+    if (firstColour) {
+      _schemeAnim.forward(from: 0);
+    } else {
+      _schemeAnim.value = 1.0;
+    }
   }
 
   // An Audiobookshelf ebook-only book whose EPUB reads itself aloud: the
@@ -573,6 +734,10 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
 
   @override void initState() {
     super.initState();
+    if (widget.initialCoverScheme != null) {
+      _rawCoverScheme = widget.initialCoverScheme;
+      _coverSchemeUrl = widget.initialCoverUrl;
+    }
     // Quick-actions sheet seeds from the tile's item map so it paints instantly
     // instead of flashing a spinner; _loadItem still runs to refine overrides.
     if (widget.initialItem != null) {
@@ -1002,17 +1167,11 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     if (mounted) setState(() => _isLoading = false);
   }
 
-  /// Palette generation happens on the main isolate; running it while the
-  /// sheet's slide-up animation is playing stalls the opening frames and flips
-  /// the cover-derived background mid-animation. Wait for the animation to
-  /// settle, then derive (or reuse the cached scheme for this cover).
   static const _coverSchemeDeriveDelay = Duration(milliseconds: 450);
 
   void _scheduleCoverScheme() {
     _coverSchemeTimer?.cancel();
-    _coverSchemeTimer = Timer(_coverSchemeDeriveDelay, () {
-      if (mounted) _deriveCoverScheme();
-    });
+    _deriveCoverScheme();
   }
 
   void _deriveCoverScheme() {
@@ -1038,45 +1197,41 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       _applyCoverScheme(cachedScheme);
       return;
     }
-    final ImageProvider provider;
-    if (isLocalFilePath(url)) {
-      // Bound the decode: the palette only needs a coarse tint, and decoding
-      // the full-res cover here stalls the main isolate right about when the
-      // sheet settles and the user starts scrolling.
-      provider = ResizeImage(FileImage(File(url)), width: 240, height: 240);
-    } else {
-      final lib = context.read<LibraryProvider>();
-      provider = ResizeImage(
-          CachedNetworkImageProvider(url, headers: lib.mediaHeaders),
-          width: 240,
-          height: 240);
-    }
+    final lib = context.read<LibraryProvider>();
+    // The 400px cover is the one the grid already caches; ask for that instead
+    // of the 800px header art so the palette can reuse the disk cache.
+    final seedUrl = lib.getCoverUrl(widget.itemId, width: 400) ?? url;
     // A cover seen before colors the sheet in the same frame it opens.
     final known = CoverAccents.known(url);
     if (known != null) {
       debugPrint('[BookDetail] cover accent known: ${known.toARGB32().toRadixString(16)}');
-      _rawCoverScheme = schemeFromCover(known, brightness);
+      final scheme = schemeFromCover(known, brightness);
+      _coverSchemeCache[cacheKey] = scheme;
+      _coverSeedCache[cacheKey] = known;
       if (mounted) {
         TonalBookTheme.setCover(context, known);
-        setState(() {});
+        _applyCoverScheme(scheme);
       }
       return;
     }
-    CoverAccents.seed(url, provider).then((seedColor) {
+    _coverAccentFor(lib, widget.itemId, seedUrl).then((seedColor) {
       debugPrint('[BookDetail] cover accent: ${seedColor?.toARGB32().toRadixString(16)}');
       if (seedColor == null || !mounted) return;
+      final scheme = schemeFromCover(seedColor, brightness);
+      _coverSchemeCache[cacheKey] = scheme;
+      _coverSeedCache[cacheKey] = seedColor;
       TonalBookTheme.setCover(context, seedColor);
-      setState(() => _rawCoverScheme = schemeFromCover(seedColor, brightness));
+      _applyCoverScheme(scheme);
     }).catchError((e) {
       debugPrint('[BookDetail] cover accent failed: $e');
       if (!mounted) return;
       setState(() {
         _coverSchemeUrl = null;
-        _rawCoverScheme = ColorScheme.fromSeed(
-          seedColor: Theme.of(context).colorScheme.primary,
-          brightness: brightness,
-        );
       });
+      _applyCoverScheme(ColorScheme.fromSeed(
+        seedColor: Theme.of(context).colorScheme.primary,
+        brightness: brightness,
+      ));
     });
     } catch (e) {
       debugPrint('[BookDetail] _deriveCoverScheme failed (non-fatal): $e');
@@ -1158,19 +1313,24 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       ),
       child: Stack(children: [
         // Cover-derived color gradient background - lighter than blurred image.
-        Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
-          begin: Alignment.topCenter, end: Alignment.bottomCenter,
-          stops: const [0.0, 0.4, 1.0],
-          colors: [
-            // Tonal: the sheet is already the book's color, so its top is
-            // a lighter shade of that, like the top of the Tonal card.
-            tonalLook
-                ? cs.surfaceContainerHighest.withValues(alpha: 0.8)
-                : (_coverScheme?.primaryContainer ?? Theme.of(context).scaffoldBackgroundColor).withValues(alpha: 0.5),
-            sheetFill(context, Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.85), keep: 0.4),
-            sheetFill(context, Theme.of(context).scaffoldBackgroundColor, keep: 0.4),
-          ],
-        )))),
+        Positioned.fill(
+          child: FadeTransition(
+            opacity: _schemeCurve,
+            child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+              begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              stops: const [0.0, 0.4, 1.0],
+              colors: [
+                // Tonal: the sheet is already the book's color, so its top is
+                // a lighter shade of that, like the top of the Tonal card.
+                tonalLook
+                    ? cs.surfaceContainerHighest.withValues(alpha: 0.8)
+                    : (_coverScheme?.primaryContainer ?? Theme.of(context).scaffoldBackgroundColor).withValues(alpha: 0.5),
+                sheetFill(context, Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.85), keep: 0.4),
+                sheetFill(context, Theme.of(context).scaffoldBackgroundColor, keep: 0.4),
+              ],
+            ))),
+          ),
+        ),
         // Don't block sheet rendering on cover-scheme palette generation -
         // on iOS it can stall indefinitely when a download is saturating the
         // connection pool, leaving the sheet stuck with an undismissable
@@ -5280,18 +5440,26 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     final isCurrent = pos >= start && pos < end;
     final done = pos >= end;
     final pct = duration > 0 ? (end / duration * 100).round() : 0;
+    // Give five-digit chapter numbers room so they stay on one line; the
+    // width follows the chapter count so every row's title stays aligned.
+    final digits = chapters.length.toString().length;
+    final indexWidth = digits > 3 ? 28.0 + (digits - 3) * 7.0 : 28.0;
     final row = ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       selected: isCurrent,
       selectedTileColor: accent.withValues(alpha: 0.1),
-      leading: SizedBox(width: 28, child: done
-          ? Icon(Icons.check_rounded, size: 16, color: cs.onSurfaceVariant.withValues(alpha: 0.4))
-          : Text('${i + 1}', textAlign: TextAlign.center,
-              style: tt.labelMedium?.copyWith(
-                  fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w400,
-                  color: isCurrent ? accent : cs.onSurfaceVariant))),
+      leading: SizedBox(
+          width: indexWidth,
+          child: done
+              ? Icon(Icons.check_rounded, size: 16, color: cs.onSurfaceVariant.withValues(alpha: 0.4))
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('${i + 1}', maxLines: 1, softWrap: false, textAlign: TextAlign.center,
+                      style: tt.labelMedium?.copyWith(
+                          fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w400,
+                          color: isCurrent ? accent : cs.onSurfaceVariant)))),
       title: Text(chTitle, maxLines: 2, overflow: TextOverflow.ellipsis,
           style: tt.bodyMedium?.copyWith(
               fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,

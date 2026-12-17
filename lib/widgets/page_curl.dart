@@ -234,14 +234,24 @@ class _PageCurlLayerState extends State<PageCurlLayer> with SingleTickerProvider
       _size = constraints.biggest;
       final top = _top;
       if (top == null) return const SizedBox.shrink();
-      return IgnorePointer(
-        child: AnimatedBuilder(
-          animation: _anim,
-          builder: (context, _) {
-            final t = _anim.value;
-            final finger = _settling ? Offset.lerp(_from, _to, t)! - Offset(0, _arc * sin(pi * t)) : _finger;
-            return CustomPaint(size: _size, painter: _painter(top, finger));
-          },
+      // Isolate the per-frame shader repaint only while a turn is on screen;
+      // wrapping the idle state too would leave an empty full-screen layer
+      // above the hybrid-composition WebView.
+      return RepaintBoundary(
+        child: IgnorePointer(
+          child: AnimatedBuilder(
+            animation: _anim,
+            builder: (context, _) {
+              final t = _anim.value;
+              final finger = _settling ? Offset.lerp(_from, _to, t)! - Offset(0, _arc * sin(pi * t)) : _finger;
+              return CustomPaint(
+                size: _size,
+                isComplex: true,
+                willChange: true,
+                painter: _painter(top, finger),
+              );
+            },
+          ),
         ),
       );
     });

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_localizations.dart';
 import '../services/player_settings.dart';
 import 'expressive.dart';
 
@@ -210,10 +211,24 @@ class _ReaderFrameState extends State<ReaderFrame> {
                   duration: Duration(milliseconds: still ? 0 : 1500),
                   curve: const Interval(0.7, 1),
                   builder: (_, v, child) => Opacity(opacity: v, child: child),
-                  child: SizedBox(
-                    width: 26,
-                    height: 26,
-                    child: AdaptiveSpinner(strokeWidth: 2, color: paper.fg.withValues(alpha: 0.5)),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        AppLocalizations.of(context)?.readerLocating ?? '',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: paper.fg.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: AdaptiveSpinner(strokeWidth: 2, color: paper.fg.withValues(alpha: 0.5)),
+                      ),
+                    ],
                   ),
                 ),
               ]),

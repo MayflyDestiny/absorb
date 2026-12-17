@@ -236,6 +236,11 @@
 
         <meta-data android:name="flutterEmbedding" android:value="2"/>
 
+        <!-- Hybrid Composition++ for platform views (Android 34+ Impeller Vulkan; auto-fallback). -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableHcpp"
+            android:value="true" />
+
         <meta-data android:name="com.ryanheise.audioservice.NOTIFICATION_ICON" android:resource="@drawable/ic_notification"/>
 
         <meta-data

@@ -1008,6 +1008,7 @@ class _AuthGateState extends State<AuthGate> {
     // keys (before scope was active) to the current user's scoped keys.
     await ScopedPrefs.migrateToScope();
     unawaited(SerialTrackingService.instance.load());
+    unawaited(CoverAccents.preload());
 
     // Reload settings that were read in main() before scope was active
     var scopedTheme = await PlayerSettings.getThemeMode();

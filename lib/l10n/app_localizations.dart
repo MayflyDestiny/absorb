@@ -20255,6 +20255,12 @@ abstract class AppLocalizations {
   /// **'Reader Settings'**
   String get readerSettings;
 
+  /// No description provided for @readerBarDisplay.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading'**
+  String get readerBarDisplay;
+
   /// No description provided for @readerFontSize.
   ///
   /// In en, this message translates to:
