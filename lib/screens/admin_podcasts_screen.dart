@@ -1,9 +1,10 @@
 import 'dart:async';
+import '../widgets/expressive.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/podcast_charts.dart';
 import '../services/socket_service.dart';
 import 'podcast_edit_screen.dart';
 import '../widgets/absorb_page_header.dart';
@@ -157,7 +158,7 @@ class _AdminPodcastsScreenState extends State<AdminPodcastsScreen> {
             Expanded(child: AbsorbPageHeader(title: l.adminPodcasts, padding: EdgeInsets.zero)),
             _checkingEpisodes
                 ? Padding(padding: const EdgeInsets.all(12),
-                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.5, color: cs.onSurfaceVariant.withValues(alpha: 0.6))))
+                    child: SizedBox(width: 18, height: 18, child: AdaptiveSpinner(strokeWidth: 1.5, color: cs.onSurfaceVariant.withValues(alpha: 0.6))))
                 : IconButton(
                     icon: Icon(Icons.cloud_download_rounded, color: cs.onSurfaceVariant.withValues(alpha: 0.6), size: 22),
                     tooltip: l.adminPodcastsCheckFeedsTooltip,
@@ -168,7 +169,7 @@ class _AdminPodcastsScreenState extends State<AdminPodcastsScreen> {
         const SizedBox(height: 12),
         Expanded(
           child: _loading
-              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              ? const Center(child: AdaptiveSpinner(strokeWidth: 2))
               : RefreshIndicator(onRefresh: _loadShows, child: _buildShowList(cs, tt)),
         ),
       ]))),
@@ -287,12 +288,13 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
 
   // Discover state - localized labels are read in build via _genreLabels(l).
   static const _genreIds = <int>[
-    0, 1301, 1303, 1304, 1309, 1310, 1311, 1314, 1315, 1316,
+    0, PodcastCharts.trending, 1301, 1303, 1304, 1309, 1310, 1311, 1314, 1315, 1316,
     1318, 1321, 1323, 1324, 1325, 1326, 1487, 1488,
   ];
 
   Map<int, String> _genreLabels(AppLocalizations l) => {
     0: l.adminPodcastsGenreAll,
+    PodcastCharts.trending: l.adminPodcastsGenreTrending,
     1301: l.adminPodcastsGenreArts,
     1303: l.adminPodcastsGenreComedy,
     1304: l.adminPodcastsGenreEducation,
@@ -311,25 +313,18 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
     1487: l.adminPodcastsGenreHistory,
     1488: l.adminPodcastsGenreKidsFamily,
   };
-  /// 跟随 App 显示语言选择 iTunes 商店地区：中文界面用中国区，其余回退美国区。
-  String get _storeCountry =>
-      Localizations.localeOf(context).languageCode == 'zh' ? 'cn' : 'us';
-
   int _selectedGenre = 0;
   bool _loadingChart = true;
-  List<dynamic> _chartResults = [];
+  List<PodcastChartEntry> _chartResults = [];
   final Set<String> _lookingUp = {};
-  // 热门榜懒加载：首屏 25 条，滚到底部再按 25 条递增，最多 100 条。
-  static const int _chartPageSize = 25;
-  static const int _chartMaxLimit = 100;
-  int _chartLimit = _chartPageSize;
-  bool _loadingMoreChart = false;
 
   @override
   void initState() {
     super.initState();
     _ctrl = TextEditingController(text: widget.initialQuery);
-    _loadChart();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadChart();
+    });
     if (widget.initialQuery.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _search();
@@ -341,97 +336,50 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
   void dispose() { _ctrl.dispose(); super.dispose(); }
 
   Future<void> _loadChart() async {
-    _chartLimit = _chartPageSize;
-    setState(() { _loadingChart = true; _loadingMoreChart = false; });
+    setState(() => _loadingChart = true);
+    final genre = _selectedGenre;
     try {
-      final genrePart = _selectedGenre > 0 ? 'genre=$_selectedGenre/' : '';
-      final url = 'https://itunes.apple.com/$_storeCountry/rss/toppodcasts/${genrePart}limit=$_chartLimit/json';
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200 && mounted) {
-        final data = jsonDecode(response.body);
-        final entries = data['feed']?['entry'] as List? ?? [];
-        setState(() { _chartResults = entries; _loadingChart = false; });
-      } else if (mounted) {
-        setState(() => _loadingChart = false);
-      }
+      final list = await PodcastCharts.load(genre: genre);
+      if (mounted && genre == _selectedGenre) setState(() { _chartResults = list; _loadingChart = false; });
     } catch (_) {
-      if (mounted) setState(() => _loadingChart = false);
+      if (mounted && genre == _selectedGenre) setState(() { _chartResults = []; _loadingChart = false; });
     }
   }
 
-  /// 滚到底部时按页加载更多热门播客（iTunes 榜单不支持 offset 分页，
-  /// 这里用递增 limit 重拉同一榜单并整体替换）。
-  Future<void> _loadMoreChart() async {
-    if (_loadingChart || _loadingMoreChart) return;
-    if (_chartLimit >= _chartMaxLimit) return;
-    if (_chartResults.length < _chartLimit) return; // 榜单已不足一页
-    setState(() => _loadingMoreChart = true);
-    final nextLimit = _chartLimit + _chartPageSize;
+  Future<void> _openChartPodcast(PodcastChartEntry entry) async {
+    final key = entry.key;
+    setState(() => _lookingUp.add(key));
+    Map<String, dynamic>? raw;
     try {
-      final genrePart = _selectedGenre > 0 ? 'genre=$_selectedGenre/' : '';
-      final url = 'https://itunes.apple.com/$_storeCountry/rss/toppodcasts/${genrePart}limit=$nextLimit/json';
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode == 200 && mounted) {
-        final data = jsonDecode(response.body);
-        final entries = data['feed']?['entry'] as List? ?? [];
-        setState(() {
-          _chartLimit = nextLimit;
-          _chartResults = entries;
-          _loadingMoreChart = false;
-        });
-      } else if (mounted) {
-        setState(() => _loadingMoreChart = false);
-      }
-    } catch (_) {
-      if (mounted) setState(() => _loadingMoreChart = false);
-    }
-  }
-
-  Future<void> _openChartPodcast(Map<String, dynamic> entry) async {
-    // Extract iTunes ID and look up feed URL
-    final idObj = entry['id'];
-    final String? itunesId = idObj is Map ? (idObj['attributes']?['im:id'] as String?) : null;
-    if (itunesId == null) return;
-
-    setState(() => _lookingUp.add(itunesId));
-    try {
-      final response = await http.get(Uri.parse('https://itunes.apple.com/lookup?id=$itunesId&entity=podcast&country=$_storeCountry'));
-      if (!mounted) return;
-      setState(() => _lookingUp.remove(itunesId));
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final results = data['results'] as List?;
-        if (results != null && results.isNotEmpty) {
-          final raw = results[0] as Map<String, dynamic>;
-          // iTunes lookup uses different keys than ABS search. Normalize so
-          // ApiService.createPodcast (which reads title/cover/id/etc) works.
-          final explicitness = raw['trackExplicitness'] ?? raw['collectionExplicitness'];
-          final pod = <String, dynamic>{
-            'title': raw['trackName'] ?? raw['collectionName'] ?? '',
-            'artistName': raw['artistName'] ?? '',
-            'description': '',
-            'releaseDate': raw['releaseDate'] ?? '',
-            'genres': raw['genres'] ?? [],
-            'cover': raw['artworkUrl600'] ?? raw['artworkUrl100'] ?? '',
-            'feedUrl': raw['feedUrl'] ?? '',
-            'pageUrl': raw['collectionViewUrl'] ?? raw['trackViewUrl'] ?? '',
-            'id': raw['collectionId']?.toString() ?? raw['trackId']?.toString() ?? '',
-            'artistId': raw['artistId']?.toString() ?? '',
-            'explicit': explicitness == 'explicit',
-            'language': null,
-          };
-          _openPreview(pod);
-          return;
-        }
-      }
+      raw = await PodcastCharts.appleShow(entry);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _lookingUp.remove(key));
+    if (raw == null || '${raw['feedUrl'] ?? ''}'.isEmpty) {
       showOverlayToast(
         context,
         AppLocalizations.of(context)!.adminPodcastsCouldNotFindFeed,
         icon: Icons.search_off_rounded,
       );
-    } catch (_) {
-      if (mounted) setState(() => _lookingUp.remove(itunesId));
+      return;
     }
+    // Apple's keys differ from the server's search results. Normalize so
+    // ApiService.createPodcast (which reads title/cover/id/etc) works.
+    final explicitness = raw['trackExplicitness'] ?? raw['collectionExplicitness'];
+    _openPreview(<String, dynamic>{
+      'title': raw['trackName'] ?? raw['collectionName'] ?? '',
+      'artistName': raw['artistName'] ?? '',
+      'description': '',
+      'releaseDate': raw['releaseDate'] ?? '',
+      'genres': raw['genres'] ?? [],
+      'cover': raw['artworkUrl600'] ?? raw['artworkUrl100'] ?? '',
+      'feedUrl': raw['feedUrl'] ?? '',
+      'pageUrl': raw['collectionViewUrl'] ?? raw['trackViewUrl'] ?? '',
+      'id': raw['collectionId']?.toString() ?? raw['trackId']?.toString() ?? '',
+      'artistId': raw['artistId']?.toString() ?? '',
+      'explicit': explicitness == 'explicit',
+      'language': null,
+    });
   }
 
   Future<void> _search() async {
@@ -516,7 +464,7 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
               Divider(height: 1, color: cs.onSurface.withValues(alpha: 0.1)),
               Expanded(
                 child: _searching
-                    ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const Center(child: AdaptiveSpinner(strokeWidth: 2))
                     : _results.isNotEmpty
                         ? _buildResultsList(cs, tt, sc)
                         : _buildDiscover(cs, tt, sc),
@@ -564,42 +512,20 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
       // Chart list
       Expanded(
         child: _loadingChart
-            ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+            ? const Center(child: AdaptiveSpinner(strokeWidth: 2))
             : _chartResults.isEmpty
                 ? Center(child: Text(l.adminPodcastsNoPodcastsFound, style: tt.bodySmall?.copyWith(color: cs.onSurface.withValues(alpha: 0.24))))
-                : Builder(builder: (_) {
-                    final hasMore = _chartLimit < _chartMaxLimit &&
-                        _chartResults.length >= _chartLimit;
-                    return ListView.builder(
+                : ListView.builder(
                     controller: sc,
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                    itemCount: _chartResults.length + (hasMore ? 1 : 0),
+                    itemCount: _chartResults.length,
                     itemBuilder: (_, i) {
-                      if (i == _chartResults.length) {
-                        if (!_loadingMoreChart) {
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) _loadMoreChart();
-                          });
-                        }
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
-                            child: SizedBox(
-                              width: 20, height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
-                            ),
-                          ),
-                        );
-                      }
-                      final entry = _chartResults[i] as Map<String, dynamic>? ?? {};
-                      final name = entry['im:name']?['label'] as String? ?? '';
-                      final artist = entry['im:artist']?['label'] as String? ?? '';
-                      final images = entry['im:image'] as List? ?? [];
-                      final imageUrl = images.isNotEmpty ? (images.last['label'] as String? ?? '') : '';
-                      final category = entry['category']?['attributes']?['label'] as String? ?? '';
-                      final idObj = entry['id'];
-                      final String? itunesId = idObj is Map ? (idObj['attributes']?['im:id'] as String?) : null;
-                      final isLoading = itunesId != null && _lookingUp.contains(itunesId);
+                      final entry = _chartResults[i];
+                      final name = entry.name;
+                      final artist = entry.artist;
+                      final imageUrl = entry.imageUrl;
+                      final category = entry.category;
+                      final isLoading = _lookingUp.contains(entry.key);
 
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -635,7 +561,7 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
                               ])),
                               const SizedBox(width: 8),
                               if (isLoading)
-                                SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.5, color: cs.primary))
+                                SizedBox(width: 18, height: 18, child: AdaptiveSpinner(strokeWidth: 1.5, color: cs.primary))
                               else
                                 Icon(Icons.chevron_right_rounded, color: cs.onSurface.withValues(alpha: 0.15)),
                             ]),
@@ -643,8 +569,7 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
                         ),
                       );
                     },
-                  );
-                  }),
+                  ),
       ),
     ]);
   }
@@ -665,7 +590,7 @@ class _PodcastSearchSheetState extends State<_PodcastSearchSheet> {
           suffixIcon: _searching
               ? Padding(
                   padding: const EdgeInsets.all(12),
-                  child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.5, color: cs.onSurfaceVariant.withValues(alpha: 0.6))),
+                  child: SizedBox(width: 18, height: 18, child: AdaptiveSpinner(strokeWidth: 1.5, color: cs.onSurfaceVariant.withValues(alpha: 0.6))),
                 )
               : IconButton(icon: Icon(Icons.arrow_forward_rounded, color: cs.primary), onPressed: _search),
           filled: true,
@@ -972,7 +897,7 @@ class _PodcastPreviewScreenState extends State<_PodcastPreviewScreen> {
                   if (_loadingFeed)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                      child: Center(child: AdaptiveSpinner(strokeWidth: 2)),
                     )
                   else if (_feedEpisodes.isNotEmpty) ...[
                     Text(
@@ -1024,7 +949,7 @@ class _PodcastPreviewScreenState extends State<_PodcastPreviewScreen> {
                 child: FilledButton.icon(
                   onPressed: _adding ? null : _addPodcast,
                   icon: _adding
-                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: cs.onSurface))
+                      ? SizedBox(width: 18, height: 18, child: AdaptiveSpinner(strokeWidth: 2, color: cs.onSurface))
                       : const Icon(Icons.add_rounded),
                   label: Text(_adding ? l.adminPodcastsAdding : l.adminPodcastsAddToLibrary, style: const TextStyle(fontWeight: FontWeight.w700)),
                   style: FilledButton.styleFrom(
@@ -1557,7 +1482,7 @@ class _PodcastDetailScreenState extends State<_PodcastDetailScreen> with SingleT
                 ),
                 child: Row(children: [
                   SizedBox(width: 18, height: 18, child: isActive
-                    ? CircularProgressIndicator(strokeWidth: 1.5, color: cs.primary)
+                    ? AdaptiveSpinner(strokeWidth: 1.5, color: cs.primary)
                     : Icon(Icons.hourglass_top_rounded, size: 16, color: cs.primary.withValues(alpha: 0.5))),
                   const SizedBox(width: 12),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1750,7 +1675,7 @@ class _PodcastDetailScreenState extends State<_PodcastDetailScreen> with SingleT
 
   Widget _buildFeedTab(ColorScheme cs, TextTheme tt) {
     final l = AppLocalizations.of(context)!;
-    if (_loadingFeed) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    if (_loadingFeed) return const Center(child: AdaptiveSpinner(strokeWidth: 2));
     if (_feedUrl.isEmpty) return Center(child: Text(l.adminPodcastsNoFeedAvailable, style: tt.bodyMedium?.copyWith(color: cs.onSurface.withValues(alpha: 0.3))));
     if (_feedEpisodes.isEmpty) {
       return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2635,7 +2560,7 @@ class _DownloadedEpisodeDetailSheet extends StatelessWidget {
               child: FilledButton.icon(
                 onPressed: isDeleting ? null : onDelete,
                 icon: isDeleting
-                  ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 1.5, color: cs.onSurface.withValues(alpha: 0.54)))
+                  ? SizedBox(width: 16, height: 16, child: AdaptiveSpinner(strokeWidth: 1.5, color: cs.onSurface.withValues(alpha: 0.54)))
                   : const Icon(Icons.delete_outline_rounded, size: 18),
                 label: Text(isDeleting ? l.adminPodcastsDeleting : l.adminPodcastsDeleteEpisode,
                   style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -2797,7 +2722,7 @@ class _PodcastMatchSheetState extends State<_PodcastMatchSheet> {
                 prefixIcon: Icon(Icons.search_rounded, color: cs.onSurface.withValues(alpha: 0.3)),
                 suffixIcon: _searching
                     ? Padding(padding: const EdgeInsets.all(12),
-                        child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.5, color: cs.onSurfaceVariant.withValues(alpha: 0.6))))
+                        child: SizedBox(width: 18, height: 18, child: AdaptiveSpinner(strokeWidth: 1.5, color: cs.onSurfaceVariant.withValues(alpha: 0.6))))
                     : IconButton(icon: Icon(Icons.arrow_forward_rounded, color: cs.primary), onPressed: _search),
                 filled: true,
                 fillColor: cs.onSurface.withValues(alpha: 0.05),
@@ -2811,12 +2736,12 @@ class _PodcastMatchSheetState extends State<_PodcastMatchSheet> {
           Expanded(
             child: _applying
                 ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const CircularProgressIndicator(strokeWidth: 2),
+                    const AdaptiveSpinner(strokeWidth: 2),
                     const SizedBox(height: 12),
                     Text(l.adminPodcastsApplyingMatch, style: tt.bodySmall?.copyWith(color: cs.onSurface.withValues(alpha: 0.4))),
                   ]))
                 : _searching
-                    ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const Center(child: AdaptiveSpinner(strokeWidth: 2))
                     : _results.isEmpty
                         ? Center(child: Text(l.adminPodcastsNoResults, style: tt.bodySmall?.copyWith(color: cs.onSurface.withValues(alpha: 0.24))))
                         : ListView.builder(

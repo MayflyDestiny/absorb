@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:provider/provider.dart';
 import '../l10n/app_localizations.dart';
@@ -71,7 +70,6 @@ class _PdfReaderViewState extends State<PdfReaderView> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _setFullscreen(true);
     _api = context.read<AuthProvider>().apiService;
     _lib = context.read<LibraryProvider>();
     _lib?.setReaderQuiet(true);
@@ -101,7 +99,6 @@ class _PdfReaderViewState extends State<PdfReaderView> with WidgetsBindingObserv
     _lib?.setReaderQuiet(false);
     WidgetsBinding.instance.removeObserver(this);
     _volumeNav.detach();
-    _setFullscreen(false);
     _flushProgress();
     // The viewer has stopped reading, so trim the streamed-PDF block cache now
     // that its files are no longer held open. Fire-and-forget: cache upkeep must
@@ -112,18 +109,7 @@ class _PdfReaderViewState extends State<PdfReaderView> with WidgetsBindingObserv
     super.dispose();
   }
 
-  void _setFullscreen(bool fullscreen) {
-    if (fullscreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      SystemChrome.setEnabledSystemUIMode(
-        SystemUiMode.manual,
-        overlays: SystemUiOverlay.values,
-      );
-    }
-  }
-
-  Future<void> _loadInitialPage() async {
+Future<void> _loadInitialPage() async {
     final lib = context.read<LibraryProvider>();
     final data = lib.getProgressData(widget.itemId);
     // The item-level location is shared by every ebook version of this book;

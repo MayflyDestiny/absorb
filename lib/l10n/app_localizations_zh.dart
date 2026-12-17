@@ -587,6 +587,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get filter => '筛选';
 
   @override
+  String get libraryViewGrid => '网格';
+
+  @override
+  String get libraryViewList => '列表';
+
+  @override
   String get filterActive => '筛选 ●';
 
   @override
@@ -935,6 +941,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get downloadsFreeUpSpace => '释放空间';
+
+  @override
+  String get downloadsPickFinished => '已听完';
+
+  @override
+  String get downloadsPickUnopened => '超过一个月未打开';
+
+  @override
+  String get downloadsPickLarge => '超过 500 MB';
+
+  @override
   String get downloadsDeleteContent => '已下载的文件将从本设备中移除。';
 
   @override
@@ -1003,6 +1021,60 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get highlightOpenInBook => '在书中打开';
+
+  @override
+  String get bookmarksTabWords => '单词';
+
+  @override
+  String get wordsEmpty => '阅读时查询的单词会保存在这里。';
+
+  @override
+  String wordsReviewDue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '复习 $count 个单词',
+      one: '复习 1 个单词',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wordsReviewTitle => '复习单词';
+
+  @override
+  String wordsReviewLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '还剩 $count 个单词',
+      one: '还剩 1 个单词',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wordsReviewDone => '全部完成';
+
+  @override
+  String get wordsShowMeaning => '显示释义';
+
+  @override
+  String get wordsForgot => '忘记了';
+
+  @override
+  String get wordsGotIt => '记住了';
+
+  @override
+  String get wordsSave => '收藏单词';
+
+  @override
+  String get wordsRemoveFromSaved => '从收藏的单词中移除';
+
+  @override
+  String wordsRemoved(String word) {
+    return '已移除「$word」';
+  }
 
   @override
   String get highlightDeleteAction => '删除划线';
@@ -2589,6 +2661,92 @@ class AppLocalizationsZh extends AppLocalizations {
   String get yirShareYear => '分享你的年度';
 
   @override
+  String get yirShareStats => '分享你的统计';
+
+  @override
+  String get yirWeek => '周';
+
+  @override
+  String get yirMonth => '月';
+
+  @override
+  String get yirYear => '年';
+
+  @override
+  String get yirPastWeek => '过去 7 天';
+
+  @override
+  String get yirPastMonth => '过去 30 天';
+
+  @override
+  String get yirPastYear => '过去 12 个月';
+
+  @override
+  String get yirWeekInReview => '本周回顾';
+
+  @override
+  String get yirMonthInReview => '本月回顾';
+
+  @override
+  String get yirLayoutDays => '天数';
+
+  @override
+  String get yirTopDay => '最忙的一天';
+
+  @override
+  String get yirBooks => '书籍';
+
+  @override
+  String get yirLoadFailedHere => '无法加载你的统计';
+
+  @override
+  String get yirNothingHere => '这些日期还没有记录';
+
+  @override
+  String yirBooksCount(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n 本书',
+      one: '1 本书',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirMinutesListened(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '分钟收听',
+      one: '分钟收听',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirMinutesRead(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '分钟阅读',
+      one: '分钟阅读',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirMinutesBoth(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '分钟听读',
+      one: '分钟听读',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get yirLayout => '布局';
 
   @override
@@ -2750,16 +2908,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String yirDurM(int m) {
     return '$m分';
-  }
-
-  @override
-  String yirLoadFailed(int year) {
-    return '无法加载 $year 年';
-  }
-
-  @override
-  String yirNothing(int year) {
-    return '$year 年还没有记录';
   }
 
   @override
@@ -5117,6 +5265,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get jumpUndoMessage => '已移动播放位置';
+
+  @override
+  String get jumpUndoAction => '撤销';
+
+  @override
   String booksInSeriesCount(int count) {
     return '本系列共 $count 本书';
   }
@@ -6785,6 +6939,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get adminPodcastsGenreAll => '全部';
+
+  @override
+  String get adminPodcastsGenreTrending => '热门';
 
   @override
   String get adminPodcastsGenreArts => '艺术';
@@ -9068,6 +9225,94 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetNavLongPressDesc => '从任意页面长按首页标签即可切换媒体库。长按媒体库标签可直达搜索。';
 
   @override
+  String get tipsSheetReadAlongTitle => '卡片上的伴读';
+
+  @override
+  String get tipsSheetReadAlongDesc =>
+      '在卡片上点按“伴读”，封面就会让位给朗读的文字。朗读版 EPUB 可直接使用，其他有声书需要开启转写。大小、颜色和打开位置在设置 > 高级 中。';
+
+  @override
+  String get tipsSheetJumpUndoTitle => '撤销跳转';
+
+  @override
+  String get tipsSheetJumpUndoDesc => '不小心动了进度条？马上点按卡片上的“撤销”，就能回到原来的位置。';
+
+  @override
+  String get tipsSheetReaderSwipeTitle => '滑动阅读器播放器';
+
+  @override
+  String get tipsSheetReaderSwipeDesc =>
+      '在阅读器中播放时，向右或向左滑动小播放器可以跳转，向上滑动可显示其余控制。';
+
+  @override
+  String get tipsSheetSentenceModeTitle => '句子模式';
+
+  @override
+  String get tipsSheetSentenceModeDesc => '一次只读一句话，页面上不显示其他内容。请在阅读器设置中开启。';
+
+  @override
+  String get tipsSheetTapZonesTitle => '自定义点按区';
+
+  @override
+  String get tipsSheetTapZonesDesc =>
+      '选择点按页面各区域时执行的操作，拖动分隔线可调整方格大小。在阅读器设置中查找“点按区”。';
+
+  @override
+  String get tipsSheetAutoScrollTitle => '自动滚动';
+
+  @override
+  String get tipsSheetAutoScrollDesc =>
+      '在阅读器中点按“自动滚动”，页面会自动翻动。拖动屏幕中部可调整速度，点按可停止。长按按钮可为它设置睡眠定时器。';
+
+  @override
+  String get tipsSheetQuickMenuTitle => '长按书籍';
+
+  @override
+  String get tipsSheetQuickMenuDesc => '在首页或媒体库中长按书籍即可打开快捷操作，无需进入详情。';
+
+  @override
+  String get tipsSheetShareStatsTitle => '分享你的统计';
+
+  @override
+  String get tipsSheetShareStatsDesc =>
+      '点按统计页上的分享按钮，把一周、一月或一年的听读记录变成图片。内容由你选择。';
+
+  @override
+  String get tipsSheetLibrarySpeedTitle => '每个媒体库独立速度';
+
+  @override
+  String get tipsSheetLibrarySpeedDesc =>
+      '为每个媒体库设置默认速度和跳过时长，让播客比有声书起播更快。可在设置 > 媒体库 中找到。';
+
+  @override
+  String get tipsSheetEditLayoutTitle => '调整卡片按钮';
+
+  @override
+  String get tipsSheetEditLayoutDesc => '打开卡片上的“更多”并点按铅笔图标，选择卡片上显示哪些按钮以及它们的顺序。';
+
+  @override
+  String get tipsSheetAppLookTitle => '封面取色';
+
+  @override
+  String get tipsSheetAppLookDesc =>
+      '在设置 > 外观 中让应用从正在播放的书籍汲取颜色。“色调”风格会把该颜色贯穿到每个页面。';
+
+  @override
+  String get tipsSectionListening => '收听';
+
+  @override
+  String get tipsSectionReading => '阅读';
+
+  @override
+  String get tipsSectionFinding => '找书';
+
+  @override
+  String get tipsSectionSaving => '书签与分享';
+
+  @override
+  String get tipsSectionYours => '个性化';
+
+  @override
   String get bookCardUnknownTitle => '未知标题';
 
   @override
@@ -9531,6 +9776,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get carEpisodesOldestFirstSubtitle => '适合从头开始收听的节目';
+
+  @override
+  String get carGroupContinue => '按媒体库分组“继续”';
+
+  @override
+  String get carGroupContinueSubtitle => '先显示每个媒体库的文件夹，然后是你最近的 10 项';
 
   @override
   String get androidAutoCatBooks => '书籍';
@@ -11458,6 +11709,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerMoreControls => '更多控件';
 
   @override
+  String get readerTuckPlayer => '收起播放器';
+
+  @override
+  String get readerShowPlayer => '显示播放器';
+
+  @override
+  String get readerSwipeToSkip => '向右或向左滑动播放器可跳转，向上滑动可显示其余控制。';
+
+  @override
   String get readerAutoScrollSleep => '自动滚动睡眠定时';
 
   @override
@@ -11601,6 +11861,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerNoHighlights => '还没有划线';
 
   @override
+  String readerWords(int count) {
+    return '单词（$count）';
+  }
+
+  @override
   String get readerHistory => '历史记录';
 
   @override
@@ -11677,6 +11942,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncSettingsExtras => '同时同步';
+
+  @override
+  String get syncSettingsIncludeLook => '主题与外观';
+
+  @override
+  String get syncSettingsIncludeLookSub => '关闭后保留此设备自己的主题、颜色和卡片背景';
 
   @override
   String get syncSettingsIncludeRmab => 'ReadMeABook 设置';
@@ -12398,19 +12669,61 @@ class AppLocalizationsZh extends AppLocalizations {
   String get lyricsListeningAhead => '正在向前侦听...';
 
   @override
+  String get lyricsFindingWords => '正在打开书籍…';
+
+  @override
+  String get lyricsAudioUnreadable => '实时转录已停止：无法加载本书的音频。';
+
+  @override
+  String get lyricsNoWords => '无法加载本书的文字';
+
+  @override
+  String get cardShowCover => '封面';
+
+  @override
   String get lyricsDisplaySection => '实时转录';
 
   @override
   String get lyricsFontSize => '行大小';
 
   @override
-  String get lyricsMaxLines => '显示的行数';
+  String get readAlongSettingsSubtitle => '所需条件及文字外观';
 
   @override
-  String get lyricsFullCover => '使用整张封面';
+  String get readAlongNeedsOne => '伴读需要满足以下条件之一';
 
   @override
-  String get lyricsFullCoverHint => '运行时在封面位置显示转录文本，能容纳多少行就显示多少行。';
+  String get readAlongNeedsThis => '伴读需要满足此条件';
+
+  @override
+  String get readAlongNeedsEpub => '朗读版 EPUB';
+
+  @override
+  String get readAlongNeedsEpubHint => '书籍中已包含朗读及其时间信息，无需额外设置。';
+
+  @override
+  String get readAlongNeedsWhisper => '转写';
+
+  @override
+  String get readAlongNeedsWhisperHint => '对于其他有声书，Whisper 会在本设备上边听边写出文字。';
+
+  @override
+  String get readAlongWhisperReady => '已就绪';
+
+  @override
+  String get readAlongWhisperSetUp => '去设置';
+
+  @override
+  String get readAlongOpens => '伴读打开位置';
+
+  @override
+  String get readAlongOpensHint => '收听时卡片会用文字代替封面显示；阅读器则打开整本电子书。';
+
+  @override
+  String get readAlongOpensCard => '在卡片上';
+
+  @override
+  String get readAlongOpensReader => '在阅读器中';
 
   @override
   String get lyricsBatteryInfo => '实时转录和伴读运作时会更耗电并占用处理能力。在处理器较慢的手机上，行会显示得较慢。';
@@ -12557,6 +12870,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get readAlongStyleInk => '消隐墨迹';
+
+  @override
+  String get readAlongAsReading => '将伴读计入阅读时间';
+
+  @override
+  String get readAlongAsReadingHint => '关闭后，伴读时间会统计为收听时间。';
 
   @override
   String get readAlongColor => '伴读颜色';
@@ -17084,5 +17403,43 @@ class AppLocalizationsZh extends AppLocalizations {
       one: '已将 1 个添加到即将上架',
     );
     return '$_temp0';
+  }
+
+  @override
+  String get deleteFinishedElsewhere => '在其他地方听完时也删除';
+
+  @override
+  String get deleteFinishedElsewhereSubtitle => '在网页端或其他设备上听完后，删除对应的下载';
+
+  @override
+  String lpDeletedFinishedElsewhere(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已删除 $count 个在其他地方听完的下载',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get lyricsMaxLines => '显示的行数';
+
+  @override
+  String get chapterBarrierSubtitle => '不回退到当前章节开头之前';
+
+  @override
+  String get lyricsFullCoverHint => '运行时在封面位置显示转录文本，能容纳多少行就显示多少行。';
+
+  @override
+  String yirLoadFailed(int year) {
+    return '无法加载 $year 年';
+  }
+
+  @override
+  String get lyricsFullCover => '使用整张封面';
+
+  @override
+  String yirNothing(int year) {
+    return '$year 年还没有记录';
   }
 }

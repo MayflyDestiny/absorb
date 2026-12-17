@@ -12,6 +12,7 @@ import '../services/download_service.dart';
 import '../services/serial_tracking_service.dart';
 import 'absorbing_shared.dart';
 import 'book_detail_sheet.dart';
+import 'book_details_card.dart';
 import 'episode_list_sheet.dart';
 import 'tints.dart';
 import '../utils/local_path.dart';
@@ -250,7 +251,11 @@ class BookCard extends StatelessWidget {
             SizedBox(
               width: 120,
               height: 120,
-              child: Stack(
+              child: CoverOrigin(
+                item: item,
+                radius: 0,
+                cover: _CoverImage(coverUrl: coverUrl, cs: cs, fit: BoxFit.contain, httpHeaders: headers, title: title, author: authorName),
+                child: Stack(
                 children: [
                   _CoverImage(coverUrl: coverUrl, cs: cs, fit: BoxFit.contain, httpHeaders: headers, title: title, author: authorName),
                   if (hasEbook && !selectionMode)
@@ -277,6 +282,7 @@ class BookCard extends StatelessWidget {
                       ),
                     ),
                 ],
+                ),
               ),
             ),
             // Info section
@@ -388,7 +394,10 @@ class BookCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               clipBehavior: Clip.antiAlias,
-              child: Stack(
+              child: CoverOrigin(
+                item: item,
+                cover: _CoverImage(coverUrl: coverUrl, cs: cs, httpHeaders: headers, coverAspectRatio: coverAspectRatio, title: title, author: authorName),
+                child: Stack(
                 fit: StackFit.expand,
                 children: [
                   _CoverImage(coverUrl: coverUrl, cs: cs, httpHeaders: headers, coverAspectRatio: coverAspectRatio, title: title, author: authorName),
@@ -468,6 +477,7 @@ class BookCard extends StatelessWidget {
                   if (hasEbook && !selectionMode)
                     Positioned(top: 4, left: 4, child: EbookCoverBadge(readAlong: readAlong)),
                 ],
+                ),
               ),
             ),
           ),

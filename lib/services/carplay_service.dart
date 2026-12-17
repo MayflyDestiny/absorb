@@ -6,6 +6,7 @@ import 'android_auto_service.dart';
 import 'api_service.dart';
 import 'audio_player_service.dart';
 import 'carplay_image_url.dart';
+import 'metadata_override_service.dart';
 import 'server_backend.dart';
 import '../utils/app_platform.dart';
 
@@ -311,14 +312,44 @@ class CarPlayService {
 
   Future<CPListTemplate> _buildContinueTab() async {
     final api = await _autoService.getApi();
-    final entries = _autoService.continueListening;
-    final items = entries.map((e) => _playableListItem(e, api)).toList();
+    final folders = await _autoService.continueFolders();
+    final entries = folders.isEmpty
+        ? _autoService.continueListening
+        : _autoService.continueListening.take(AndroidAutoService.continueRecentCount);
+    final items = [
+      for (final lib in folders)
+        CPListItem(
+          text: lib.name,
+          accessoryType: CPListItemAccessoryTypes.disclosureIndicator,
+          onPress: (complete, self) async {
+            _pushTemplate(await _buildContinueFolder(lib));
+            complete();
+          },
+        ),
+      for (final e in entries) _playableListItem(e, api),
+    ];
     return CPListTemplate(
       sections: [CPListSection(items: items)],
       title: 'Continue',
       systemIcon: 'play.circle.fill',
     );
   }
+
+  Future<CPListTemplate> _buildContinueFolder(AutoLibraryEntry lib) async {
+    final api = await _autoService.getApi();
+    final entries = await _autoService.continueIn(lib.id);
+    return CPListTemplate(
+      sections: [
+        CPListSection(items: [for (final e in entries) _playableListItem(e, api)]),
+      ],
+      title: lib.name,
+      systemIcon: 'play.circle.fill',
+    );
+  }
+
+  @visibleForTesting
+  Future<CPListTemplate> debugContinueTab([AutoLibraryEntry? folder]) =>
+      folder == null ? _buildContinueTab() : _buildContinueFolder(folder);
 
   // ─── Recently Added tab ────────────────────────────────────────────
 
@@ -658,9 +689,12 @@ class CarPlayService {
     // Streaming: ?ts= the server updatedAt so iOS refetches after a cover change.
     final entryUrl = entry.coverUrl;
     final ts = AndroidAutoService.coverTsFor(coverItemId);
-    final rawCoverUrl = (entryUrl != null && entryUrl.startsWith('file://'))
-        ? entryUrl
-        : api?.getCoverUrl(coverItemId, updatedAt: ts);
+    final overrideFile = MetadataOverrideService().coverFileFor(coverItemId);
+    final rawCoverUrl = overrideFile != null
+        ? Uri.file(overrideFile).toString()
+        : (entryUrl != null && entryUrl.startsWith('file://'))
+            ? entryUrl
+            : api?.getCoverUrl(coverItemId, updatedAt: ts);
     final coverUrl = safeCarPlayImageUrl(rawCoverUrl);
 
     final isPodcastShow = entry.mediaType == 'podcast' &&

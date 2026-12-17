@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'adaptive_modal.dart';
+import 'expressive.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cached_network_image_platform_interface/cached_network_image_platform_interface.dart'
     show ImageRenderMethodForWeb;
@@ -165,7 +167,7 @@ class _FinishedBooksThisYearSheetState
     final l = AppLocalizations.of(context)!;
 
     return Column(children: [
-      Padding(
+      SheetHeader(child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Row(children: [
           Icon(Icons.auto_stories_rounded, size: 20, color: cs.primary),
@@ -199,7 +201,7 @@ class _FinishedBooksThisYearSheetState
             ),
           ),
         ]),
-      ),
+      )),
       const SizedBox(height: 4),
       Expanded(
         child: _isLoading

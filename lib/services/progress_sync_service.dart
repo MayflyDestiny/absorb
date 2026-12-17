@@ -584,6 +584,7 @@ class ProgressSyncService {
     }
     if (_isOnline && api.lastEbookProgressStatus == 404) {
       debugPrint('[Sync] Not queueing the ebook position for $itemId: the server has no such book');
+      await DownloadService().saveOtherAccountReadingSpot(itemId, location, progress);
       await _removePendingEbook(itemId);
       return;
     }
@@ -640,6 +641,7 @@ class ProgressSyncService {
         // Another server's download read here, or a book since deleted: this
         // server will never take it, and retrying held up the rest.
         debugPrint('[Sync] Dropping the queued ebook position for ${entry.key}: the server has no such book');
+        await DownloadService().saveOtherAccountReadingSpot(entry.key, loc, prog);
         await _removePendingEbook(entry.key);
       } else {
         // Server unreachable - let the existing backoff schedule the retry.
@@ -887,6 +889,7 @@ class ProgressSyncService {
           break;
         }
         final key = 'offline_listening_$itemId';
+        final idKey = 'offline_session_id_$itemId';
         final seconds = await ScopedPrefs.getInt(key) ?? 0;
         final sinceKey = 'offline_listening_since_$itemId';
         final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -963,7 +966,7 @@ class ProgressSyncService {
           // new one starts, so opening one here cut off the stream the player
           // had just started (GH #488). A phone-made session leaves it alone.
           var sent = false;
-          if (!api.isBookOrbit && !_localSessionsUnsupported) {
+          if (api.isBookOrbit || !_localSessionsUnsupported) {
             final session = _listeningSession(
               itemId: apiItemId,
               episodeId: episodeId,
@@ -972,8 +975,15 @@ class ProgressSyncService {
               seconds: reported,
               now: DateTime.now(),
             );
-            await _addTitles(api, session);
-            final result = await api.syncLocalSession(session);
+            // The same id until it lands: one that got there but went
+            // unanswered is then updated by the next try, not doubled.
+            session['id'] = await ScopedPrefs.getString(idKey) ?? session['id'];
+            await ScopedPrefs.setString(idKey, session['id'] as String);
+            if (!api.isBookOrbit) await _addTitles(api, session);
+            // The batch route also lets go of a book BookOrbit no longer has.
+            final result = api.isBookOrbit
+                ? await api.syncLocalSessionsAll([session])
+                : await api.syncLocalSession(session);
             if (result.serverTooOld) {
               _localSessionsUnsupported = true;
             } else {
@@ -1103,6 +1113,7 @@ class ProgressSyncService {
             );
             _consecutiveFailures = 0;
           }
+          await ScopedPrefs.remove(idKey);
           // Subtract only what we actually synced. Any ticks added to the
           // key during the flush (e.g. a +60s tick that fired while the
           // server session was in flight) are preserved for the next run

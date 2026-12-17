@@ -20,16 +20,17 @@ import 'api_service.dart';
 import 'bookorbit_media_proxy.dart';
 import 'server_backend.dart';
 import 'download_service.dart';
+import 'metadata_override_service.dart';
 import 'native_tab_bar.dart';
 import 'progress_sync_service.dart';
 import 'scoped_prefs.dart';
 import 'user_account_service.dart';
 import 'wear_player_service.dart';
-import '../utils/series_id.dart';
 import 'sleep_timer_service.dart';
 import 'android_auto_service.dart';
 import 'app_icon_service.dart';
 import '../utils/app_platform.dart';
+import '../utils/series_id.dart';
 
 const String _androidWidgetName = 'NowPlayingWidget';
 const String _androidWidgetCompactName = 'NowPlayingWidgetCompact';
@@ -44,6 +45,45 @@ const String _iOSArtWidgetName = 'NowPlayingArtWidget';
 const String _iOSStatsWidgetName = 'StatsWidget';
 const String _appGroupId = 'group.com.barnabas.absorb';
 const Duration _statsThrottle = Duration(minutes: 15);
+
+/// The item play starts when nothing is loaded, as the app and the car show it.
+class LastPlayed {
+  final ApiService api;
+  final String itemId;
+  final String? episodeId;
+  final String title;
+  final String author;
+  final String coverUrl;
+  final double duration;
+  final List<dynamic> chapters;
+  final String? libraryId;
+  final String? seriesId;
+
+  /// The server's progress record, when it answered.
+  final Map<String, dynamic>? serverProgress;
+  final bool downloaded;
+
+  /// The show is still there but no longer lists this episode.
+  final bool removed;
+
+  const LastPlayed({
+    required this.api,
+    required this.itemId,
+    required this.episodeId,
+    required this.title,
+    required this.author,
+    required this.coverUrl,
+    required this.duration,
+    required this.chapters,
+    required this.libraryId,
+    this.seriesId,
+    this.serverProgress,
+    this.downloaded = false,
+    this.removed = false,
+  });
+
+  String get key => episodeId != null ? '$itemId-$episodeId' : itemId;
+}
 
 class HomeWidgetService {
   static final HomeWidgetService _instance = HomeWidgetService._();
@@ -214,6 +254,32 @@ class HomeWidgetService {
   ) => stashedPosition != null && stashedPosition > startTime + 1.0
       ? stashedPosition
       : null;
+
+  static const _markerScopeKey = 'widget_item_scope';
+
+  /// The book or episode played last, or null when there is none or another
+  /// account played it. The record is kept for the whole phone, and on a
+  /// different BookOrbit server the same number is a different book.
+  static ({String itemId, String? episodeId})? lastPlayedMarker(SharedPreferences prefs) {
+    final itemId = prefs.getString('widget_item_id');
+    if (itemId == null || itemId.isEmpty) return null;
+    final accounts = UserAccountService();
+    final playedOn = prefs.getString(_markerScopeKey) ?? '';
+    final current = accounts.activeScopeKey;
+    if (current.isNotEmpty && playedOn != current) {
+      final bookOrbitId = int.tryParse(itemId) != null;
+      if (bookOrbitId != ServerBackend.active.isBookOrbit) return null;
+      if (playedOn.isNotEmpty) {
+        final me = accounts.accounts.where((a) => a.scopeKey == current).firstOrNull;
+        final samePerson = me != null && playedOn.endsWith('_${me.username}');
+        // One Audiobookshelf server is often saved under two addresses. An
+        // address no account has any more was this one's before it changed.
+        final moved = !accounts.accounts.any((a) => a.scopeKey == playedOn);
+        if (!samePerson || (bookOrbitId && !moved)) return null;
+      }
+    }
+    return (itemId: itemId, episodeId: prefs.getString('widget_episode_id'));
+  }
 
   /// Whether the local progress record for the last-played item says it is
   /// done: flagged finished, or saved within a second of the end, which is
@@ -567,11 +633,40 @@ class HomeWidgetService {
     }
 
     // No active session — cold resume (app stays open for initial setup)
+    final cancels = player.coldStartCancels;
+    try {
+      final last = await findLastPlayed();
+      if (last == null) return;
+      if (player.coldStartCancels != cancels) {
+        debugPrint('[HomeWidget] play_pause: called off while getting ready');
+        return;
+      }
+      await player.playItem(
+        api: last.api,
+        itemId: last.itemId,
+        title: last.title,
+        author: last.author,
+        coverUrl: last.coverUrl,
+        totalDuration: last.duration,
+        chapters: last.chapters,
+        episodeId: last.episodeId,
+        episodeTitle: last.episodeId != null ? last.title : null,
+        libraryId: last.libraryId,
+        seriesId: last.seriesId,
+      );
+    } catch (e) {
+      debugPrint('[HomeWidget] Resume playback failed: $e');
+    }
+  }
+
+  /// What play starts when nothing is loaded, or null when there is nothing
+  /// to resume or it can't be reached. [offline] looks at downloads only.
+  Future<LastPlayed?> findLastPlayed({bool offline = false}) async {
     final prefs = await SharedPreferences.getInstance();
-    final itemId = prefs.getString('widget_item_id');
-    debugPrint('[HomeWidget] play_pause: cold resume, itemId=$itemId');
-    if (itemId == null) return;
-    final episodeId = prefs.getString('widget_episode_id');
+    final marker = lastPlayedMarker(prefs);
+    debugPrint('[HomeWidget] play_pause: cold resume, itemId=${marker?.itemId}');
+    if (marker == null) return null;
+    final (:itemId, :episodeId) = marker;
 
     // The last-played marker still names an item after it finishes with
     // nothing queued behind it. A headset or car play press then restarted
@@ -586,96 +681,78 @@ class HomeWidgetService {
         '[HomeWidget] play_pause: last played $progressKey is finished - '
         'nothing to resume',
       );
-      return;
+      return null;
     }
 
     final api = _apiFromPrefs(prefs);
     debugPrint(
       '[HomeWidget] play_pause: api=${api != null}',
     );
-    if (api == null) return;
+    if (api == null) return null;
 
     // A car that sends play as it connects then started a book finished
     // elsewhere from the top, and the first sync un-finished it.
-    if (await finishedOnServer(() => api.getItemProgress(progressKey))) {
+    Map<String, dynamic>? serverProgress;
+    if (!offline &&
+        await finishedOnServer(
+          () async => serverProgress = await api.getItemProgress(progressKey),
+        )) {
       debugPrint(
         '[HomeWidget] play_pause: last played $progressKey is finished on '
         'the server - nothing to resume',
       );
-      return;
+      return null;
     }
 
-    try {
-      // A downloaded item needs nothing from the server to start: the download
-      // record already carries title/author/duration/chapters, so play it now
-      // instead of holding a headphone / widget press behind getLibraryItem
-      // (15s timeout, and no playback at all if it failed - GH #321).
-      if (await _resumeFromDownloadRecord(player, api, itemId, episodeId)) {
-        return;
-      }
-      debugPrint(
-        '[HomeWidget] play_pause: fetching item $itemId (episode=$episodeId)',
-      );
-      final fullItem = await api.getLibraryItem(itemId);
-      if (fullItem == null) {
-        debugPrint('[HomeWidget] play_pause: getLibraryItem returned null');
-        return;
-      }
+    // A downloaded item needs nothing from the server to start: the download
+    // record already carries title/author/duration/chapters, so play it now
+    // instead of holding a headphone / widget press behind getLibraryItem
+    // (15s timeout, and no playback at all if it failed - GH #321).
+    final downloaded =
+        _lastFromDownloadRecord(api, itemId, episodeId, serverProgress);
+    if (downloaded != null || offline) return downloaded;
 
-      final media = fullItem['media'] as Map<String, dynamic>? ?? {};
-      final metadata = media['metadata'] as Map<String, dynamic>? ?? {};
-      final title = metadata['title'] as String? ?? '';
-      final author = metadata['authorName'] as String? ?? '';
-      final coverUrl = api.getCoverUrl(itemId);
-      final duration = (media['duration'] is num)
-          ? (media['duration'] as num).toDouble()
-          : 0.0;
-      final chapters = (media['chapters'] as List<dynamic>?) ?? [];
-
-      if (episodeId != null) {
-        final episodes = (media['episodes'] as List<dynamic>?) ?? [];
-        final episode = episodes.cast<Map<String, dynamic>>().firstWhere(
-          (e) => e['id'] == episodeId,
-          orElse: () => <String, dynamic>{},
-        );
-        final epTitle = episode['title'] as String? ?? title;
-        final epDuration =
-            (episode['duration'] as num?)?.toDouble() ?? duration;
-
-        await player.playItem(
-          api: api,
-          itemId: itemId,
-          title: epTitle,
-          author: title,
-          coverUrl: coverUrl,
-          totalDuration: epDuration,
-          chapters: [],
-          episodeId: episodeId,
-          episodeTitle: epTitle,
-          libraryId: fullItem['libraryId'] as String?,
-          seriesId: seriesIdFromItem(fullItem),
-        );
-      } else {
-        await player.playItem(
-          api: api,
-          itemId: itemId,
-          title: title,
-          author: author,
-          coverUrl: coverUrl,
-          totalDuration: duration,
-          chapters: chapters,
-          libraryId: fullItem['libraryId'] as String?,
-          seriesId: seriesIdFromItem(fullItem),
-        );
-      }
-    } catch (e) {
-      debugPrint('[HomeWidget] Resume playback failed: $e');
+    debugPrint(
+      '[HomeWidget] play_pause: fetching item $itemId (episode=$episodeId)',
+    );
+    final fullItem = await api.getLibraryItem(itemId);
+    if (fullItem == null) {
+      debugPrint('[HomeWidget] play_pause: getLibraryItem returned null');
+      return null;
     }
+
+    final media = fullItem['media'] as Map<String, dynamic>? ?? {};
+    final metadata = media['metadata'] as Map<String, dynamic>? ?? {};
+    final title = metadata['title'] as String? ?? '';
+    final duration = (media['duration'] is num)
+        ? (media['duration'] as num).toDouble()
+        : 0.0;
+    Map<String, dynamic>? episode;
+    if (episodeId != null) {
+      for (final e in (media['episodes'] as List<dynamic>?) ?? const []) {
+        if (e is Map<String, dynamic> && e['id'] == episodeId) episode = e;
+      }
+    }
+    return LastPlayed(
+      api: api,
+      itemId: itemId,
+      episodeId: episodeId,
+      title: episode?['title'] as String? ?? title,
+      author: episodeId != null
+          ? title
+          : metadata['authorName'] as String? ?? '',
+      coverUrl: api.getCoverUrl(itemId),
+      duration: (episode?['duration'] as num?)?.toDouble() ?? duration,
+      chapters: episodeId != null
+          ? const []
+          : (media['chapters'] as List<dynamic>?) ?? [],
+      libraryId: fullItem['libraryId'] as String?,
+      seriesId: seriesIdFromItem(fullItem),
+      serverProgress: serverProgress,
+      removed: episodeId != null && episode == null,
+    );
   }
 
-  /// Cold-resume a downloaded item straight from its download record. Returns
-  /// false when the item isn't downloaded (or the record is unusable) so the
-  /// caller falls back to fetching it from the server.
   /// A saved session rebuilt from prefs, for paths that run before (or
   /// without) the providers - the widget cold resume and the launch-time
   /// load-paused. Null when no server credentials are saved.
@@ -713,18 +790,17 @@ class HomeWidgetService {
     );
   }
 
-  Future<bool> _resumeFromDownloadRecord(
-    AudioPlayerService player,
+  LastPlayed? _lastFromDownloadRecord(
     ApiService api,
     String itemId,
-    String? episodeId, {
-    bool loadOnly = false,
-  }) async {
+    String? episodeId,
+    Map<String, dynamic>? serverProgress,
+  ) {
     final downloads = DownloadService();
     final dlKey = episodeId != null ? '$itemId-$episodeId' : itemId;
-    if (!downloads.isDownloaded(dlKey)) return false;
+    if (!downloads.isDownloaded(dlKey)) return null;
     final info = downloads.getInfo(dlKey);
-    if (info.localPaths.isEmpty) return false;
+    if (info.localPaths.isEmpty) return null;
     double duration = 0;
     List<dynamic> chapters = const [];
     final sessionJson = info.sessionData;
@@ -741,20 +817,19 @@ class HomeWidgetService {
     );
     // Episode downloads store the episode as title and the show as author,
     // which is exactly what playItem wants for a podcast episode.
-    await player.playItem(
+    return LastPlayed(
       api: api,
       itemId: itemId,
+      episodeId: episodeId,
       title: title,
       author: info.author ?? '',
       coverUrl: api.getCoverUrl(itemId),
-      totalDuration: duration,
+      duration: duration,
       chapters: episodeId != null ? const [] : chapters,
-      episodeId: episodeId,
-      episodeTitle: episodeId != null ? title : null,
       libraryId: info.libraryId,
-      loadOnly: loadOnly,
+      serverProgress: serverProgress,
+      downloaded: true,
     );
-    return true;
   }
 
   void _onPlayerChanged() {
@@ -811,6 +886,10 @@ class HomeWidgetService {
     _lastUpdate = DateTime.now();
     final player = AudioPlayerService();
     final hasBook = player.hasBook;
+
+    debugPrint(
+      '[WidgetDebug] _updateWidgetData hasBook=$hasBook isPlaying=${player.isPlaying} title="${player.currentTitle ?? ""}" itemId=${player.currentItemId}',
+    );
 
     await HomeWidget.saveWidgetData<bool>('widget_has_book', hasBook);
     await HomeWidget.saveWidgetData<bool>('widget_glass', NativeTabBar.active.value);
@@ -890,6 +969,7 @@ class HomeWidgetService {
       // Persist item/episode ID so the widget can resume after app kill
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('widget_item_id', player.currentItemId!);
+      await prefs.setString(_markerScopeKey, UserAccountService().activeScopeKey);
       if (player.currentEpisodeId != null) {
         await prefs.setString('widget_episode_id', player.currentEpisodeId!);
       } else {
@@ -1155,6 +1235,15 @@ class HomeWidgetService {
       'np_author',
       player.nowPlayingSubtitle,
     );
+
+    debugPrint(
+      '[WidgetDebug] [NativeCore] Stashed: item=$itemId ep=${player.currentEpisodeId} '
+      'pos=${posSec.toStringAsFixed(1)}s tot=${player.totalDuration.toStringAsFixed(0)}s '
+      'speed=${player.speed} dl=${paths.isNotEmpty} '
+      'streams=${player.activeStreamUrls.length} '
+      'tracks=${player.trackStartOffsets.length} '
+      'server=${api?.baseUrl ?? "none"}',
+    );
   }
 
   Future<void> _updateAllWidgets() async {
@@ -1224,9 +1313,9 @@ class HomeWidgetService {
     if (!force && _lastStatsFetch != null) {
       final since = DateTime.now().difference(_lastStatsFetch!);
       if (since < _statsThrottle) {
-        // Deliberately silent: "throttled" is the normal answer for most calls
-        // and says nothing happened. The refreshes that do run, and the ones
-        // that fail, still log.
+        debugPrint(
+          '[StatsWidget] Skipping refresh: ${since.inSeconds}s since last (throttle=${_statsThrottle.inSeconds}s)',
+        );
         return;
       }
     }
@@ -1238,6 +1327,7 @@ class HomeWidgetService {
         return;
       }
 
+      debugPrint('[StatsWidget] Fetching listening-stats and progress');
       final stats = await api.getListeningStats();
       // Callers that already hold the account's progress (e.g. the library
       // provider right after marking a book finished) pass it in so this does
@@ -1268,6 +1358,10 @@ class HomeWidgetService {
       )).toSet();
       final booksYear = _countBooksFinishedThisYear(progress, hidden);
 
+      debugPrint(
+        '[StatsWidget] Computed: today=${today}s week=${week}s streak=${streak}d booksThisYear=$booksYear (dailyMapKeys=${dailyMap.length})',
+      );
+
       _todayBase = today;
       _weekBase = week;
       _localAddedToday = 0;
@@ -1296,6 +1390,7 @@ class HomeWidgetService {
         await _statsAccent(),
       );
       await _updateStatsWidget();
+      debugPrint('[StatsWidget] Pushed and updateWidget(StatsWidget) called');
     } catch (e) {
       debugPrint('[StatsWidget] Refresh failed: $e');
     } finally {
@@ -1527,17 +1622,24 @@ class HomeWidgetService {
     final coverUrl = player.currentCoverUrl;
     final cacheKey = '$itemId|$coverUrl';
     if (_lastCoverItemId == cacheKey) {
+      debugPrint('[WidgetDebug] cover unchanged, skipping (key=$cacheKey)');
       return;
     }
     _lastCoverItemId = cacheKey;
 
     String? coverPath;
     String source = 'none';
+    var sharedName = '$itemId.jpg';
 
     try {
-      // Check for a locally downloaded cover first.
+      // A cover picked on this device wins, then a locally downloaded one.
+      final overrides = MetadataOverrideService();
       final downloadService = DownloadService();
-      if (downloadService.isDownloaded(itemId)) {
+      if (await overrides.saveCover(itemId)) {
+        coverPath = overrides.coverFileFor(itemId);
+        if (coverPath != null) sharedName = coverPath.split('/').last;
+        source = 'picked';
+      } else if (downloadService.isDownloaded(itemId)) {
         coverPath = await downloadService.getLocalCoverPath(itemId);
         source = 'download';
       }
@@ -1576,7 +1678,7 @@ class HomeWidgetService {
       } else if (AppPlatform.isIOS && _groupContainerPath != null) {
         // On iOS, local cover is in the app sandbox - copy to shared container.
         final sharedDir = await _getCoverDirectory();
-        final sharedFile = File('${sharedDir.path}/$itemId.jpg');
+        final sharedFile = File('${sharedDir.path}/$sharedName');
         if (!sharedFile.existsSync()) {
           await File(coverPath).copy(sharedFile.path);
         }

@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import 'cover_badges.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
+import 'book_details_card.dart';
 import 'series_books_sheet.dart';
 import '../utils/local_path.dart';
 
@@ -61,6 +62,7 @@ class SeriesCard extends StatelessWidget {
             seriesName: name,
             seriesId: seriesId,
             books: const [],
+            coverIds: [for (final b in books) (b as Map<String, dynamic>)['id'] as String? ?? ''],
             serverUrl: auth.serverUrl,
             token: auth.token,
           );
@@ -73,7 +75,7 @@ class SeriesCard extends StatelessWidget {
           // Stacked covers
           AspectRatio(
             aspectRatio: coverAspectRatio,
-            child: _StackedCovers(
+            child: CoverOrigin.pile(pile: coverUrls.length.clamp(1, 4), child: _StackedCovers(
               coverUrls: coverUrls,
               numBooks: bookCount,
               mediaHeaders: lib.mediaHeaders,
@@ -81,7 +83,7 @@ class SeriesCard extends StatelessWidget {
               seriesProgress: seriesProgress,
               booksFinished: finished,
               coverAspectRatio: coverAspectRatio,
-            ),
+            )),
           ),
           const SizedBox(height: 5),
           Padding(

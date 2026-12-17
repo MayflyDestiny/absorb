@@ -96,13 +96,13 @@ class _FeatureHintState extends State<FeatureHint> {
             Expanded(
               child: Text(widget.message,
                   style: tt.bodySmall?.copyWith(
-                    color: cs.onPrimaryContainer,
+                    color: cs.onSurface,
                     height: 1.25,
                   )),
             ),
             IconButton(
               icon: const Icon(Icons.close_rounded, size: 16),
-              color: cs.onPrimaryContainer.withValues(alpha: 0.7),
+              color: cs.onSurfaceVariant,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
               visualDensity: VisualDensity.compact,

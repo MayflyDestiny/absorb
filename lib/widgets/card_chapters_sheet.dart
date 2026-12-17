@@ -10,8 +10,10 @@ import '../services/audio_player_service.dart';
 import '../services/serial_tracking_service.dart';
 import '../services/chapter_lookup.dart';
 import '../services/chromecast_service.dart';
+import '../services/jump_undo.dart';
 import '../utils/series_id.dart';
 import 'absorbing_shared.dart';
+import 'adaptive_modal.dart';
 import 'expressive.dart';
 import 'tints.dart';
 import 'tonal_book_theme.dart';
@@ -578,9 +580,12 @@ class _ChaptersSheetBodyState extends State<_ChaptersSheetBody> {
                 pos - start >= 300.0);
         if (widget.isPlaybackActive && !alwaysConfirm && !deepBackJump) {
           if (widget.isCastingThis) {
-            cast.seekTo(Duration(seconds: start.round()));
+            await JumpUndo.around(
+              () => cast.seekTo(Duration(seconds: start.round())),
+              casting: true,
+            );
           } else {
-            widget.player.seekToChapterIndex(idx);
+            await JumpUndo.around(() => widget.player.seekToChapterIndex(idx));
           }
           Navigator.pop(context);
           return;
@@ -602,9 +607,12 @@ class _ChaptersSheetBodyState extends State<_ChaptersSheetBody> {
         Navigator.pop(context); // Close chapter sheet first
         if (widget.isPlaybackActive) {
           if (widget.isCastingThis) {
-            cast.seekTo(Duration(seconds: start.round()));
+            await JumpUndo.around(
+              () => cast.seekTo(Duration(seconds: start.round())),
+              casting: true,
+            );
           } else {
-            widget.player.seekToChapterIndex(idx);
+            await JumpUndo.around(() => widget.player.seekToChapterIndex(idx));
           }
           return;
         }
@@ -666,7 +674,7 @@ class _ChaptersSheetBodyState extends State<_ChaptersSheetBody> {
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).bottomSheetTheme.backgroundColor,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: sheetCorners(context),
         border: Border(
           top: BorderSide(
             color: widget.accent.withValues(alpha: 0.2),
@@ -676,14 +684,16 @@ class _ChaptersSheetBodyState extends State<_ChaptersSheetBody> {
       ),
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: cs.onSurface.withValues(alpha: 0.24),
-                borderRadius: BorderRadius.circular(2),
+          SheetHandle(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: cs.onSurface.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
           ),

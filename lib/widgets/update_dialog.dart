@@ -64,7 +64,9 @@ class UpdateDialog {
     if (!context.mounted) return;
     switch (go) {
       case 'download':
-        await _runInstall(context, info);
+        final newest = await UpdateCheckerService.newest(info);
+        if (!context.mounted) return;
+        await _runInstall(context, newest);
       case 'browser':
         await launchUrl(
           Uri.parse(info.downloadUrl),

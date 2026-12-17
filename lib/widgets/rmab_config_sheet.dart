@@ -574,7 +574,7 @@ class _SheetHeader extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
-    return Row(children: [
+    return SheetHeader(above: 4, child: Row(children: [
       Icon(Icons.menu_book_rounded, color: cs.primary, size: 22),
       const SizedBox(width: 10),
       Expanded(
@@ -583,7 +583,7 @@ class _SheetHeader extends StatelessWidget {
           style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
         ),
       ),
-    ]);
+    ]));
   }
 }
 

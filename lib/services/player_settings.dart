@@ -262,6 +262,13 @@ class PlayerSettings {
   static Future<bool> getRollingDownloadDeleteFinished() => _get('rollingDownloadDeleteFinished', false);
   static Future<void> setRollingDownloadDeleteFinished(bool value) => _set('rollingDownloadDeleteFinished', value);
 
+  /// With delete-absorbed-downloads on, also delete a download once the server
+  /// says it was finished somewhere else.
+  static Future<bool> getDeleteFinishedElsewhere() =>
+      _get('deleteFinishedElsewhere', false);
+  static Future<void> setDeleteFinishedElsewhere(bool value) =>
+      _set('deleteFinishedElsewhere', value);
+
   static Future<bool> getQueueAutoDownload() => _get('queueAutoDownload', false);
   static Future<void> setQueueAutoDownload(bool value) => _set('queueAutoDownload', value);
 
@@ -369,6 +376,17 @@ class PlayerSettings {
     await prefs.setString('readAlongStyle', value);
   }
 
+  /// Whether time spent reading along counts as reading instead of listening.
+  /// Only BookOrbit keeps the two apart.
+  static Future<bool> getReadAlongAsReading() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('readAlongAsReading') ?? false;
+  }
+  static Future<void> setReadAlongAsReading(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('readAlongAsReading', value);
+  }
+
   /// How far ahead of your ears the playhead runs, in milliseconds, so the
   /// transcript can be held back to match. Bluetooth adds a couple of hundred
   /// milliseconds that the phone's own speaker doesn't, so the two are
@@ -384,25 +402,10 @@ class PlayerSettings {
         bluetooth ? 'transcriptOffsetBt' : 'transcriptOffset', value);
   }
 
-  /// Whether the live transcript takes over the whole cover instead of
-  /// sitting in a strip across the bottom of it.
-  static Future<bool> getLyricsFullCover() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool('lyricsFullCover') ?? true;
-  }
-  static Future<void> setLyricsFullCover(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('lyricsFullCover', value);
-  }
-
-  static Future<int> getLyricsMaxLines() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt('lyricsMaxLines') ?? 3;
-  }
-  static Future<void> setLyricsMaxLines(int value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('lyricsMaxLines', value);
-  }
+  /// Whether Read along on the player card opens the ebook reader, instead of
+  /// showing the words on the card.
+  static Future<bool> getReadAlongInReader() => _get('readAlongInReader', false);
+  static Future<void> setReadAlongInReader(bool value) => _set('readAlongInReader', value);
 
   /// Where Find in audiobook lands on success: true = switch to the player,
   /// false = stay in the reader while the audio plays.
@@ -1186,6 +1189,9 @@ class PlayerSettings {
       _get('carEpisodesOldestFirst', false);
   static Future<void> setCarEpisodesOldestFirst(bool value) =>
       _set('carEpisodesOldestFirst', value);
+  static Future<bool> getCarGroupContinue() => _get('carGroupContinue', false);
+  static Future<void> setCarGroupContinue(bool value) =>
+      _set('carGroupContinue', value);
   static Future<void> setAutoplayOnCarConnect(bool value) =>
       _set('autoplayOnCarConnect', value);
 
@@ -1385,6 +1391,10 @@ class PlayerSettings {
 
   static Future<bool> getSeriesSortAsc() => _get('seriesSortAsc', true);
   static Future<void> setSeriesSortAsc(bool value) => _set('seriesSortAsc', value);
+
+  /// Workspace layout only: the library as rows in place of cover tiles.
+  static Future<bool> getLibraryListView() => _get('libraryListView', false);
+  static Future<void> setLibraryListView(bool value) => _set('libraryListView', value);
 
   static Future<String> getListsSort() => _get('listsSort', 'alphabetical');
   static Future<void> setListsSort(String value) => _set('listsSort', value);

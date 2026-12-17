@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../providers/library_provider.dart';
 import '../services/audio_player_service.dart';
+import '../services/jump_undo.dart';
 import '../services/sleep_timer_service.dart';
 import '../services/window_backdrop.dart';
 import '../utils/local_path.dart';
@@ -16,6 +17,7 @@ import 'adaptive_modal.dart';
 import 'card_buttons.dart' show SimpleBookmarkSheet;
 import 'sleep_timer_sheet.dart';
 import 'stable_cached_network_image.dart';
+import 'jump_undo_slot.dart';
 
 class DesktopNowPlayingBar extends StatefulWidget {
   final AudioPlayerService player;
@@ -142,7 +144,7 @@ class _DesktopNowPlayingBarState extends State<DesktopNowPlayingBar> {
             top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4)),
           ),
         ),
-        child: SizedBox(
+        child: _withUndo(SizedBox(
           height: 94,
           child: Column(
             children: [
@@ -187,9 +189,9 @@ class _DesktopNowPlayingBarState extends State<DesktopNowPlayingBar> {
                       onChangeEnd: (value) async {
                         final seekSeconds = absolutePosition(value);
                         setState(() => _dragPositionSeconds = seekSeconds);
-                        await player.seekTo(
-                          Duration(milliseconds: (seekSeconds * 1000).round()),
-                        );
+                        await JumpUndo.around(() => player.seekTo(
+                              Duration(milliseconds: (seekSeconds * 1000).round()),
+                            ));
                         if (mounted) {
                           setState(() => _dragPositionSeconds = null);
                         }
@@ -225,7 +227,7 @@ class _DesktopNowPlayingBarState extends State<DesktopNowPlayingBar> {
                                 message: l.previousChapterTooltip,
                                 child: IconButton(
                                   onPressed: player.hasActiveSession
-                                      ? player.skipToPreviousChapter
+                                      ? () => JumpUndo.around(player.skipToPreviousChapter)
                                       : null,
                                   icon: const Icon(Icons.skip_previous_rounded),
                                 ),
@@ -284,7 +286,7 @@ class _DesktopNowPlayingBarState extends State<DesktopNowPlayingBar> {
                                 message: l.nextChapterTooltip,
                                 child: IconButton(
                                   onPressed: player.hasActiveSession
-                                      ? player.skipToNextChapter
+                                      ? () => JumpUndo.around(player.skipToNextChapter)
                                       : null,
                                   icon: const Icon(Icons.skip_next_rounded),
                                 ),
@@ -367,10 +369,23 @@ class _DesktopNowPlayingBarState extends State<DesktopNowPlayingBar> {
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }
+
+  Widget _withUndo(Widget bar) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.player.currentItemId case final id?)
+            JumpUndoSlot(
+              itemId: id,
+              episodeId: widget.player.currentEpisodeId,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+            ),
+          bar,
+        ],
+      );
 
   void _openBookmarks() {
     final itemId = widget.player.currentItemId;

@@ -10,8 +10,10 @@ import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../services/api_service.dart';
 import '../services/audio_player_service.dart';
+import '../services/download_cleanup.dart';
 import '../services/download_service.dart';
 import '../services/ebook_cache.dart';
+import '../services/metadata_override_service.dart';
 import '../services/offline_source.dart';
 import '../services/wording.dart';
 import '../widgets/absorb_page_header.dart';
@@ -32,6 +34,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   List<DownloadInfo> _items = [];
   Set<String> _itemIds = <String>{};
   Map<String, int> _fileSizes = {};
+  Map<String, DateTime?> _lastUsed = {};
   Map<String, DateTime> _downloadedTimes = {};
   Map<String, bool> _isPodcast = {};
 
@@ -260,6 +263,92 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     // Re-check now the gate is open; both sides are the same set, so this
     // settles after one extra pass.
     _maybeRefreshMetadata(dl);
+    await _loadCleanupFacts([...items, ...DownloadService().keptEbooks]);
+  }
+
+  /// Sizes for books in a custom folder and when each download was last used,
+  /// filled in after the list is up since they mean reading every file's date.
+  Future<void> _loadCleanupFacts(List<DownloadInfo> items) async {
+    final lib = context.read<LibraryProvider>();
+    final sizes = <String, int>{};
+    final used = <String, DateTime?>{};
+    for (final info in items) {
+      final id = info.itemId;
+      if ((_fileSizes[id] ?? 0) == 0) {
+        final on = await DownloadService().onPhone(id);
+        sizes[id] = (on.audioBytes ?? 0) + (on.ebookBytes ?? 0);
+      }
+      final progress = id.length > 36
+          ? lib.getEpisodeProgressData(id.substring(0, 36), id.substring(37))
+          : lib.getProgressData(id);
+      used[id] = await DownloadCleanup.lastUsed(info,
+          progressUpdatedMs: (progress?['lastUpdate'] as num?)?.toInt());
+    }
+    if (!mounted) return;
+    setState(() {
+      _fileSizes = {..._fileSizes, ...sizes};
+      _lastUsed = used;
+    });
+  }
+
+  Map<CleanupPick, Set<String>> _cleanupPicks() {
+    final lib = context.read<LibraryProvider>();
+    final player = AudioPlayerService();
+    final episode = player.currentEpisodeId;
+    return DownloadCleanup.picks(
+      items: _visibleCompleted().map((d) => d.itemId),
+      isFinished: lib.isItemFinishedByKey,
+      lastUsed: (id) => _lastUsed[id],
+      bytes: (id) => _fileSizes[id] ?? 0,
+      now: DateTime.now(),
+      playing: episode == null ? player.currentItemId : '${player.currentItemId}-$episode',
+    );
+  }
+
+  int _bytesOf(Iterable<String> ids) => ids.fold(0, (sum, id) => sum + (_fileSizes[id] ?? 0));
+
+  void _togglePick(Set<String> ids, bool on) {
+    setState(() {
+      on ? _selected.addAll(ids) : _selected.removeAll(ids);
+      _selecting = _selected.isNotEmpty;
+    });
+  }
+
+  Widget _cleanupRow(ColorScheme cs, TextTheme tt, AppLocalizations l) {
+    final picks = _cleanupPicks();
+    if (picks.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 4),
+            child: Text(l.downloadsFreeUpSpace,
+                style: tt.labelMedium
+                    ?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final MapEntry(key: pick, value: ids) in picks.entries)
+                FilterChip(
+                  label: Text([
+                    switch (pick) {
+                      CleanupPick.finished => l.downloadsPickFinished,
+                      CleanupPick.unopened => l.downloadsPickUnopened,
+                      CleanupPick.large => l.downloadsPickLarge,
+                    },
+                    if (_bytesOf(ids) > 0) _formatBytes(_bytesOf(ids)),
+                  ].join(' · ')),
+                  selected: ids.every(_selected.contains),
+                  onSelected: (on) => _togglePick(ids, on),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   /// Fills in the display metadata for ebook-only rows without blocking the
@@ -1378,6 +1467,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                         .mediaHeaders,
                                   ),
                               ],
+                              _cleanupRow(cs, tt, l),
                               // Completed downloads
                               if (completed.isNotEmpty) ...[
                                 if (active.isNotEmpty ||
@@ -1422,13 +1512,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           top: false,
                           child: Row(
                             children: [
-                              Text(
-                                l.downloadsSelectedCount(_selected.length),
-                                style: tt.bodyMedium?.copyWith(
-                                  color: cs.onSurface,
+                              Expanded(
+                                child: Text(
+                                  [
+                                    l.downloadsSelectedCount(_selected.length),
+                                    if (_bytesOf(_selected) > 0)
+                                      _formatBytes(_bytesOf(_selected)),
+                                  ].join(' · '),
+                                  style: tt.bodyMedium?.copyWith(
+                                    color: cs.onSurface,
+                                  ),
                                 ),
                               ),
-                              const Spacer(),
                               Builder(
                                 builder: (_) {
                                   final visible = _visibleCompleted();
@@ -1546,6 +1641,7 @@ class _DownloadCard extends StatelessWidget {
                     height: 48,
                     child: _DownloadCover(
                       cs: cs,
+                      itemId: info.itemId,
                       localCoverPath: info.localCoverPath,
                       coverUrl: coverUrl,
                       mediaHeaders: mediaHeaders,
@@ -1714,6 +1810,7 @@ class _ActiveDownloadCard extends StatelessWidget {
                   height: 48,
                   child: _DownloadCover(
                     cs: cs,
+                    itemId: info.itemId,
                     localCoverPath: info.localCoverPath,
                     coverUrl: info.coverUrl,
                     mediaHeaders: mediaHeaders,
@@ -1839,6 +1936,7 @@ class _PausedDownloadCard extends StatelessWidget {
                   height: 48,
                   child: _DownloadCover(
                     cs: cs,
+                    itemId: info.itemId,
                     localCoverPath: info.localCoverPath,
                     coverUrl: info.coverUrl,
                     mediaHeaders: mediaHeaders,
@@ -1898,12 +1996,14 @@ class _PausedDownloadCard extends StatelessWidget {
 /// download cards.
 class _DownloadCover extends StatelessWidget {
   final ColorScheme cs;
+  final String itemId;
   final String? localCoverPath;
   final String? coverUrl;
   final Map<String, String> mediaHeaders;
 
   const _DownloadCover({
     required this.cs,
+    required this.itemId,
     this.localCoverPath,
     this.coverUrl,
     required this.mediaHeaders,
@@ -1911,7 +2011,8 @@ class _DownloadCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final local = localCoverPath;
+    final overrides = MetadataOverrideService();
+    final local = overrides.coverFileFor(itemId) ?? localCoverPath;
     if (local != null && local.isNotEmpty) {
       final file = File(local);
       if (file.existsSync()) {
@@ -1922,7 +2023,7 @@ class _DownloadCover extends StatelessWidget {
         );
       }
     }
-    final url = coverUrl;
+    final url = overrides.coverUrlFor(itemId) ?? coverUrl;
     if (url != null && url.isNotEmpty) {
       if (isLocalFilePath(url)) {
         final file = File(url);

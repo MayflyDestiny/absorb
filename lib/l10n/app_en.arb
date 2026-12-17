@@ -339,6 +339,8 @@
   },
   "sort": "Sort",
   "filter": "Filter",
+  "libraryViewGrid": "Grid",
+  "libraryViewList": "List",
   "filterActive": "Filter ●",
   "name": "Name",
   "title": "Title",
@@ -467,6 +469,10 @@
       }
     }
   },
+  "downloadsFreeUpSpace": "Free up space",
+  "downloadsPickFinished": "Finished",
+  "downloadsPickUnopened": "Not opened in a month",
+  "downloadsPickLarge": "Over 500 MB",
   "downloadsDeleteContent": "Downloaded files will be removed from this device.",
   "downloadsDeletedCount": "Deleted {count} download(s)",
   "@downloadsDeletedCount": {
@@ -478,10 +484,6 @@
   },
   "downloadsRemoveTitle": "Remove download?",
   "downloadsRemoveContent": "Delete \"{title}\" from this device?",
-  "downloadsRemoveEbookClause": "Includes the downloaded ebook.",
-  "downloadsRemoveEbookTitle": "Remove ebook?",
-  "downloadsRemoveEbookBody": "Delete the downloaded ebook from this device? The audio files stay.",
-  "downloadsSwipeHint": "Swipe left on a row to delete it",
   "@downloadsRemoveContent": {
     "placeholders": {
       "title": {
@@ -489,6 +491,10 @@
       }
     }
   },
+  "downloadsRemoveEbookClause": "Includes the downloaded ebook.",
+  "downloadsRemoveEbookTitle": "Remove ebook?",
+  "downloadsRemoveEbookBody": "Delete the downloaded ebook from this device? The audio files stay.",
+  "downloadsSwipeHint": "Swipe left on a row to delete it",
   "downloadsRemovedTitle": "\"{title}\" removed",
   "@downloadsRemovedTitle": {
     "placeholders": {
@@ -541,6 +547,39 @@
   "bookmarksTabBookmarks": "Bookmarks",
   "bookmarksTabHighlights": "Highlights",
   "highlightOpenInBook": "Open in book",
+  "bookmarksTabWords": "Words",
+  "wordsEmpty": "Words you look up while reading are kept here.",
+  "wordsReviewDue": "{count, plural, =1{Review 1 word} other{Review {count} words}}",
+  "@wordsReviewDue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wordsReviewTitle": "Review words",
+  "wordsReviewLeft": "{count, plural, =1{1 word left} other{{count} words left}}",
+  "@wordsReviewLeft": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wordsReviewDone": "All caught up",
+  "wordsShowMeaning": "Show meaning",
+  "wordsForgot": "Forgot",
+  "wordsGotIt": "Got it",
+  "wordsSave": "Save word",
+  "wordsRemoveFromSaved": "Remove from saved words",
+  "wordsRemoved": "Removed \"{word}\"",
+  "@wordsRemoved": {
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
   "highlightDeleteAction": "Delete highlight",
   "highlightDeleted": "Highlight deleted",
   "highlightsDeleteCount": "Delete {count} highlight(s)?",
@@ -1354,6 +1393,52 @@
   "breqSomethingWrong": "Something went wrong",
   "breqShowHidden": "Show hidden",
   "yirShareYear": "Share your year",
+  "yirShareStats": "Share your stats",
+  "yirWeek": "Week",
+  "yirMonth": "Month",
+  "yirYear": "Year",
+  "yirPastWeek": "Past 7 days",
+  "yirPastMonth": "Past 30 days",
+  "yirPastYear": "Past 12 months",
+  "yirWeekInReview": "Week in Review",
+  "yirMonthInReview": "Month in Review",
+  "yirLayoutDays": "Days",
+  "yirTopDay": "Busiest day",
+  "yirBooks": "Books",
+  "yirLoadFailedHere": "Couldn't load your stats",
+  "yirNothingHere": "Nothing in these dates yet",
+  "yirBooksCount": "{n, plural, =1{1 book} other{{n} books}}",
+  "@yirBooksCount": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "yirMinutesListened": "{n, plural, =1{minute listened} other{minutes listened}}",
+  "@yirMinutesListened": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "yirMinutesRead": "{n, plural, =1{minute read} other{minutes read}}",
+  "@yirMinutesRead": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "yirMinutesBoth": "{n, plural, =1{minute listening and reading} other{minutes listening and reading}}",
+  "@yirMinutesBoth": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "yirLayout": "Layout",
   "yirLayoutHighlights": "Highlights",
   "yirLayoutCovers": "Covers",
@@ -1374,7 +1459,7 @@
   "yirCountReading": "Reading",
   "yirCountPodcasts": "Count podcasts",
   "yirShortBooks": "Leave out short books",
-  "yirShortBooksHelp": "Books with less time than this in the year are left out.",
+  "yirShortBooksHelp": "Books with less time than this are left out.",
   "yirShortOff": "Keep all",
   "yirHoursListened": "hours listened",
   "yirHoursRead": "hours read",
@@ -1446,22 +1531,6 @@
   "@yirDurM": {
     "placeholders": {
       "m": {
-        "type": "int"
-      }
-    }
-  },
-  "yirLoadFailed": "Couldn't load {year}",
-  "@yirLoadFailed": {
-    "placeholders": {
-      "year": {
-        "type": "int"
-      }
-    }
-  },
-  "yirNothing": "Nothing in {year} yet",
-  "@yirNothing": {
-    "placeholders": {
-      "year": {
         "type": "int"
       }
     }
@@ -1940,7 +2009,7 @@
   "keepNextInfoContent": "The number of items to keep downloaded, including the one you're currently listening to. For example, \"Keep next 3\" means the current book plus the next 2 in that series, podcast, playlist or collection will stay downloaded. This applies to every auto-download you turn on.",
   "deleteAbsorbedDownloads": "Delete absorbed downloads",
   "deleteAbsorbedDownloadsInfoTitle": "Delete Absorbed Downloads",
-  "deleteAbsorbedDownloadsInfoContent": "When enabled, downloaded books or episodes are automatically deleted from this device after you finish them in Absorb. Finishing an item on the web or another device won’t delete its download here.",
+  "deleteAbsorbedDownloadsInfoContent": "When enabled, downloaded books or episodes are automatically deleted from this device after you finish them in Absorb. Finishing an item on the web or another device won’t delete its download here, unless Also when finished elsewhere is turned on.",
   "deleteAbsorbedOnSubtitle": "Finished items are removed to save space",
   "deleteAbsorbedOffSubtitle": "Off - finished downloads kept",
   "downloadLocation": "Download location",
@@ -2803,6 +2872,8 @@
       }
     }
   },
+  "jumpUndoMessage": "Moved your spot",
+  "jumpUndoAction": "Undo",
   "booksInSeriesCount": "{count} books in this series",
   "@booksInSeriesCount": {
     "placeholders": {
@@ -3851,6 +3922,7 @@
     }
   },
   "adminPodcastsGenreAll": "All",
+  "adminPodcastsGenreTrending": "Trending",
   "adminPodcastsGenreArts": "Arts",
   "adminPodcastsGenreComedy": "Comedy",
   "adminPodcastsGenreEducation": "Education",
@@ -5326,7 +5398,7 @@
   "tipsSheetQuickBookmarksTitle": "Quick Bookmarks",
   "tipsSheetQuickBookmarksDesc": "Long-press the bookmark button on any card to instantly drop a bookmark at your current position without opening the bookmark sheet.",
   "tipsSheetCoverPlayPauseTitle": "Cover Play/Pause",
-  "tipsSheetCoverPlayPauseDesc": "Tap the cover art on any card to play or pause. Toggle this in Settings under Absorbing Cards. A faint pause icon shows when playing so you know it's tappable.",
+  "tipsSheetCoverPlayPauseDesc": "Turn on Cover play/pause in Settings under Absorbing Cards, then tap the cover on any card to play or pause. The controls below lose their play button to make room.",
   "tipsSheetFullScreenPlayerTitle": "Full Screen Player",
   "tipsSheetFullScreenPlayerDesc": "Swipe up on any absorbing card to open the full screen player. Swipe down to dismiss it.",
   "tipsSheetQuickAddAbsorbingTitle": "Quick Add to Absorbing",
@@ -5334,7 +5406,7 @@
   "tipsSheetShakeExtendSleepTitle": "Shake to Extend Sleep",
   "tipsSheetShakeExtendSleepDesc": "If you have a sleep timer running and shake your phone, it'll add extra minutes. Configure the amount in Settings under Sleep Timer.",
   "tipsSheetSeriesNavigationTitle": "Series Navigation",
-  "tipsSheetSeriesNavigationDesc": "Tap the series name in any book's detail popup to see all books in the series, sorted in reading order with sequence badges on each cover.",
+  "tipsSheetSeriesNavigationDesc": "Tap the series name in a book's details to see every book in the series, in reading order.",
   "tipsSheetSwipeBetweenBooksTitle": "Swipe Between Books",
   "tipsSheetSwipeBetweenBooksDesc": "Swipe left and right on the Absorbing screen to switch between your in-progress books. With Manual queue mode on, the cards also act as your queue, so the next one auto-plays when the current one finishes.",
   "tipsSheetTapToSeekTitle": "Tap to Seek",
@@ -5348,7 +5420,7 @@
   "tipsSheetSeriesQueueModeTitle": "Series Queue Mode",
   "tipsSheetSeriesQueueModeDesc": "When you finish a book that's part of a series, Absorb can automatically play the next book. Set queue mode to \"Series\" in Settings.",
   "tipsSheetOfflineModeTitle": "Offline Mode",
-  "tipsSheetOfflineModeDesc": "Tap the green cloud at the top of the Absorbing screen to go offline. Syncing stops, nothing uses data and only your downloads show. The cloud goes orange while you're offline, and tapping it again reconnects. A red cloud means you've been signed out: your downloads still play, and what you listen to syncs once you sign back in. Holding a tab can switch offline mode too, under Tab hold shortcuts in Settings.",
+  "tipsSheetOfflineModeDesc": "Tap the green cloud at the top of Home, Library or Absorbing to go offline. Syncing stops, nothing uses data and only your downloads show. The cloud goes orange while you're offline, and tapping it again reconnects. A red cloud means you've been signed out: your downloads still play, and what you listen to syncs once you sign back in.",
   "tipsSheetUpcomingReleasesTitle": "Upcoming Releases",
   "tipsSheetUpcomingReleasesDesc": "On the Series tab, tap the tab again to open its sort and filter sheet, then choose Upcoming Releases to see new and upcoming books across your series, sorted by release date.",
   "tipsSheetPerBookEqTitle": "Per-Book Equalizer",
@@ -5356,17 +5428,17 @@
   "tipsSheetPerBookSpeedTitle": "Per-Book Speed",
   "tipsSheetPerBookSpeedDesc": "Playback speed is saved per book. Run nonfiction at 1.5x and dramatic fiction at 1.0x without setting it every time.",
   "tipsSheetAutoSleepWindowTitle": "Auto Sleep Window",
-  "tipsSheetAutoSleepWindowDesc": "Pick the hours you usually fall asleep and the sleep timer will start itself when you begin listening in that window.",
+  "tipsSheetAutoSleepWindowDesc": "Turn on Auto sleep timer in Settings under Sleep Timer and pick the hours you usually fall asleep. The timer starts itself when you listen in that window.",
   "tipsSheetSleepFadeChimeTitle": "Sleep Fade and Chime",
   "tipsSheetSleepFadeChimeDesc": "When the sleep timer ends, audio gradually fades out and an optional chime plays so it doesn't cut off mid-sentence.",
   "tipsSheetCarModeTitle": "Car Mode",
   "tipsSheetCarModeDesc": "Tap the car icon to switch to giant-button mode designed for safer use while driving.",
-  "tipsSheetAudibleSeriesTitle": "Audible Series Discovery",
-  "tipsSheetAudibleSeriesDesc": "Open a series and use the overflow menu (the three dots) to pull the full series list from Audible, including missing entries and books you haven't started.",
+  "tipsSheetAudibleSeriesTitle": "Find Missing Books",
+  "tipsSheetAudibleSeriesDesc": "Open a series and tap Find Missing Books to compare it with the full list on Audible and see what you don't have yet.",
   "tipsSheetTranscribeBookmarkTitle": "Transcribe Bookmarks",
   "tipsSheetTranscribeBookmarkDesc": "Turn the audio at any bookmark into text, fully on your device. Enable it in Settings under Advanced > Transcription and download a model, then tap Transcribe on a bookmark - the text lands in its note, ready to fix up or share.",
   "tipsSheetFindBetweenFormatsTitle": "Jump Between Audiobook and Ebook",
-  "tipsSheetFindBetweenFormatsDesc": "With transcription on and the book downloaded, pause and tap Find position in ebook on the player to open the ebook at the passage you just heard. In the reader, select some text and tap the headphones to start the audiobook right there.",
+  "tipsSheetFindBetweenFormatsDesc": "Tap Find in ebook on a card to open the ebook where you're listening. In the reader, select some text and tap the headphones to start the audiobook right there. Most books need Transcription turned on in Settings under Advanced. A read aloud EPUB works without it.",
   "tipsSheetShareQuoteTitle": "Share Quotes",
   "tipsSheetShareQuoteDesc": "Share an ebook highlight or a bookmark note as an image with the quote over the book cover. Look for the share option on highlights and in the bookmark sheet.",
   "tipsSheetClipExportTitle": "Export Audio Clips",
@@ -5378,7 +5450,34 @@
   "tipsSheetSettingsSyncTitle": "Settings Sync",
   "tipsSheetSettingsSyncDesc": "Keep your settings, per-book speeds and Absorbing order in step across devices through your own WebDAV server. Set it up in Settings under Backup and sync.",
   "tipsSheetNavLongPressTitle": "Long-Press the Bottom Tabs",
-  "tipsSheetNavLongPressDesc": "Hold the Home tab to switch libraries from any page. Hold the Library tab to jump straight into search.",
+  "tipsSheetNavLongPressDesc": "Hold any tab at the bottom and pick what holding it does, like play or pause, search or your current book's details. Change it later in Settings under Advanced, in Tab hold shortcuts.",
+  "tipsSheetReadAlongTitle": "Read Along on the Card",
+  "tipsSheetReadAlongDesc": "Tap Read along on a card and the cover makes way for the words as they're read. A read aloud EPUB works right away, and other audiobooks need Transcription turned on. Size, color and where it opens are in Settings under Advanced.",
+  "tipsSheetJumpUndoTitle": "Undo a Jump",
+  "tipsSheetJumpUndoDesc": "Bumped the progress bar? Tap Undo on the card right after and you're back where you were.",
+  "tipsSheetReaderSwipeTitle": "Swipe the Reader's Player",
+  "tipsSheetReaderSwipeDesc": "While a book plays in the reader, swipe the small player right or left to skip. Swipe it up for the rest of the controls.",
+  "tipsSheetSentenceModeTitle": "Sentence Mode",
+  "tipsSheetSentenceModeDesc": "Read one sentence at a time, with nothing else on the page. Turn it on in the reader's settings.",
+  "tipsSheetTapZonesTitle": "Your Own Tap Zones",
+  "tipsSheetTapZonesDesc": "Choose what tapping each part of a page does, and drag the lines to resize the squares. Look for Tap zones in the reader's settings.",
+  "tipsSheetAutoScrollTitle": "Auto Scroll",
+  "tipsSheetAutoScrollDesc": "Tap Auto scroll in the reader and the pages move on their own. Drag the middle of the screen to change the speed and tap to stop. Hold the button to set a sleep timer for it.",
+  "tipsSheetQuickMenuTitle": "Hold a Book",
+  "tipsSheetQuickMenuDesc": "Press and hold a book on Home or in the Library for quick actions, without opening its details.",
+  "tipsSheetShareStatsTitle": "Share Your Stats",
+  "tipsSheetShareStatsDesc": "Tap the share button on the Stats page to turn your week, month or year of listening and reading into pictures. You choose what goes in them.",
+  "tipsSheetLibrarySpeedTitle": "A Speed for Each Library",
+  "tipsSheetLibrarySpeedDesc": "Give each library its own default speed and skip times, so podcasts can start faster than audiobooks. It's in Settings under Library.",
+  "tipsSheetEditLayoutTitle": "Arrange the Card's Buttons",
+  "tipsSheetEditLayoutDesc": "Open More on a card and tap the pencil to pick which buttons show on the card and in what order.",
+  "tipsSheetAppLookTitle": "Color From the Cover",
+  "tipsSheetAppLookDesc": "In Settings under Appearance, let the app take its color from the book you're playing. The Tonal style carries that color through every page.",
+  "tipsSectionListening": "Listening",
+  "tipsSectionReading": "Reading",
+  "tipsSectionFinding": "Finding books",
+  "tipsSectionSaving": "Bookmarks and sharing",
+  "tipsSectionYours": "Make it yours",
   "bookCardUnknownTitle": "Unknown Title",
   "bookCardExplicitBadge": "E",
   "bookCardDone": "Done",
@@ -5702,6 +5801,8 @@
   "carPodcastOrder": "Podcast order in the car",
   "carEpisodesOldestFirst": "Oldest episodes first",
   "carEpisodesOldestFirstSubtitle": "For shows you listen to from the start",
+  "carGroupContinue": "Group Continue by library",
+  "carGroupContinueSubtitle": "A folder for each library, then your 10 most recent",
   "androidAutoCatBooks": "Books",
   "androidAutoCatSeries": "Series",
   "androidAutoCatAuthors": "Authors",
@@ -6094,6 +6195,13 @@
   "adminUploadPathCheckFailed": "Couldn't check the destination folder. Nothing was uploaded.",
   "adminUploadDestinationExists": "That destination folder already exists on the server.",
   "adminUploadDestinationUsedBy": "That destination is already used by \"{title}\".",
+  "@adminUploadDestinationUsedBy": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "adminUploadAddToExistingTitle": "Folder already exists",
   "adminUploadAddToExisting": "That folder belongs to \"{title}\". Add the files to it? The server picks them up on its next scan.",
   "@adminUploadAddToExisting": {
@@ -6131,13 +6239,6 @@
         "type": "String"
       },
       "folder": {
-        "type": "String"
-      }
-    }
-  },
-  "@adminUploadDestinationUsedBy": {
-    "placeholders": {
-      "title": {
         "type": "String"
       }
     }
@@ -6607,6 +6708,9 @@
   "readerAutoScrollStopped": "Auto scroll off",
   "readerAutoScrollEndOfBook": "End of book - auto scroll off",
   "readerMoreControls": "More controls",
+  "readerTuckPlayer": "Tuck the player away",
+  "readerShowPlayer": "Show the player",
+  "readerSwipeToSkip": "Swipe the player right or left to skip. Swipe up for the rest of the controls.",
   "readerAutoScrollSleep": "Auto scroll sleep timer",
   "readerAutoScrollSleepHint": "Stops the scrolling after a while and lets the screen go dark.",
   "readerAutoScrollSleepMinutes": "{minutes} min",
@@ -6723,6 +6827,14 @@
     }
   },
   "readerNoHighlights": "No highlights yet",
+  "readerWords": "Words ({count})",
+  "@readerWords": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "readerHistory": "History",
   "sessionReading": "Reading",
   "readerHistoryEmpty": "Pages you leave are listed here, so you can always get back to them.",
@@ -6748,6 +6860,8 @@
   "syncSettingsStatusProblem": "Could not reach your server",
   "syncSettings": "Sync settings between devices",
   "syncSettingsExtras": "Also sync",
+  "syncSettingsIncludeLook": "Theme and look",
+  "syncSettingsIncludeLookSub": "Turn off to keep this device's own theme, colors and card background",
   "syncSettingsIncludeRmab": "ReadMeABook settings",
   "syncSettingsIncludeRmabSub": "Puts your ReadMeABook API token in the synced file",
   "syncSettingsSubtitle": "Keep your settings in step through your own WebDAV server",
@@ -7175,12 +7289,26 @@
   "transcriptionUseEbookText": "Use the ebook's exact text when it can be matched",
   "lyricsMode": "Live transcript",
   "lyricsListeningAhead": "Listening ahead...",
+  "lyricsFindingWords": "Opening the book...",
+  "lyricsAudioUnreadable": "Live transcript stopped. Couldn't load this book's audio.",
+  "lyricsNoWords": "Couldn't load the words for this book",
+  "cardShowCover": "Cover",
   "lyricsDisplaySection": "Live transcript",
   "lyricsFontSize": "Line size",
-  "lyricsMaxLines": "Lines shown",
-  "lyricsFullCover": "Use the whole cover",
-  "lyricsFullCoverHint": "Shows the transcript in place of the artwork while it runs, fitting as many lines as there is room for.",
-  "lyricsBatteryInfo": "Live transcript and read along use extra battery and processing while they run. On phones with slower processors, lines can take longer to appear.",
+  "readAlongSettingsSubtitle": "What it needs, and how the words look",
+  "readAlongNeedsOne": "Read along needs one of these",
+  "readAlongNeedsThis": "Read along needs this",
+  "readAlongNeedsEpub": "A read aloud EPUB",
+  "readAlongNeedsEpubHint": "The narration and its timing are already in the book, so there is nothing to set up.",
+  "readAlongNeedsWhisper": "Transcription",
+  "readAlongNeedsWhisperHint": "For other audiobooks, Whisper listens along and writes out the words on this device.",
+  "readAlongWhisperReady": "Ready",
+  "readAlongWhisperSetUp": "Set up",
+  "readAlongOpens": "Read along opens",
+  "readAlongOpensHint": "The card shows the words in place of the cover while you listen. The reader opens the whole ebook.",
+  "readAlongOpensCard": "On the card",
+  "readAlongOpensReader": "In the reader",
+  "lyricsBatteryInfo": "Transcribing while you listen uses extra battery and processing. On phones with slower processors, lines can take longer to appear.",
   "lyricsClearCache": "Clear transcript cache",
   "lyricsClearCacheHint": "{size} of saved transcript lines. Cleared books and episodes are transcribed again as you listen.",
   "@lyricsClearCacheHint": {
@@ -7252,13 +7380,15 @@
   "syncFailed": "Couldn't sync your place",
   "syncAlreadyTogether": "Already in sync",
   "syncPosition": "Sync position",
-  "readAlongFollowHint": "Word timing is worked out between the transcript's timestamps, so it can drift slightly inside a sentence.",
+  "readAlongFollowHint": "Most read aloud EPUBs only have timing for whole sentences. With transcription, word timing is worked out and can drift slightly.",
   "readAlongFollowWord": "Word",
   "readAlongFollowSentence": "Sentence",
   "readAlongStyle": "Highlight style",
-  "readAlongStyleHint": "Classic colors the words as they are read. Disappearing Ink writes them onto the page as they are read and fades them out behind",
+  "readAlongStyleHint": "Classic colors the words as they are read. Disappearing Ink writes them onto the page as they are read and fades them out behind. Only used in the reader.",
   "readAlongStyleClassic": "Classic",
   "readAlongStyleInk": "Disappearing Ink",
+  "readAlongAsReading": "Count read along as reading time",
+  "readAlongAsReadingHint": "When this is off, it counts as listening time in your stats.",
   "readAlongColor": "Read along color",
   "readAlongLost": "Can't find the narration on the page",
   "@readAlongLost": {
@@ -10219,6 +10349,36 @@
   "@audibleSeriesBulkAdded": {
     "placeholders": {
       "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deleteFinishedElsewhere": "Also when finished elsewhere",
+  "deleteFinishedElsewhereSubtitle": "Delete a download when it was finished on the web or another device",
+  "lpDeletedFinishedElsewhere": "{count, plural, =1{Deleted 1 download finished elsewhere} other{Deleted {count} downloads finished elsewhere}}",
+  "@lpDeletedFinishedElsewhere": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lyricsMaxLines": "Lines shown",
+  "chapterBarrierSubtitle": "Don't auto-rewind past the start of the current chapter",
+  "lyricsFullCoverHint": "Shows the transcript in place of the artwork while it runs, fitting as many lines as there is room for.",
+  "yirLoadFailed": "Couldn't load {year}",
+  "@yirLoadFailed": {
+    "placeholders": {
+      "year": {
+        "type": "int"
+      }
+    }
+  },
+  "lyricsFullCover": "Use the whole cover",
+  "yirNothing": "Nothing in {year} yet",
+  "@yirNothing": {
+    "placeholders": {
+      "year": {
         "type": "int"
       }
     }

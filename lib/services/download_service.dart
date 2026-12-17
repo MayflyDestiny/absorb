@@ -23,6 +23,7 @@ import 'cover_blur_cache.dart';
 import 'ebook_cache.dart';
 import 'ebook_stream_cache.dart';
 import 'http_range_book_source.dart';
+import 'metadata_override_service.dart';
 import 'narrated_books.dart';
 import 'narration_service.dart';
 import 'offline_source.dart';
@@ -582,6 +583,10 @@ class DownloadService extends ChangeNotifier {
     final origin = _origins[itemId];
     if (origin == current) return false;
     final bookOrbitId = int.tryParse(itemId) != null;
+    // Audiobookshelf ids are unique everywhere: a server either has this very
+    // book or turns the id down. The address it was downloaded from says
+    // nothing, since one server is often saved under several (GH #376).
+    if (!bookOrbitId && !ServerBackend.active.isBookOrbit) return false;
     if (origin == null) return bookOrbitId != ServerBackend.active.isBookOrbit;
     final me = accounts.accounts.where((a) => a.scopeKey == current).firstOrNull;
     if (me == null) return true;
@@ -591,6 +596,15 @@ class DownloadService extends ChangeNotifier {
     final from = accounts.accounts.where((a) => a.scopeKey == origin).firstOrNull ??
         _movedAccount(origin, accounts.accounts, bookOrbit: bookOrbitId);
     return from == null || _serverOf(from) != _serverOf(me);
+  }
+
+  /// Whether the account signed in now made this download. One with no record
+  /// of who made it only counts while there is a single account.
+  bool isOwnDownload(String itemId) {
+    final accounts = UserAccountService();
+    final origin = _origins[itemId];
+    if (origin == null) return accounts.accounts.length <= 1 && !isFromOtherAccount(itemId);
+    return origin == accounts.activeScopeKey;
   }
 
   static String _serverOf(SavedAccount a) =>
@@ -3025,6 +3039,7 @@ class DownloadService extends ChangeNotifier {
           'podcast $itemId + episode $episodeId');
       itemId = '$itemId-$episodeId';
     }
+    coverUrl = coverToSave(api, itemId, coverUrl);
     _noteOrigin(itemId);
     try {
       await init().timeout(const Duration(seconds: 8));
@@ -4200,6 +4215,17 @@ class DownloadService extends ChangeNotifier {
       debugPrint('[Download] Saved cover refresh failed for $itemId: $e');
       return false;
     }
+  }
+
+  /// The cover a download of [itemId] keeps. A cover picked on this device is
+  /// looked up when it is shown; saved as the book's own it would outlive
+  /// being cleared and show up for other accounts.
+  @visibleForTesting
+  static String? coverToSave(ApiService api, String itemId, String? coverUrl) {
+    if (coverUrl == null || coverUrl != MetadataOverrideService().coverUrlFor(itemId)) {
+      return coverUrl;
+    }
+    return api.getCoverUrl(itemId.length > 36 ? itemId.substring(0, 36) : itemId, width: 800);
   }
 
   Future<String?> _cacheCover(

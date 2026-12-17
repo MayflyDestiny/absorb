@@ -33,7 +33,7 @@ class ScopedPrefs {
     'download_location_prompt_seen',
     'absorb_device_id',
     'desktop_sidebar_pinned',
-    'widget_item_id', 'widget_episode_id',
+    'widget_item_id', 'widget_episode_id', 'widget_item_scope',
     'cached_stats', 'cached_sessions',
     'update_last_check', 'update_dismissed_version',
   };

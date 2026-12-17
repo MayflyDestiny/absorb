@@ -613,6 +613,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get filter => 'Filter';
 
   @override
+  String get libraryViewGrid => 'Grid';
+
+  @override
+  String get libraryViewList => 'List';
+
+  @override
   String get filterActive => 'Filter ●';
 
   @override
@@ -980,6 +986,18 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get downloadsFreeUpSpace => 'Free up space';
+
+  @override
+  String get downloadsPickFinished => 'Finished';
+
+  @override
+  String get downloadsPickUnopened => 'Not opened in a month';
+
+  @override
+  String get downloadsPickLarge => 'Over 500 MB';
+
+  @override
   String get downloadsDeleteContent =>
       'Downloaded files will be removed from this device.';
 
@@ -1050,6 +1068,60 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get highlightOpenInBook => 'Open in book';
+
+  @override
+  String get bookmarksTabWords => 'Words';
+
+  @override
+  String get wordsEmpty => 'Words you look up while reading are kept here.';
+
+  @override
+  String wordsReviewDue(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Review $count words',
+      one: 'Review 1 word',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wordsReviewTitle => 'Review words';
+
+  @override
+  String wordsReviewLeft(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count words left',
+      one: '1 word left',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get wordsReviewDone => 'All caught up';
+
+  @override
+  String get wordsShowMeaning => 'Show meaning';
+
+  @override
+  String get wordsForgot => 'Forgot';
+
+  @override
+  String get wordsGotIt => 'Got it';
+
+  @override
+  String get wordsSave => 'Save word';
+
+  @override
+  String get wordsRemoveFromSaved => 'Remove from saved words';
+
+  @override
+  String wordsRemoved(String word) {
+    return 'Removed \"$word\"';
+  }
 
   @override
   String get highlightDeleteAction => 'Delete highlight';
@@ -2692,6 +2764,92 @@ class AppLocalizationsRo extends AppLocalizations {
   String get yirShareYear => 'Share your year';
 
   @override
+  String get yirShareStats => 'Share your stats';
+
+  @override
+  String get yirWeek => 'Week';
+
+  @override
+  String get yirMonth => 'Month';
+
+  @override
+  String get yirYear => 'Year';
+
+  @override
+  String get yirPastWeek => 'Past 7 days';
+
+  @override
+  String get yirPastMonth => 'Past 30 days';
+
+  @override
+  String get yirPastYear => 'Past 12 months';
+
+  @override
+  String get yirWeekInReview => 'Week in Review';
+
+  @override
+  String get yirMonthInReview => 'Month in Review';
+
+  @override
+  String get yirLayoutDays => 'Days';
+
+  @override
+  String get yirTopDay => 'Busiest day';
+
+  @override
+  String get yirBooks => 'Books';
+
+  @override
+  String get yirLoadFailedHere => 'Couldn\'t load your stats';
+
+  @override
+  String get yirNothingHere => 'Nothing in these dates yet';
+
+  @override
+  String yirBooksCount(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n books',
+      one: '1 book',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirMinutesListened(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'minutes listened',
+      one: 'minute listened',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirMinutesRead(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'minutes read',
+      one: 'minute read',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String yirMinutesBoth(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: 'minutes listening and reading',
+      one: 'minute listening and reading',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get yirLayout => 'Layout';
 
   @override
@@ -2753,7 +2911,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get yirShortBooksHelp =>
-      'Books with less time than this in the year are left out.';
+      'Books with less time than this are left out.';
 
   @override
   String get yirShortOff => 'Keep all';
@@ -2855,16 +3013,6 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String yirDurM(int m) {
     return '${m}m';
-  }
-
-  @override
-  String yirLoadFailed(int year) {
-    return 'Couldn\'t load $year';
-  }
-
-  @override
-  String yirNothing(int year) {
-    return 'Nothing in $year yet';
   }
 
   @override
@@ -3656,7 +3804,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get deleteAbsorbedDownloadsInfoContent =>
-      'When enabled, downloaded books or episodes are automatically deleted from this device after you finish them in Absorb. Finishing an item on the web or another device won’t delete its download here.';
+      'When enabled, downloaded books or episodes are automatically deleted from this device after you finish them in Absorb. Finishing an item on the web or another device won’t delete its download here, unless Also when finished elsewhere is turned on.';
 
   @override
   String get deleteAbsorbedOnSubtitle =>
@@ -5323,6 +5471,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String jumpedToPosition(String position) {
     return 'Jumped to $position';
   }
+
+  @override
+  String get jumpUndoMessage => 'Moved your spot';
+
+  @override
+  String get jumpUndoAction => 'Undo';
 
   @override
   String booksInSeriesCount(int count) {
@@ -7044,6 +7198,9 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get adminPodcastsGenreAll => 'All';
+
+  @override
+  String get adminPodcastsGenreTrending => 'Trending';
 
   @override
   String get adminPodcastsGenreArts => 'Arts';
@@ -9179,7 +9336,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tipsSheetCoverPlayPauseDesc =>
-      'Tap the cover art on any card to play or pause. Toggle this in Settings under Absorbing Cards. A faint pause icon shows when playing so you know it\'s tappable.';
+      'Turn on Cover play/pause in Settings under Absorbing Cards, then tap the cover on any card to play or pause. The controls below lose their play button to make room.';
 
   @override
   String get tipsSheetFullScreenPlayerTitle => 'Full Screen Player';
@@ -9207,7 +9364,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tipsSheetSeriesNavigationDesc =>
-      'Tap the series name in any book\'s detail popup to see all books in the series, sorted in reading order with sequence badges on each cover.';
+      'Tap the series name in a book\'s details to see every book in the series, in reading order.';
 
   @override
   String get tipsSheetSwipeBetweenBooksTitle => 'Swipe Between Books';
@@ -9256,7 +9413,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tipsSheetOfflineModeDesc =>
-      'Tap the green cloud at the top of the Absorbing screen to go offline. Syncing stops, nothing uses data and only your downloads show. The cloud goes orange while you\'re offline, and tapping it again reconnects. A red cloud means you\'ve been signed out: your downloads still play, and what you listen to syncs once you sign back in. Holding a tab can switch offline mode too, under Tab hold shortcuts in Settings.';
+      'Tap the green cloud at the top of Home, Library or Absorbing to go offline. Syncing stops, nothing uses data and only your downloads show. The cloud goes orange while you\'re offline, and tapping it again reconnects. A red cloud means you\'ve been signed out: your downloads still play, and what you listen to syncs once you sign back in.';
 
   @override
   String get tipsSheetUpcomingReleasesTitle => 'Upcoming Releases';
@@ -9284,7 +9441,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tipsSheetAutoSleepWindowDesc =>
-      'Pick the hours you usually fall asleep and the sleep timer will start itself when you begin listening in that window.';
+      'Turn on Auto sleep timer in Settings under Sleep Timer and pick the hours you usually fall asleep. The timer starts itself when you listen in that window.';
 
   @override
   String get tipsSheetSleepFadeChimeTitle => 'Sleep Fade and Chime';
@@ -9301,11 +9458,11 @@ class AppLocalizationsRo extends AppLocalizations {
       'Tap the car icon to switch to giant-button mode designed for safer use while driving.';
 
   @override
-  String get tipsSheetAudibleSeriesTitle => 'Audible Series Discovery';
+  String get tipsSheetAudibleSeriesTitle => 'Find Missing Books';
 
   @override
   String get tipsSheetAudibleSeriesDesc =>
-      'Open a series and use the overflow menu (the three dots) to pull the full series list from Audible, including missing entries and books you haven\'t started.';
+      'Open a series and tap Find Missing Books to compare it with the full list on Audible and see what you don\'t have yet.';
 
   @override
   String get tipsSheetTranscribeBookmarkTitle => 'Transcribe Bookmarks';
@@ -9320,7 +9477,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tipsSheetFindBetweenFormatsDesc =>
-      'With transcription on and the book downloaded, pause and tap Find position in ebook on the player to open the ebook at the passage you just heard. In the reader, select some text and tap the headphones to start the audiobook right there.';
+      'Tap Find in ebook on a card to open the ebook where you\'re listening. In the reader, select some text and tap the headphones to start the audiobook right there. Most books need Transcription turned on in Settings under Advanced. A read aloud EPUB works without it.';
 
   @override
   String get tipsSheetShareQuoteTitle => 'Share Quotes';
@@ -9362,7 +9519,99 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get tipsSheetNavLongPressDesc =>
-      'Hold the Home tab to switch libraries from any page. Hold the Library tab to jump straight into search.';
+      'Hold any tab at the bottom and pick what holding it does, like play or pause, search or your current book\'s details. Change it later in Settings under Advanced, in Tab hold shortcuts.';
+
+  @override
+  String get tipsSheetReadAlongTitle => 'Read Along on the Card';
+
+  @override
+  String get tipsSheetReadAlongDesc =>
+      'Tap Read along on a card and the cover makes way for the words as they\'re read. A read aloud EPUB works right away, and other audiobooks need Transcription turned on. Size, color and where it opens are in Settings under Advanced.';
+
+  @override
+  String get tipsSheetJumpUndoTitle => 'Undo a Jump';
+
+  @override
+  String get tipsSheetJumpUndoDesc =>
+      'Bumped the progress bar? Tap Undo on the card right after and you\'re back where you were.';
+
+  @override
+  String get tipsSheetReaderSwipeTitle => 'Swipe the Reader\'s Player';
+
+  @override
+  String get tipsSheetReaderSwipeDesc =>
+      'While a book plays in the reader, swipe the small player right or left to skip. Swipe it up for the rest of the controls.';
+
+  @override
+  String get tipsSheetSentenceModeTitle => 'Sentence Mode';
+
+  @override
+  String get tipsSheetSentenceModeDesc =>
+      'Read one sentence at a time, with nothing else on the page. Turn it on in the reader\'s settings.';
+
+  @override
+  String get tipsSheetTapZonesTitle => 'Your Own Tap Zones';
+
+  @override
+  String get tipsSheetTapZonesDesc =>
+      'Choose what tapping each part of a page does, and drag the lines to resize the squares. Look for Tap zones in the reader\'s settings.';
+
+  @override
+  String get tipsSheetAutoScrollTitle => 'Auto Scroll';
+
+  @override
+  String get tipsSheetAutoScrollDesc =>
+      'Tap Auto scroll in the reader and the pages move on their own. Drag the middle of the screen to change the speed and tap to stop. Hold the button to set a sleep timer for it.';
+
+  @override
+  String get tipsSheetQuickMenuTitle => 'Hold a Book';
+
+  @override
+  String get tipsSheetQuickMenuDesc =>
+      'Press and hold a book on Home or in the Library for quick actions, without opening its details.';
+
+  @override
+  String get tipsSheetShareStatsTitle => 'Share Your Stats';
+
+  @override
+  String get tipsSheetShareStatsDesc =>
+      'Tap the share button on the Stats page to turn your week, month or year of listening and reading into pictures. You choose what goes in them.';
+
+  @override
+  String get tipsSheetLibrarySpeedTitle => 'A Speed for Each Library';
+
+  @override
+  String get tipsSheetLibrarySpeedDesc =>
+      'Give each library its own default speed and skip times, so podcasts can start faster than audiobooks. It\'s in Settings under Library.';
+
+  @override
+  String get tipsSheetEditLayoutTitle => 'Arrange the Card\'s Buttons';
+
+  @override
+  String get tipsSheetEditLayoutDesc =>
+      'Open More on a card and tap the pencil to pick which buttons show on the card and in what order.';
+
+  @override
+  String get tipsSheetAppLookTitle => 'Color From the Cover';
+
+  @override
+  String get tipsSheetAppLookDesc =>
+      'In Settings under Appearance, let the app take its color from the book you\'re playing. The Tonal style carries that color through every page.';
+
+  @override
+  String get tipsSectionListening => 'Listening';
+
+  @override
+  String get tipsSectionReading => 'Reading';
+
+  @override
+  String get tipsSectionFinding => 'Finding books';
+
+  @override
+  String get tipsSectionSaving => 'Bookmarks and sharing';
+
+  @override
+  String get tipsSectionYours => 'Make it yours';
 
   @override
   String get bookCardUnknownTitle => 'Unknown Title';
@@ -9849,6 +10098,13 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get carEpisodesOldestFirstSubtitle =>
       'For shows you listen to from the start';
+
+  @override
+  String get carGroupContinue => 'Group Continue by library';
+
+  @override
+  String get carGroupContinueSubtitle =>
+      'A folder for each library, then your 10 most recent';
 
   @override
   String get androidAutoCatBooks => 'Books';
@@ -11847,6 +12103,16 @@ class AppLocalizationsRo extends AppLocalizations {
   String get readerMoreControls => 'More controls';
 
   @override
+  String get readerTuckPlayer => 'Tuck the player away';
+
+  @override
+  String get readerShowPlayer => 'Show the player';
+
+  @override
+  String get readerSwipeToSkip =>
+      'Swipe the player right or left to skip. Swipe up for the rest of the controls.';
+
+  @override
   String get readerAutoScrollSleep => 'Auto scroll sleep timer';
 
   @override
@@ -11992,6 +12258,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get readerNoHighlights => 'No highlights yet';
 
   @override
+  String readerWords(int count) {
+    return 'Words ($count)';
+  }
+
+  @override
   String get readerHistory => 'History';
 
   @override
@@ -12071,6 +12342,13 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get syncSettingsExtras => 'Also sync';
+
+  @override
+  String get syncSettingsIncludeLook => 'Theme and look';
+
+  @override
+  String get syncSettingsIncludeLookSub =>
+      'Turn off to keep this device\'s own theme, colors and card background';
 
   @override
   String get syncSettingsIncludeRmab => 'ReadMeABook settings';
@@ -12815,24 +13093,70 @@ class AppLocalizationsRo extends AppLocalizations {
   String get lyricsListeningAhead => 'Listening ahead...';
 
   @override
+  String get lyricsFindingWords => 'Opening the book...';
+
+  @override
+  String get lyricsAudioUnreadable =>
+      'Live transcript stopped. Couldn\'t load this book\'s audio.';
+
+  @override
+  String get lyricsNoWords => 'Couldn\'t load the words for this book';
+
+  @override
+  String get cardShowCover => 'Cover';
+
+  @override
   String get lyricsDisplaySection => 'Live transcript';
 
   @override
   String get lyricsFontSize => 'Line size';
 
   @override
-  String get lyricsMaxLines => 'Lines shown';
+  String get readAlongSettingsSubtitle =>
+      'What it needs, and how the words look';
 
   @override
-  String get lyricsFullCover => 'Use the whole cover';
+  String get readAlongNeedsOne => 'Read along needs one of these';
 
   @override
-  String get lyricsFullCoverHint =>
-      'Shows the transcript in place of the artwork while it runs, fitting as many lines as there is room for.';
+  String get readAlongNeedsThis => 'Read along needs this';
+
+  @override
+  String get readAlongNeedsEpub => 'A read aloud EPUB';
+
+  @override
+  String get readAlongNeedsEpubHint =>
+      'The narration and its timing are already in the book, so there is nothing to set up.';
+
+  @override
+  String get readAlongNeedsWhisper => 'Transcription';
+
+  @override
+  String get readAlongNeedsWhisperHint =>
+      'For other audiobooks, Whisper listens along and writes out the words on this device.';
+
+  @override
+  String get readAlongWhisperReady => 'Ready';
+
+  @override
+  String get readAlongWhisperSetUp => 'Set up';
+
+  @override
+  String get readAlongOpens => 'Read along opens';
+
+  @override
+  String get readAlongOpensHint =>
+      'The card shows the words in place of the cover while you listen. The reader opens the whole ebook.';
+
+  @override
+  String get readAlongOpensCard => 'On the card';
+
+  @override
+  String get readAlongOpensReader => 'In the reader';
 
   @override
   String get lyricsBatteryInfo =>
-      'Live transcript and read along use extra battery and processing while they run. On phones with slower processors, lines can take longer to appear.';
+      'Transcribing while you listen uses extra battery and processing. On phones with slower processors, lines can take longer to appear.';
 
   @override
   String get lyricsClearCache => 'Clear transcript cache';
@@ -12962,7 +13286,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get readAlongFollowHint =>
-      'Word timing is worked out between the transcript\'s timestamps, so it can drift slightly inside a sentence.';
+      'Most read aloud EPUBs only have timing for whole sentences. With transcription, word timing is worked out and can drift slightly.';
 
   @override
   String get readAlongFollowWord => 'Word';
@@ -12975,13 +13299,20 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get readAlongStyleHint =>
-      'Classic colors the words as they are read. Disappearing Ink writes them onto the page as they are read and fades them out behind';
+      'Classic colors the words as they are read. Disappearing Ink writes them onto the page as they are read and fades them out behind. Only used in the reader.';
 
   @override
   String get readAlongStyleClassic => 'Classic';
 
   @override
   String get readAlongStyleInk => 'Disappearing Ink';
+
+  @override
+  String get readAlongAsReading => 'Count read along as reading time';
+
+  @override
+  String get readAlongAsReadingHint =>
+      'When this is off, it counts as listening time in your stats.';
 
   @override
   String get readAlongColor => 'Read along color';
@@ -17725,5 +18056,47 @@ class AppLocalizationsRo extends AppLocalizations {
       one: '1 added to upcoming releases',
     );
     return '$_temp0';
+  }
+
+  @override
+  String get deleteFinishedElsewhere => 'Also when finished elsewhere';
+
+  @override
+  String get deleteFinishedElsewhereSubtitle =>
+      'Delete a download when it was finished on the web or another device';
+
+  @override
+  String lpDeletedFinishedElsewhere(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Deleted $count downloads finished elsewhere',
+      one: 'Deleted 1 download finished elsewhere',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get lyricsMaxLines => 'Lines shown';
+
+  @override
+  String get chapterBarrierSubtitle =>
+      'Don\'t auto-rewind past the start of the current chapter';
+
+  @override
+  String get lyricsFullCoverHint =>
+      'Shows the transcript in place of the artwork while it runs, fitting as many lines as there is room for.';
+
+  @override
+  String yirLoadFailed(int year) {
+    return 'Couldn\'t load $year';
+  }
+
+  @override
+  String get lyricsFullCover => 'Use the whole cover';
+
+  @override
+  String yirNothing(int year) {
+    return 'Nothing in $year yet';
   }
 }

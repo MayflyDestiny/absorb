@@ -1,10 +1,12 @@
 import '../utils/app_platform.dart';
+import '../utils/phone_sideways.dart';
 import '../utils/reader_frame_stub.dart' if (dart.library.js_interop) '../utils/reader_frame_web.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent, PointerSignalEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
@@ -13,7 +15,10 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart'
 import 'package:url_launcher/url_launcher.dart';
 import 'dictionary_sheet.dart';
 import 'expressive.dart';
+import 'tints.dart';
 import '../services/dictionary_service.dart';
+import '../services/saved_words.dart';
+import 'saved_words_tab.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../l10n/app_localizations.dart';
@@ -37,6 +42,7 @@ import '../services/reader_font_service.dart';
 import '../services/scoped_prefs.dart';
 import '../services/lyrics_service.dart';
 import '../services/read_along_script.dart';
+import '../services/read_along_time.dart';
 import '../services/read_listen_sync.dart';
 import '../services/ebook_history.dart';
 import '../services/local_session_service.dart';
@@ -55,9 +61,14 @@ import '../services/volume_key_service.dart';
 import '../utils/series_id.dart';
 import '../utils/chapter_title_match.dart';
 import '../utils/percent_escapes.dart';
+import '../utils/reader_drag.dart';
+import '../utils/desktop_workspace.dart';
+import 'absorb_wave_icon.dart';
 import 'adaptive_modal.dart';
 import 'overlay_toast.dart';
 import 'page_curl.dart';
+import 'reader_dock.dart';
+import 'reader_frame.dart';
 import 'reader_tap_zones.dart';
 import 'remote_tap.dart';
 import 'transcription_download_prompt.dart';
@@ -92,6 +103,20 @@ class _ReaderPalette {
   const _ReaderPalette(this.id, this.label, this.bg, this.fg);
   Color get bgColor => Color(int.parse('FF${bg.substring(1)}', radix: 16));
   Color get fgColor => Color(int.parse('FF${fg.substring(1)}', radix: 16));
+}
+
+_ReaderPalette _paletteFor(BuildContext context, String themeId) {
+  for (final p in _kReaderPalettes) {
+    if (p.id == themeId) return p;
+  }
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return dark ? _kReaderPalettes[3] : _kReaderPalettes[0];
+}
+
+/// The page and text colors the reader will open in.
+({Color bg, Color fg}) readerPaper(BuildContext context, String themeId) {
+  final p = _paletteFor(context, themeId);
+  return (bg: p.bgColor, fg: p.fgColor);
 }
 
 const _kReaderPalettes = [
@@ -129,6 +154,11 @@ class EbookReaderView extends StatefulWidget {
   /// Play from here on a highlight outside the reader.
   final bool playFromOpenCfi;
 
+  static const themeKey = 'ereader_theme';
+
+  /// The page color picked, when it is already known.
+  final String themeId;
+
   const EbookReaderView({
     super.key,
     required this.itemId,
@@ -141,6 +171,7 @@ class EbookReaderView extends StatefulWidget {
     this.openAtAudioSeconds,
     this.startReadAlong = false,
     this.playFromOpenCfi = false,
+    this.themeId = '',
   });
 
   @override
@@ -290,6 +321,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   int _readAlongColor = PlayerSettings.defaultReadAlongColor;
   String _readAlongMode = 'word';
   String _readAlongStyle = 'classic';
+  bool _readAlongAsReading = false;
   // What Disappearing Ink was last told: whether the page shows whole.
   bool? _inkResting;
   int _inkRestTick = 0;
@@ -468,6 +500,25 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   // Keep the title and progress bar on screen above the page instead of
   // fading them in over it. The page gets shorter, never covered.
   bool _pinTop = false;
+
+  /// The read along player put away as the wave in the corner.
+  bool _pillDown = false;
+  static const _kPillDown = 'ereader_pill_down';
+
+  /// Read along is coming back after the app was away, so its room at the
+  /// bottom of the page is kept rather than given back for a moment.
+  bool _readAlongReturning = false;
+
+  /// Text size being pinched or stepped, put on the page when it settles.
+  int? _sizePreview;
+  Timer? _sizeTimer;
+  final _pinchFingers = <int, Offset>{};
+  double? _pinchStart;
+  int _pinchFrom = 16;
+
+  Offset? _lastTapUpAt;
+  DateTime _lastTapUpTime = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _tapWait;
   // What the top bar's progress follows: 'book', 'chapter' or 'both'.
   String _topBarProgress = 'book';
   // Hold the screen on for the whole read, not only while auto scroll or
@@ -482,7 +533,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   bool _screenWakeHeldOff = false;
   static const _spreadModes = [EpubSpread.auto, EpubSpread.none, EpubSpread.always];
   // E-reader background theme (empty = follow the app's light/dark) and font.
-  String _themeId = '';
+  late String _themeId = widget.themeId;
   String _fontId = 'original';
 
   static const _kFontSize = 'ereader_fontSize';
@@ -492,7 +543,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   static const _kMarginH = 'ereader_margin_h';
   static const _kMarginV = 'ereader_margin_v';
   static const _kSpread = 'ereader_spread';
-  static const _kTheme = 'ereader_theme';
+  static const _kTheme = EbookReaderView.themeKey;
   static const _kFont = 'ereader_font';
   static const _kPinTop = 'ereader_pin_top';
   static const _kTopBarProgress = 'ereader_top_bar_progress';
@@ -555,10 +606,6 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _loadSettings()
         .catchError((e) => debugPrint('[EbookReader] settings load failed: $e'))
         .whenComplete(_downloadAndOpen);
-    // Fullscreen is toggled once the open transition completes (see _onRouteAnim
-    // / didChangeDependencies), not here: hiding the system bars mid-transition
-    // forces a full relayout while the busy home screen is still compositing
-    // behind the sliding-in reader, which makes opening from a home card janky.
     PlayerSettings.settingsChanged.addListener(_loadSkipSettings);
     SleepTimerService.pausedForSleep.addListener(_onPausedForSleep);
     _loadSkipSettings();
@@ -705,6 +752,19 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     }
   }
 
+  /// Moves sentence mode to the sentence at [cfi].
+  Future<void> _showSentenceAt(String cfi) async {
+    final loaded = await _loadSentences(-1, atCfi: cfi);
+    if (!mounted || !_sentenceMode || loaded == null) return;
+    setState(() {
+      _sentenceSection = loaded.section;
+      _sentenceIndex = loaded.at;
+      _sentenceAtEnd = false;
+    });
+    _afterSentenceMove(byUser: false);
+    _prefetchSentences();
+  }
+
   Future<({int section, int at})?> _loadSentences(int section, {String? atCfi}) async {
     final wc = _epubController?.webViewController;
     if (wc == null) return null;
@@ -729,7 +789,12 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         final image = m['image'] as String?;
         final picture = image != null && image.isNotEmpty;
         if (cfi.isEmpty || (text.isEmpty && !picture)) continue;
-        list.add(_Sentence(cfi: cfi, text: text, id: m['id'] as String?, image: picture ? image : null));
+        list.add(_Sentence(
+            cfi: cfi,
+            text: text,
+            id: m['id'] as String?,
+            ids: (m['ids'] as List?)?.whereType<String>().toList() ?? const [],
+            image: picture ? image : null));
       }
       _sentenceCache[sec] = list;
       _sentenceHrefs[sec] = d['href'] as String? ?? '';
@@ -865,7 +930,8 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
       }
       return;
     }
-    final i = list.indexWhere((s) => s.id == id);
+    var i = list.indexWhere((s) => s.id == id);
+    if (i < 0) i = list.indexWhere((s) => s.ids.contains(id));
     if (i < 0) return;
     final shown = sec == _sentenceSection &&
         i >= _sentenceIndex &&
@@ -955,7 +1021,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           if (v > 200) _sentenceStep(false);
         },
         child: Padding(
-          padding: EdgeInsets.only(top: pad.top, bottom: pad.bottom),
+          padding: EdgeInsets.only(top: pad.top, bottom: pad.bottom + _pillRoom),
           child: Column(
             children: [
               Container(
@@ -993,13 +1059,20 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                       style: TextStyle(color: fgDim, fontSize: 12),
                     ),
                     const Spacer(),
-                    IconButton(
-                      tooltip: l.readerSentenceAutoAdvance,
-                      onPressed: _toggleSentenceAuto,
-                      icon: Icon(
-                        _sentenceAuto ? Icons.pause_circle_rounded : Icons.play_circle_outline_rounded,
-                        color: _sentenceAuto ? accent : fg,
-                        size: 30,
+                    SizedBox(
+                      height: 48,
+                      child: ReaderPopIn(
+                        child: _readAlongOn
+                            ? null
+                            : IconButton(
+                                tooltip: l.readerSentenceAutoAdvance,
+                                onPressed: _toggleSentenceAuto,
+                                icon: Icon(
+                                  _sentenceAuto ? Icons.pause_circle_rounded : Icons.play_circle_outline_rounded,
+                                  color: _sentenceAuto ? accent : fg,
+                                  size: 30,
+                                ),
+                              ),
                       ),
                     ),
                   ],
@@ -1067,7 +1140,10 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           if (resumeReadAlong) await _resumeReadAlong();
         });
       } else if (resumeReadAlong) {
-        unawaited(_resumeReadAlong());
+        _readAlongReturning = true;
+        unawaited(_resumeReadAlong().whenComplete(() {
+          if (mounted) setState(() => _readAlongReturning = false);
+        }));
       }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -1181,7 +1257,6 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _routeAnim = ModalRoute.of(context)?.animation;
     if (_routeAnim == null || _routeAnim!.isCompleted) {
       _entered = true;
-      _setFullscreen(true); // no transition to wait for
     } else {
       _routeAnim!.addStatusListener(_onRouteAnim);
     }
@@ -1190,9 +1265,6 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   void _onRouteAnim(AnimationStatus status) {
     if (status == AnimationStatus.completed && mounted) {
       _routeAnim?.removeStatusListener(_onRouteAnim);
-      // Defer the immersive relayout until the reader fully covers the screen, so
-      // it doesn't jank the open animation over the busy home screen.
-      _setFullscreen(true);
       setState(() => _entered = true);
     }
   }
@@ -1206,6 +1278,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _marginV = await ScopedPrefs.getInt(_kMarginV) ?? legacyMargin;
     final si = (await ScopedPrefs.getInt(_kSpread) ?? 0).clamp(0, 2);
     _spread = _spreadModes[si];
+    _readAlongAsReading = await PlayerSettings.getReadAlongAsReading();
     final prefs = await SharedPreferences.getInstance();
     // A TV pages, never scrolls (the text blinks as the web view scrolls), and
     // turns with a slide: a drawn turn is too much for its graphics to show.
@@ -1223,6 +1296,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     // A font from the server only resolves once its saved list is read.
     await ReaderFontService().load();
     _pinTop = await ScopedPrefs.getBool(_kPinTop) ?? false;
+    _pillDown = await ScopedPrefs.getBool(_kPillDown) ?? false;
     _sentenceMode = await ScopedPrefs.getBool(_kSentenceMode) ?? false;
     _sentencesAtATime = (await ScopedPrefs.getInt(_kSentencesAtATime) ?? 1).clamp(1, 5);
     _sentenceWpm = (await ScopedPrefs.getInt(_kSentenceWpm) ?? 250).clamp(100, 600);
@@ -1247,13 +1321,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   }
 
   // Resolve the active palette; empty selection follows the app's brightness.
-  _ReaderPalette _resolvePalette(BuildContext context) {
-    for (final p in _kReaderPalettes) {
-      if (p.id == _themeId) return p;
-    }
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? _kReaderPalettes[3] : _kReaderPalettes[0];
-  }
+  _ReaderPalette _resolvePalette(BuildContext context) => _paletteFor(context, _themeId);
 
   ReaderFont get _font => readerFontById(_fontId) ?? kBuiltinReaderFonts.first;
 
@@ -1473,7 +1541,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         'readalong' => Icons.graphic_eq_rounded,
         'notes' => Icons.sticky_note_2_outlined,
         'autoscroll' => Icons.swap_vert_rounded,
-        'chapters' => Icons.list_rounded,
+        'chapters' => Icons.toc_rounded,
         _ => Icons.text_fields_rounded,
       };
 
@@ -1680,6 +1748,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
 
   @override
   void dispose() {
+    _closing = true;
     _keysFocus.dispose();
     _controlsScope.dispose();
     _topBarScope.dispose();
@@ -1703,10 +1772,10 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     PlayerSettings.settingsChanged.removeListener(_loadSkipSettings);
     SleepTimerService.pausedForSleep.removeListener(_onPausedForSleep);
     _pendingTapAction?.cancel();
+    _tapWait?.cancel();
+    _sizeTimer?.cancel();
     _curlShotTimer?.cancel();
     _controlsHideTimer?.cancel();
-    // Restore system UI when leaving
-    _setFullscreen(false);
     final source = _openSource;
     if (source != null) unawaited(source.release());
     // The viewer has closed its source, so trim the streamed-ebook block cache
@@ -1716,17 +1785,204 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     super.dispose();
   }
 
-  void _setFullscreen(bool fullscreen) {
-    if (fullscreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      // Explicitly show top + bottom bars. edgeToEdge alone doesn't reliably
-      // undo immersiveSticky on every Android version.
-      SystemChrome.setEnabledSystemUIMode(
-        SystemUiMode.manual,
-        overlays: SystemUiOverlay.values,
-      );
+  /// How much of the bottom of the page the read along player stands in.
+  double get _pillRoom =>
+      !AppPlatform.isTv && !_pillDown && (_readAlongOn || _readAlongResume || _readAlongReturning)
+          ? ReaderDock.pillRoom
+          : 0;
+
+  ReaderDockMode get _dockMode {
+    if (_showControls) return ReaderDockMode.full;
+    if (!_readAlongOn || _editingTapZones || _selectionRect != null) return ReaderDockMode.hidden;
+    return _pillDown ? ReaderDockMode.wave : ReaderDockMode.pill;
+  }
+
+  Future<void> _setPillDown(bool down) async {
+    if (down == _pillDown) return;
+    // The page takes the room back, or makes it, like pinning the top bar.
+    setState(() => _pillDown = down);
+    _refreshCurlShot();
+    await ScopedPrefs.setBool(_kPillDown, down);
+  }
+
+  void _resizeDock(bool up) {
+    switch (_dockMode) {
+      case ReaderDockMode.full:
+        if (!up) _toggleControls();
+      case ReaderDockMode.pill:
+        up ? _toggleControls() : unawaited(_setPillDown(true));
+      case ReaderDockMode.wave:
+        if (up) unawaited(_setPillDown(false));
+      case ReaderDockMode.hidden:
+        break;
     }
+  }
+
+  void _toggleThisBook() {
+    final player = AudioPlayerService();
+    if (!player.hasBook || player.currentItemId != widget.itemId) {
+      if (!_startingAudio) _startThisBook();
+      return;
+    }
+    final starting = !player.isPlaying;
+    player.togglePlayPause(fromUi: true);
+    if (starting) _maybeOfferCatchUp(audioStarting: true);
+  }
+
+  int _pillSkips = 0;
+
+  void _skipFromPill(bool forward) {
+    final player = AudioPlayerService();
+    if (!player.hasBook || player.currentItemId != widget.itemId) return;
+    setState(() => _pillSkips++);
+    forward ? player.skipForward(_forwardSkip) : player.skipBackward(_backSkip);
+  }
+
+  void _pinchDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    _pinchFingers[e.pointer] = e.localPosition;
+    if (_pinchFingers.length != 2 || _autoScroll || _editingTapZones || _sentenceMode || _curlDragForward != null) {
+      return;
+    }
+    _tapWait?.cancel();
+    _pinchStart = _pinchSpread;
+    _pinchFrom = _fontSize;
+  }
+
+  double get _pinchSpread {
+    final at = _pinchFingers.values.toList();
+    return (at[0] - at[1]).distance;
+  }
+
+  void _pinchMove(PointerMoveEvent e) {
+    if (!_pinchFingers.containsKey(e.pointer)) return;
+    _pinchFingers[e.pointer] = e.localPosition;
+    final start = _pinchStart;
+    if (start == null || start < 20 || _pinchFingers.length != 2) return;
+    final size = pinchedTextSize(_pinchFrom, start, _pinchSpread);
+    // Two fingers resting on the page are not a pinch yet.
+    if (_sizePreview == null && size == _pinchFrom) return;
+    if (size != _sizePreview) setState(() => _sizePreview = size);
+  }
+
+  void _pinchUp(PointerEvent e) {
+    if (_pinchFingers.remove(e.pointer) == null || _pinchStart == null) return;
+    _pinchStart = null;
+    // Neither finger's lift is a tap on the page.
+    _lastReaderTap = DateTime.now();
+    _settleTextSize(Duration.zero);
+  }
+
+  void _stepTextSize(int by) {
+    final size = ((_sizePreview ?? _fontSize) + by).clamp(10, 32);
+    setState(() => _sizePreview = size);
+    _settleTextSize(const Duration(milliseconds: 450));
+  }
+
+  double _wheelRun = 0;
+
+  /// Ctrl and the wheel change the text size, as a pinch does on a phone.
+  void _wheelOnPage(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || !HardwareKeyboard.instance.isControlPressed) return;
+    _wheelRun += e.scrollDelta.dy;
+    if (_wheelRun.abs() < 40) return;
+    _stepTextSize(_wheelRun < 0 ? 1 : -1);
+    _wheelRun = 0;
+  }
+
+  /// Shift and an arrow skip the audio, standing in for a swipe on the small
+  /// player. With nothing of this book playing they turn the page as before.
+  void _keySkip(bool forward) {
+    final player = AudioPlayerService();
+    if (player.hasBook && player.currentItemId == widget.itemId) {
+      _skipFromPill(forward);
+    } else {
+      _keyTurn(forward);
+    }
+  }
+
+  void _settleTextSize(Duration wait) {
+    _sizeTimer?.cancel();
+    _sizeTimer = Timer(wait, () {
+      final size = _sizePreview;
+      if (size == null || !mounted) return;
+      if (size != _fontSize) unawaited(_updateFontSize(size));
+      _sizeTimer = Timer(const Duration(milliseconds: 350), () {
+        if (mounted) setState(() => _sizePreview = null);
+      });
+    });
+  }
+
+  /// A double tap plays from the sentence under it. Only with the book's own
+  /// narration running: every other tap would have to wait out the second
+  /// one, and without timings a spot takes a long search to find. A mouse
+  /// double click picks out a word, with play from here in its toolbar.
+  bool get _doubleTapPlays =>
+      _readAlongOn && _narrationReadAlong && !_sentenceMode && !AppPlatform.isTv && !AppPlatform.lacksPhonePlugins;
+
+  static const _doubleTapTime = Duration(milliseconds: 280);
+
+  /// True when this tap was the second of a double tap and is spoken for.
+  bool _tookDoubleTap(Offset at, double frac, double fy) {
+    final now = DateTime.now();
+    final last = _lastTapUpAt;
+    final second = last != null &&
+        now.difference(_lastTapUpTime) < _doubleTapTime &&
+        (at - last).distance < 48;
+    _lastTapUpAt = second ? null : at;
+    _lastTapUpTime = now;
+    if (!second || !_doubleTapPlays) return false;
+    _tapWait?.cancel();
+    _pendingTapAction?.cancel();
+    _tapRun++;
+    _lastReaderTap = now;
+    unawaited(_playFromPoint(frac, fy));
+    return true;
+  }
+
+  Future<void> _playFromPoint(double fx, double fy) async {
+    final wc = _epubController?.webViewController;
+    if (wc == null) return;
+    Object? cfi;
+    try {
+      cfi = await wc.evaluateJavascript(source: '''
+        (function(fx, fy){
+          try {
+            var x = fx * window.innerWidth, y = fy * window.innerHeight, out = '';
+            rendition.views().forEach(function(view){
+              if (out || !view || !view.iframe || !view.contents) return;
+              var r = view.iframe.getBoundingClientRect();
+              if (x < r.left || x > r.right || y < r.top || y > r.bottom) return;
+              var doc = view.contents.document;
+              var range = doc.caretRangeFromPoint ? doc.caretRangeFromPoint(x - r.left, y - r.top) : null;
+              if (range) out = '' + view.contents.cfiFromRange(range);
+            });
+            return out;
+          } catch (e) { return ''; }
+        })($fx, $fy)
+      ''').timeout(const Duration(milliseconds: 800));
+    } catch (e) {
+      debugPrint('[ReadAlong] double tap lookup failed: $e');
+    }
+    if (!mounted || cfi is! String || !cfi.startsWith('epubcfi(')) return;
+    debugPrint('[ReadAlong] double tap - playing from $cfi');
+    HapticFeedback.lightImpact();
+    setState(() => _readAlongBrowsing = false);
+    _narrationWentTo = null;
+    await _playNarrationFromCfi(cfi);
+  }
+
+  /// Runs a tap's action, once no second tap can still follow it.
+  void _commitTapSoon(String action) {
+    if (!_doubleTapPlays) {
+      _commitReaderTap(action);
+      return;
+    }
+    _tapWait?.cancel();
+    final wait = _doubleTapTime - DateTime.now().difference(_lastReaderTap);
+    _tapWait = Timer(wait.isNegative ? Duration.zero : wait, () {
+      if (mounted) _commitReaderTap(action);
+    });
   }
 
   void _toggleControls() {
@@ -1796,7 +2052,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     // platform view, so without this it turned pages under the blind. The tap
     // zone editor covers the page the same way, and a press on its card has
     // turned the page beneath it on e-ink readers.
-    if (_autoScroll || _editingTapZones) return;
+    if (_autoScroll || _editingTapZones || _pinchStart != null) return;
     final now = DateTime.now();
     final sinceMs = now.difference(_lastReaderTap).inMilliseconds;
     if (sinceMs < 350) {
@@ -1813,7 +2069,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     final hasHighlights =
         _annotations.any((a) => a.type == AnnotationType.highlight);
     if (!hasHighlights) {
-      _commitReaderTap(action);
+      _commitTapSoon(action);
       return;
     }
     unawaited(_tapWithHighlights(frac, fy, action));
@@ -1837,7 +2093,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           DateTime.now().difference(markAt).inMilliseconds < 600) {
         return;
       }
-      _commitReaderTap(action);
+      _commitTapSoon(action);
     });
   }
 
@@ -2580,6 +2836,9 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         await source.release();
         return;
       }
+      Future.delayed(const Duration(seconds: 12), () {
+        if (mounted) ReaderFrame.ready(context);
+      });
       setState(() {
         _ebookSource = source.source;
         _cachedLocations = locations;
@@ -3145,12 +3404,40 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         .split(RegExp(r'\s+'))
         .first
         .replaceAll(RegExp(r'''^[^\w'-]+|[^\w'-]+$'''), '');
+    final cfi = _selectionCfi;
+    final sentence = word.isEmpty || cfi == null ? null : await _sentenceAt(cfi);
+    if (!mounted) return;
     _dismissSelection();
     if (word.isEmpty) return;
-    // The platform dictionary first (offline, any language); the in-app
-    // English lookup sheet only when the device has nothing to offer.
-    if (await NativeDictionary.define(word)) return;
-    if (mounted) showDictionarySheet(context, word);
+    await defineWord(context, word,
+        source: WordSource(sentence: sentence, itemId: widget.itemId, bookTitle: widget.title));
+  }
+
+  /// The sentence a selection sits in, or null when the page can't say.
+  Future<String?> _sentenceAt(String cfi) async {
+    try {
+      final raw = await _epubController?.webViewController?.evaluateJavascript(source: '''
+        (function(cfi){
+          try {
+            var r = rendition.getRange(cfi);
+            if (!r) return null;
+            var n = r.startContainer, el = n.nodeType === 1 ? n : n.parentElement;
+            var block = el.closest('p,li,blockquote,dd,dt,td,h1,h2,h3,h4,h5,h6,div') || el;
+            var before = r.cloneRange();
+            before.selectNodeContents(block);
+            before.setEnd(r.startContainer, r.startOffset);
+            var at = before.toString().length, from = Math.max(0, at - 800);
+            return JSON.stringify({text: block.textContent.slice(from, at + 800), at: at - from});
+          } catch (e) { return null; }
+        })(${jsonEncode(cfi)})
+      ''').timeout(const Duration(milliseconds: 600));
+      if (raw is! String) return null;
+      final found = jsonDecode(raw) as Map;
+      return SavedWords.sentenceAround(found['text'] as String, (found['at'] as num).toInt());
+    } catch (e) {
+      debugPrint('[Words] no sentence for the selection: $e');
+      return null;
+    }
   }
 
   void _translateSelection() {
@@ -3400,8 +3687,12 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     var sheetRaMode = LyricsService.instance.readAlongMode;
     var sheetRaStyle = LyricsService.instance.readAlongStyle;
     var sheetRaColor = LyricsService.instance.readAlongColor;
+    // Half the screen is left to the page, clear of the controls, so a change
+    // shows as it is made.
+    if (!AppPlatform.isTv) setState(() => _showControls = false);
     showAdaptiveActionMenu(
       context: context,
+      barrierColor: Colors.transparent,
       backgroundColor: cs.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -3418,9 +3709,11 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           return SafeArea(
           child: DraggableScrollableSheet(
             expand: false,
-            initialChildSize: 0.85,
-            minChildSize: 0.4,
+            initialChildSize: AppPlatform.isTv ? 0.85 : 0.55,
+            minChildSize: 0.3,
             maxChildSize: 0.95,
+            snap: true,
+            snapSizes: const [0.55],
             // A sideways swipe anywhere in the sheet flips to the next tab,
             // like turning a page. Outside the scroll view so the blank
             // space under a short tab counts too.
@@ -3721,33 +4014,36 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                     ],
                   ),
                   const SizedBox(height: 4),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l.readerSentenceAutoAdvance, style: tt.bodyMedium),
-                    value: _sentenceAuto,
-                    onChanged: (v) {
-                      setSheetState(() {});
-                      _setSentenceAuto(v);
-                    },
-                  ),
-                  Row(children: [
-                    Icon(Icons.speed_rounded, size: 20, color: cs.onSurfaceVariant),
-                    const SizedBox(width: 12),
-                    Text(l.readerSentenceSpeed, style: tt.bodyMedium),
-                    const Spacer(),
-                    Text(l.readerSentenceWpmValue(_sentenceWpm),
-                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                  ]),
-                  Slider(
-                    value: _sentenceWpm.toDouble(),
-                    min: 100,
-                    max: 600,
-                    divisions: 20,
-                    onChanged: (v) {
-                      setSheetState(() {});
-                      _updateSentenceWpm(v.round());
-                    },
-                  ),
+                  // Narration moves the sentences while reading along.
+                  if (!_readAlongOn) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(l.readerSentenceAutoAdvance, style: tt.bodyMedium),
+                      value: _sentenceAuto,
+                      onChanged: (v) {
+                        setSheetState(() {});
+                        _setSentenceAuto(v);
+                      },
+                    ),
+                    Row(children: [
+                      Icon(Icons.speed_rounded, size: 20, color: cs.onSurfaceVariant),
+                      const SizedBox(width: 12),
+                      Text(l.readerSentenceSpeed, style: tt.bodyMedium),
+                      const Spacer(),
+                      Text(l.readerSentenceWpmValue(_sentenceWpm),
+                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                    ]),
+                    Slider(
+                      value: _sentenceWpm.toDouble(),
+                      min: 100,
+                      max: 600,
+                      divisions: 20,
+                      onChanged: (v) {
+                        setSheetState(() {});
+                        _updateSentenceWpm(v.round());
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 12),
                 ],
                 ],
@@ -4072,6 +4368,20 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                         ),
                       ),
                   ]),
+                  if (_readingApi?.isBookOrbit == true) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(l.readAlongAsReading, style: tt.bodyMedium),
+                      subtitle: Text(l.readAlongAsReadingHint,
+                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                      value: _readAlongAsReading,
+                      onChanged: (v) {
+                        setSheetState(() => _readAlongAsReading = v);
+                        unawaited(PlayerSettings.setReadAlongAsReading(v));
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 16),
                 ],
 
@@ -6103,7 +6413,11 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     return _inkClipNext;
   }
 
-  String _narrationBootstrapSource() => narrationBootstrap(LyricsService.instance.readAlongColor,
+  /// The read along color as the page can show it: yellow is lost on white.
+  int _colorOnPage(int argb) =>
+      readableOnPage(Color(argb), _resolvePalette(context).bgColor).toARGB32();
+
+  String _narrationBootstrapSource() => narrationBootstrap(_colorOnPage(LyricsService.instance.readAlongColor),
       eink: PlayerSettings.einkMode,
       style: LyricsService.instance.readAlongStyle,
       bgArgb: _resolvePalette(context).bgColor.toARGB32());
@@ -6169,11 +6483,13 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _readAlongColor = LyricsService.instance.readAlongColor;
     _readAlongStyle = LyricsService.instance.readAlongStyle;
     if (mounted) {
+      _stopSentenceAuto();
       setState(() {
         _readAlongOn = true;
         _narrationReadAlong = true;
         _readAlongBrowsing = false;
       });
+      ReadAlongTime.instance.start(widget.itemId);
     }
     ScreenWake.hold('reader', true);
     await LyricsService.instance.refreshRoute();
@@ -6226,7 +6542,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
       if (LyricsService.instance.readAlongColor != _readAlongColor) {
         _readAlongColor = LyricsService.instance.readAlongColor;
         await wc.evaluateJavascript(
-            source: 'window.__absorbMO && __absorbMO.setColor("${cssHex(_readAlongColor)}")');
+            source: 'window.__absorbMO && __absorbMO.setColor("${cssHex(_colorOnPage(_readAlongColor))}")');
       }
       if (LyricsService.instance.readAlongStyle != _readAlongStyle) {
         _readAlongStyle = LyricsService.instance.readAlongStyle;
@@ -6450,10 +6766,12 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _readAlongGatePaused = hold;
     _readAlongGateWaiting = !wasPlaying;
     if (mounted) {
+      _stopSentenceAuto();
       setState(() {
         _readAlongOn = true;
         _readAlongPrep = 'finding';
       });
+      ReadAlongTime.instance.start(widget.itemId);
     }
     // Go to where the audio is before anything else. Waiting for the first
     // sentence to arrive and then paging forward from the saved spot took a
@@ -6461,6 +6779,8 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     await _readAlongJumpToAudio();
     if (!mounted || !_readAlongOn) return;
     setState(() => _readAlongPrep = 'listening');
+    // The card's words came from the book's own timings, which this can't use.
+    if (LyricsService.instance.followsBook) LyricsService.instance.disable();
     if (!LyricsService.instance.isOn) {
       await LyricsService.instance.enableForCurrent();
       _readAlongStartedPipeline = true;
@@ -6498,7 +6818,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
 
   String _readAlongBootstrapSource() {
     final p = _resolvePalette(context);
-    return readAlongBootstrap(_readAlongColor,
+    return readAlongBootstrap(_colorOnPage(_readAlongColor),
         eink: PlayerSettings.einkMode,
         style: _readAlongStyle,
         fgArgb: p.fgColor.toARGB32(),
@@ -6608,11 +6928,11 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   /// what it is doing and how far along the runway is.
   Widget _readAlongPrepCard(Color bg, Color fg, Color accent) {
     final svc = LyricsService.instance;
+    final listening = _readAlongPrep == 'listening';
     return AnimatedBuilder(
       animation: svc,
       builder: (ctx, _) {
         final l = AppLocalizations.of(ctx)!;
-        final listening = _readAlongPrep == 'listening';
         final gate = svc.gateProgress;
         final text = listening
             ? (gate != null && gate > 0
@@ -6816,6 +7136,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   }
 
   void _stopReadAlong() {
+    ReadAlongTime.instance.stop();
     _readAlongTimer?.cancel();
     _readAlongTimer = null;
     _flushEbookPush();
@@ -6873,8 +7194,13 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
       LyricsService.instance.disable();
       _readAlongStartedPipeline = false;
     }
-    if (mounted && _readAlongOn) setState(() => _readAlongOn = false);
+    if (!_readAlongOn) return;
+    _readAlongOn = false;
+    if (mounted && !_closing) setState(() {});
   }
+
+  /// Being torn down, where the state is still mounted but can't rebuild.
+  bool _closing = false;
 
   Future<void> _readAlongTick() async {
     if (!mounted || !_readAlongOn) return;
@@ -6892,7 +7218,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
       _readAlongColor = svc.readAlongColor;
       _epubController?.webViewController?.evaluateJavascript(
           source: 'window.__absorbRA && '
-              '__absorbRA.setColor("${cssHex(_readAlongColor)}")');
+              '__absorbRA.setColor("${cssHex(_colorOnPage(_readAlongColor))}")');
     }
     if (svc.readAlongMode != _readAlongMode) {
       _readAlongMode = svc.readAlongMode;
@@ -7220,7 +7546,11 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     if (raw is String && raw.startsWith('epubcfi(')) {
       debugPrint('[ReadAlong] back to narration: showing the lit sentence');
       _readAlongLastTurn = DateTime.now();
-      _epubController?.display(cfi: raw);
+      if (_sentenceMode) {
+        await _showSentenceAt(raw);
+      } else {
+        _epubController?.display(cfi: raw);
+      }
       return;
     }
     debugPrint('[ReadAlong] back to narration: finding the sentence again');
@@ -7743,8 +8073,6 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   void _showAnnotationsSheet() {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final highlights = _annotations.where((a) => a.type == AnnotationType.highlight).toList();
-    final bookmarks = _annotations.where((a) => a.type == AnnotationType.bookmark).toList();
 
     showAdaptiveActionMenu(
       context: context,
@@ -7759,8 +8087,13 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
         initialChildSize: 0.6,
         maxChildSize: 0.9,
         minChildSize: 0.3,
-        builder: (ctx, scrollController) => DefaultTabController(
-          length: 3,
+        builder: (ctx, scrollController) => BookWordsBuilder(
+          itemId: widget.itemId,
+          builder: (ctx, words) {
+          final highlights = _annotations.where((a) => a.type == AnnotationType.highlight).toList();
+          final bookmarks = _annotations.where((a) => a.type == AnnotationType.bookmark).toList();
+          return DefaultTabController(
+          length: 4,
           child: Column(
             children: [
               Padding(
@@ -7790,8 +8123,12 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                 tabs: [
                   Tab(text: AppLocalizations.of(ctx)!.readerHighlights(highlights.length)),
                   Tab(text: AppLocalizations.of(ctx)!.readerBookmarks(bookmarks.length)),
+                  Tab(text: AppLocalizations.of(ctx)!.readerWords(words.length)),
                   Tab(text: AppLocalizations.of(ctx)!.readerHistory),
                 ],
+                isScrollable: true,
+                tabAlignment: TabAlignment.center,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 10),
                 labelColor: cs.primary,
                 unselectedLabelColor: cs.onSurfaceVariant,
                 indicatorColor: cs.primary,
@@ -7904,12 +8241,16 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                               );
                             },
                           ),
+                    SavedWordsTab(
+                        words: words, itemId: widget.itemId, scrollController: scrollController),
                     _historyTab(ctx, scrollController),
                   ],
                 ),
               ),
             ],
           ),
+        );
+          },
         ),
       ),
     );
@@ -7958,8 +8299,10 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     final percent = chapterOnly
         ? (_chapterPageTotal > 0 ? '${(chapterProgress * 100).round()}%' : '')
         : '${(bookProgress * 100).toStringAsFixed(1)}%';
+    // Turned sideways the place in the book goes up beside the title.
+    final oneLine = PhoneSideways.of(context);
     final content = Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      padding: EdgeInsets.fromLTRB(8, oneLine ? 2 : 4, 8, oneLine ? 6 : 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -7976,12 +8319,13 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                   onPressed: _handleClose,
                 ),
               ),
+              if (oneLine) const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
+                  textAlign: oneLine ? TextAlign.start : TextAlign.center,
                   style: TextStyle(
                     color: fg,
                     fontWeight: FontWeight.w600,
@@ -7989,6 +8333,25 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                   ),
                 ),
               ),
+              if (oneLine)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: _topBarDetails(fg.withValues(alpha: 0.87), percent, end: true),
+                  ),
+                ),
+              if (!AppPlatform.isTv)
+                SizedBox(
+                  width: 40,
+                  height: 36,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    iconSize: 22,
+                    tooltip: AppLocalizations.of(context)!.bookmark,
+                    icon: Icon(_barButtonIcon('bookmark'), color: _hasBookmarkAtCurrent ? accent : fg),
+                    onPressed: _toggleBookmark,
+                  ),
+                ),
               SizedBox(
                 width: 40,
                 height: 36,
@@ -8004,7 +8367,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
           ),
           // Both bars fit in the height one bar takes, so a pinned page
           // doesn't change size and re-paginate when this is switched.
-          SizedBox(height: both ? 2 : 6),
+          SizedBox(height: oneLine ? (both ? 0 : 4) : (both ? 2 : 6)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Column(
@@ -8015,8 +8378,10 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                   bar(bookProgress, 2),
                 ] else
                   bar(chapterOnly ? chapterProgress : bookProgress, 3),
-                const SizedBox(height: 4),
-                _topBarDetails(fg.withValues(alpha: 0.87), percent),
+                if (!oneLine) ...[
+                  const SizedBox(height: 4),
+                  _topBarDetails(fg.withValues(alpha: 0.87), percent),
+                ],
               ],
             ),
           ),
@@ -8028,27 +8393,27 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   }
 
   /// Where you are, under the bar: read at arm's length, so not small print.
-  Widget _topBarDetails(Color color, String percent) {
+  Widget _topBarDetails(Color color, String percent, {bool end = false}) {
     final style = TextStyle(color: color, fontSize: 14, fontWeight: FontWeight.w500);
+    final chapter = Padding(
+      padding: EdgeInsets.symmetric(horizontal: end ? 14 : 8),
+      child: Text(
+        _currentChapterTitle ?? '',
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    );
     return Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
               if (_chapterPageTotal > 0)
                 Text(
                   '$_chapterPage / $_chapterPageTotal',
                   style: style,
                 ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    _currentChapterTitle ?? '',
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: style,
-                  ),
-                ),
-              ),
+              end ? Flexible(child: chapter) : Expanded(child: chapter),
               Text(
                 percent,
                 style: style,
@@ -8112,7 +8477,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
     final fg = palette.fgColor;
     final frozen = _frozenViewerPadding();
     // With the bar pinned above the page, the bar already clears the cutout.
-    final padding = _pinTop ? frozen.copyWith(top: 0) : frozen;
+    final padding = (_pinTop ? frozen.copyWith(top: 0) : frozen) + EdgeInsets.only(bottom: _pillRoom);
     // The curl covers the whole page, margins too; the picture sits where
     // the web view does.
     _curlInset = padding + EdgeInsets.symmetric(horizontal: _marginH.toDouble());
@@ -8128,29 +8493,41 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 onPointerDown: (e) {
                   _ptrDownX = e.localPosition.dx;
                   _ptrDownY = e.localPosition.dy;
+                  _pinchDown(e);
                   _curlDragDown(e);
                   _pageDragDown(e);
                 },
+                onPointerSignal: _wheelOnPage,
                 onPointerMove: (e) {
+                  _pinchMove(e);
                   _curlDragMove(e);
                   _pageDragMove(e);
                 },
                 onPointerCancel: (e) {
+                  _pinchUp(e);
                   _curlDragUp(e, cancelled: true);
                   _pageDragUp(e, cancelled: true);
                 },
                 onPointerUp: (e) {
+                  final pinched = _pinchStart != null || _sizePreview != null;
+                  _pinchUp(e);
                   _pageDragUp(e);
                   final w = cons.maxWidth;
                   final dx = _ptrDownX != null ? (e.localPosition.dx - _ptrDownX!).abs() : 0.0;
                   final dy = _ptrDownY != null ? (e.localPosition.dy - _ptrDownY!).abs() : 0.0;
                   _ptrDownX = null;
                   _ptrDownY = null;
-                  if (_curlDragUp(e)) return;
-                  if (!_scroll && dx > 16 && dx > dy && !_inkHoldsPage) _userMoved('swipe');
+                  if (_curlDragUp(e) || pinched) return;
+                  if (!_scroll &&
+                      !_inkHoldsPage &&
+                      dragMovesPage(dx: dx, dy: dy, slop: 16, scroll: false, swipeTurns: _swipeTurns)) {
+                    _userMoved('swipe');
+                  }
                   if (dx > 16 || dy > 16 || w <= 0) return;
                   final h = cons.maxHeight;
-                  _readerTapAt(e.localPosition.dx / w, h > 0 ? e.localPosition.dy / h : 0.5, 'flutterPtr');
+                  final fy = h > 0 ? e.localPosition.dy / h : 0.5;
+                  if (_tookDoubleTap(e.localPosition, e.localPosition.dx / w, fy)) return;
+                  _readerTapAt(e.localPosition.dx / w, fy, 'flutterPtr');
                 },
                 child: SizedBox.expand(child: viewer),
               ),
@@ -8651,8 +9028,13 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 onPressed: a.onTap,
-                child: Text(_speedLabel(AudioPlayerService().speed),
-                    style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_speedLabel(AudioPlayerService().speed),
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(color: fg, fontWeight: FontWeight.w700)),
+                ),
               )
             : IconButton(
                 icon: Icon(a.icon, color: a.enabled ? fg : dim),
@@ -8817,7 +9199,10 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
 
   /// Playback controls for immersion reading (listen while you read). Drives the
   /// shared player; only shown while a book is loaded.
-  Widget _buildMediaBar(Color fg, Color accent) {
+  ///
+  /// With [beside], everything is on one line and that takes the room between
+  /// the playback buttons and More.
+  Widget _buildMediaBar(Color fg, Color accent, {Widget? beside}) {
     final player = AudioPlayerService();
     return ListenableBuilder(
       listenable: Listenable.merge([player, expressiveNotifier]),
@@ -8825,7 +9210,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
         // This book is the live session?
         final isActive = player.hasBook && player.currentItemId == widget.itemId;
         // Show whenever this book has audio, or it's already the active session.
-        if (!isActive && !_hasAudio) return const SizedBox.shrink();
+        if (!isActive && !_hasAudio) return beside ?? const SizedBox.shrink();
         final fwdIcon = _forwardSkip == 5
             ? Icons.forward_5_rounded
             : _forwardSkip == 10 ? Icons.forward_10_rounded : Icons.forward_30_rounded;
@@ -8846,20 +9231,10 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 child: Center(child: button),
               )
             : button;
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 64,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _barShortcut(fg, dim),
-                ),
-              ),
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+        final playback = FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     // Skips only act on the live session.
                     skipShape(IconButton(
@@ -8907,23 +9282,378 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                       onPressed: isActive ? () => player.skipForward(_forwardSkip) : null,
                     )),
                   ],
-                ),
-              ),
+                ));
+        final more = IconButton(
+          icon: Icon(
+              AppPlatform.isTv ? Icons.keyboard_arrow_up_rounded : Icons.more_horiz_rounded,
+              color: fg),
+          tooltip: AppLocalizations.of(context)!.readerMoreControls,
+          onPressed: _showReaderControls,
+        );
+        if (beside != null) {
+          return Row(children: [
+            SizedBox(width: _lineShortcut, child: Center(child: _barShortcut(fg, dim))),
+            playback,
+            Expanded(child: beside),
+            SizedBox(width: _lineMore, child: more),
+          ]);
+        }
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
               SizedBox(
                 width: 64,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: IconButton(
-                    icon: Icon(Icons.keyboard_arrow_up_rounded, color: fg),
-                    tooltip: AppLocalizations.of(context)!.readerMoreControls,
-                    onPressed: _showReaderControls,
-                  ),
-                ),
+                child: Align(alignment: Alignment.centerLeft, child: _barShortcut(fg, dim)),
               ),
+              Expanded(child: playback),
+              SizedBox(width: 64, child: Align(alignment: Alignment.centerRight, child: more)),
             ],
           ),
         );
       },
+    );
+  }
+
+  /// Away from the narration. Browsing with the lit sentence still in view
+  /// leaves nothing to go back to.
+  bool get _awayFromNarration =>
+      _readAlongBrowsing && (_sentenceMode || !(_narrationReadAlong && _narrationOnScreen));
+
+  static const _lineShortcut = 56.0;
+  static const _lineMore = 48.0;
+
+  Widget _buildDock(Color bg, Color fg, Color accent) {
+    final sideways = PhoneSideways.of(context);
+    final full = _dockMode == ReaderDockMode.full;
+    final eink = PlayerSettings.einkMode;
+    return Stack(
+      children: [
+        // Solid behind the panel, so no half line of text shows around it.
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: full ? 1 : 0,
+              duration: eink ? Duration.zero : const Duration(milliseconds: 200),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [bg, bg, bg.withValues(alpha: 0)],
+                    stops: const [0, 0.88, 1],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.only(top: full ? (sideways ? 12 : 20) : 0),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: ReaderDock.gap),
+              child: _controlsTouchGuard(ReaderDock(
+                mode: _dockMode,
+                bg: bg,
+                fg: fg,
+                waveWidth: isDesktopWorkspace(context) ? 88 : 48,
+                wave: (_) => _dockWave(fg, accent),
+                pill: (_, maxWidth) => _dockPill(fg, accent, maxWidth),
+                above: ReaderSwipeHint(
+                  wanted: _dockMode == ReaderDockMode.pill &&
+                      !_awayFromNarration &&
+                      _readAlongPrep == null &&
+                      !isDesktopWorkspace(context),
+                  skips: _pillSkips,
+                  bg: bg,
+                  fg: fg,
+                ),
+                fullWidth: sideways ? _sidewaysPanel : 520,
+                full: (_) => sideways ? _dockLine(fg, accent) : _dockControls(fg, accent),
+                onWaveTap: _toggleThisBook,
+                onResize: _resizeDock,
+                onSkip: _skipFromPill,
+              )),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  IconData get _forwardIcon => switch (_forwardSkip) {
+        5 => Icons.forward_5_rounded,
+        10 => Icons.forward_10_rounded,
+        _ => Icons.forward_30_rounded,
+      };
+
+  IconData get _backIcon => switch (_backSkip) {
+        5 => Icons.replay_5_rounded,
+        10 => Icons.replay_10_rounded,
+        _ => Icons.replay_30_rounded,
+      };
+
+  bool get _thisBookPlaying {
+    final player = AudioPlayerService();
+    return player.hasBook && player.currentItemId == widget.itemId && player.isPlaying;
+  }
+
+  /// A mouse has no swipe up, so on the workspace layout the wave brings its
+  /// own arrow.
+  Widget _dockWave(Color fg, Color accent) {
+    final l = AppLocalizations.of(context)!;
+    return ListenableBuilder(
+      listenable: AudioPlayerService(),
+      builder: (context, _) {
+        final playing = _thisBookPlaying;
+        final wave = Semantics(
+          button: true,
+          label: playing ? l.readAlongPause : l.cardChaptersPlay,
+          child: AbsorbWaveIcon(size: 28, color: playing ? accent : fg.withValues(alpha: 0.62)),
+        );
+        if (!isDesktopWorkspace(context)) return wave;
+        return Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          wave,
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: l.readerShowPlayer,
+            icon: Icon(Icons.keyboard_arrow_up_rounded, color: fg.withValues(alpha: 0.62)),
+            onPressed: () => _setPillDown(false),
+          ),
+        ]);
+      },
+    );
+  }
+
+  Widget _dockPill(Color fg, Color accent, double maxWidth) {
+    final l = AppLocalizations.of(context)!;
+    final dim = fg.withValues(alpha: 0.62);
+    const snug = ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+    final play = ListenableBuilder(
+      listenable: Listenable.merge([AudioPlayerService(), expressiveNotifier]),
+      builder: (context, _) {
+        final playing = _thisBookPlaying;
+        final icon = playing ? Icons.pause_rounded : Icons.play_arrow_rounded;
+        return IconButton(
+          style: snug,
+          constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+          padding: EdgeInsets.zero,
+          iconSize: 40,
+          tooltip: playing ? l.readAlongPause : l.cardChaptersPlay,
+          onPressed: _startingAudio ? null : _toggleThisBook,
+          icon: expressiveNotifier.value
+              ? ExpressivePlayShape(
+                  size: 40,
+                  playing: playing,
+                  color: accent,
+                  child: Icon(icon,
+                      size: 23,
+                      color: ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
+                          ? Colors.white
+                          : Colors.black),
+                )
+              : Icon(playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded, color: accent),
+        );
+      },
+    );
+    Widget small(IconData icon, String tip, VoidCallback onTap, {Color? color, double size = 26}) => IconButton(
+          style: snug,
+          constraints: const BoxConstraints.tightFor(width: 44, height: 48),
+          padding: EdgeInsets.zero,
+          iconSize: size,
+          tooltip: tip,
+          icon: Icon(icon, color: color ?? fg),
+          onPressed: onTap,
+        );
+    final chapter = _topBarProgress == 'chapter' && _chapterPageTotal > 0;
+    final progress = (chapter ? _chapterPage / _chapterPageTotal : _progress).clamp(0.0, 1.0);
+    // Swipes skip on a phone; a mouse has none, so there the pill keeps
+    // every button.
+    final buttons = isDesktopWorkspace(context);
+    return ReaderPill(
+      maxWidth: maxWidth,
+      away: _awayFromNarration,
+      play: play,
+      leftWidth: buttons ? 112 : 64,
+      left: buttons
+          ? Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              SizedBox(width: 64, child: Center(child: _barShortcut(fg, fg.withValues(alpha: 0.3)))),
+              small(_backIcon, l.skipBack, () => _skipFromPill(false)),
+            ])
+          : Center(child: _barShortcut(fg, fg.withValues(alpha: 0.3))),
+      rightWidth: buttons ? 140 : 64,
+      right: buttons
+          ? Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              small(_forwardIcon, l.skipForward, () => _skipFromPill(true)),
+              small(Icons.keyboard_arrow_down_rounded, l.readerTuckPlayer, () => _setPillDown(true),
+                  color: dim, size: 24),
+              small(Icons.keyboard_arrow_up_rounded, l.readerMoreControls, _toggleControls, color: dim, size: 24),
+            ])
+          : Center(
+              child: small(Icons.keyboard_arrow_up_rounded, l.readerMoreControls, _toggleControls, color: dim)),
+      wayBack: FilledButton.icon(
+        onPressed: _backToNarration,
+        icon: const Icon(Icons.my_location_rounded, size: 18),
+        label: Text(l.readAlongBackToNarration, maxLines: 1, overflow: TextOverflow.ellipsis),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 40),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: accent.withValues(alpha: Tints.strong),
+          foregroundColor: fg,
+          iconColor: accent,
+        ),
+      ),
+      // Pinned, the bar at the top already says this.
+      progress: _pinTop
+          ? null
+          : LinearProgressIndicator(
+              value: progress,
+              minHeight: 2,
+              backgroundColor: fg.withValues(alpha: 0.1),
+              valueColor: AlwaysStoppedAnimation(accent),
+            ),
+    );
+  }
+
+  static const _sidewaysPanel = 860.0;
+
+  /// Every control on one line: turned sideways a phone has width to spare
+  /// and no height.
+  Widget _dockLine(Color fg, Color accent) {
+    final still = PlayerSettings.einkMode || MediaQuery.disableAnimationsOf(context);
+    final tools = [
+      for (final id in const ['readalong', 'chapters', 'notes', 'autoscroll', 'settings'])
+        if (_barButtonShown(id)) id,
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: LayoutBuilder(builder: (context, box) {
+        const playback = 168.0, timing = 144.0;
+        final room = box.maxWidth - _lineShortcut - _lineMore - playback;
+        // A short phone keeps the timing and gives up the names.
+        final named = room - timing >= tools.length * 60;
+        final middle = room - tools.length * (named ? 60 : 44);
+        final away = _awayFromNarration;
+        final extra = !_readAlongOn || _readAlongPrep != null
+            ? null
+            : !away
+                ? _readAlongSyncPill(fg)
+                : middle >= 180
+                    ? _backToNarrationButton(accent)
+                    : IconButton.filledTonal(
+                        tooltip: AppLocalizations.of(context)!.readAlongBackToNarration,
+                        onPressed: _backToNarration,
+                        icon: const Icon(Icons.my_location_rounded, size: 20),
+                        style: IconButton.styleFrom(
+                            backgroundColor: accent.withValues(alpha: 0.18), foregroundColor: accent),
+                      );
+        return _buildMediaBar(
+          fg,
+          accent,
+          beside: Row(children: [
+            AnimatedSwitcher(
+              duration: still ? Duration.zero : const Duration(milliseconds: 320),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (w, animation) => FadeTransition(
+                opacity: animation,
+                child: SizeTransition(axis: Axis.horizontal, sizeFactor: animation, child: w),
+              ),
+              child: extra == null
+                  ? const SizedBox.shrink()
+                  : ConstrainedBox(
+                      key: ValueKey(away),
+                      constraints: BoxConstraints(maxWidth: max(0, middle)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: FittedBox(fit: BoxFit.scaleDown, child: extra),
+                      ),
+                    ),
+            ),
+            for (final id in tools) Expanded(child: _dockTool(id, fg, accent, named: named)),
+          ]),
+        );
+      }),
+    );
+  }
+
+  Widget _dockControls(Color fg, Color accent) {
+    final away = _awayFromNarration;
+    final still = PlayerSettings.einkMode || MediaQuery.disableAnimationsOf(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_readAlongOn)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Center(
+              child: AnimatedSwitcher(
+                duration: still ? Duration.zero : const Duration(milliseconds: 320),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (w, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SizeTransition(axis: Axis.horizontal, sizeFactor: animation, child: w),
+                ),
+                child: KeyedSubtree(
+                  key: ValueKey(away),
+                  child: away ? _backToNarrationButton(accent) : _readAlongSyncPill(fg),
+                ),
+              ),
+            ),
+          ),
+        _buildMediaBar(fg, accent),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final id in const ['readalong', 'chapters', 'notes', 'autoscroll', 'settings'])
+            if (_barButtonShown(id)) Expanded(child: _dockTool(id, fg, accent)),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _dockTool(String id, Color fg, Color accent, {bool named = true}) {
+    final l = AppLocalizations.of(context)!;
+    final on = _barButtonLit(id);
+    final label = switch (id) {
+      'notes' => l.notes,
+      'settings' => l.readerSectionText,
+      _ => _barButtonLabel(l, id),
+    };
+    return Semantics(
+      button: true,
+      selected: on,
+      label: _barButtonLabel(l, id),
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => _runBarButton(id),
+        onLongPress: id == 'autoscroll' ? _showAutoScrollSleepSheet : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: named ? 52 : 42,
+              height: named ? 32 : 40,
+              decoration: BoxDecoration(
+                color: on ? accent.withValues(alpha: Tints.strong) : null,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(_barButtonIcon(id), size: 22, color: on ? accent : fg),
+            ),
+            if (named) const SizedBox(height: 3),
+            if (named) Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.2),
+                style: TextStyle(
+                    fontSize: 11.5,
+                    color: on ? fg : fg.withValues(alpha: 0.62),
+                    fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -8956,17 +9686,13 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
     // Hold the heavy WebView until the open animation finishes — mounting it
     // mid-transition (e.g. for an already-cached book) stutters the slide-in.
     if (_loading || !_entered) {
-      return _wrap(
-        const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-        bg,
-        appBar: AppBar(
-          title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          backgroundColor: Colors.transparent,
-        ),
-      );
+      return _wrap(const SizedBox.expand(), bg);
     }
 
     if (_error != null || _ebookSource == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ReaderFrame.ready(context);
+      });
       return _wrap(
         Center(
           child: Padding(
@@ -8994,6 +9720,8 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
               initialCfi: _initialCfi,
               cachedLocations: _cachedLocations,
               onKeyTurn: _keyTurn,
+              onKeySkip: _keySkip,
+              onTextSizeStep: _stepTextSize,
               onLocationsGenerated: (json) {
                 debugPrint('[EbookReader] locations generated item=${widget.itemId} chars=${json.length}');
                 saveCachedLocations(
@@ -9089,6 +9817,10 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                         source: 'try{rendition.display();}catch(e){}');
                   }
                   debugPrint('[EbookReader] onEpubLoaded item=${widget.itemId} rescue=$rescue');
+                  // Faded in once it has been put in its place.
+                  Future.delayed(const Duration(milliseconds: 220), () {
+                    if (mounted) ReaderFrame.ready(context);
+                  });
                 }
                 if (!_didInitViewer) {
                   _didInitViewer = true;
@@ -9215,9 +9947,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 if (dx > 0.05 || dy > 0.05) {
                   // Disappearing Ink holds the page: a swipe moved nothing.
                   if (_inkHoldsPage) return;
-                  // A swipe turns the page on Android, and a drag scrolls it
-                  // in scroll mode.
-                  if (_scroll ? dy > 0.05 : dx > dy) {
+                  if (dragMovesPage(dx: dx, dy: dy, slop: 0.05, scroll: _scroll, swipeTurns: _swipeTurns)) {
                     _userMoved(_scroll ? 'scroll' : 'swipe');
                     // The page can relocate before the finger lifts, while
                     // the place was still held, so save where it came to.
@@ -9256,7 +9986,24 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                       color: bg,
                       child: SafeArea(
                         bottom: false,
-                        child: _buildTopBarContent(fg, fgDim, accent),
+                        child: AppPlatform.isTv
+                            ? _buildTopBarContent(fg, fgDim, accent)
+                            : Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                                child: Center(
+                                  heightFactor: 1,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(maxWidth: PhoneSideways.of(context) ? _sidewaysPanel : 720),
+                                    child: ReaderPanel(
+                                        bg: bg,
+                                        fg: fg,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                          child: _buildTopBarContent(fg, fgDim, accent),
+                                        )),
+                                  ),
+                                ),
+                              ),
                       ),
                     )),
                     IgnorePointer(
@@ -9276,7 +10023,11 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
               ),
             ),
 
-          // Bottom overlay: every control, centred and within thumb reach.
+          if (!AppPlatform.isTv)
+            Positioned(left: 0, right: 0, bottom: 0, child: _buildDock(bg, fg, accent)),
+
+          // On a TV the controls stay one bar along the bottom for the remote.
+          if (AppPlatform.isTv)
           Positioned(
             left: 0, right: 0, bottom: 0,
             child: AnimatedOpacity(
@@ -9315,7 +10066,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                               child: Center(
                                 // Browsing with the lit sentence still in
                                 // view leaves nothing to go back to.
-                                child: _readAlongBrowsing && !(_narrationReadAlong && _narrationOnScreen)
+                                child: _awayFromNarration
                                     ? _backToNarrationButton(accent)
                                     : _readAlongSyncPill(fg),
                               ),
@@ -9341,12 +10092,23 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
             ),
           ),
 
-          if (_readAlongPrep != null)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Center(child: _readAlongPrepCard(bg, fg, accent)),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                child: ReaderPopIn(
+                  child: _sizePreview == null ? null : ReaderTextSizeBadge(size: _sizePreview!, bg: bg, fg: fg),
+                ),
               ),
             ),
+          ),
+
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                child: ReaderPopIn(child: _readAlongPrep == null ? null : _readAlongPrepCard(bg, fg, accent)),
+              ),
+            ),
+          ),
 
           // Selection toolbar - appears when text is selected. It spans the
           // screen so ten colors get room to be a decent size.
@@ -9452,6 +10214,20 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
           _toggleControls();
           return KeyEventResult.handled;
         }
+        final keys = HardwareKeyboard.instance;
+        if (!AppPlatform.isTv && (keys.isControlPressed || keys.isMetaPressed)) {
+          final bigger = key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add || key == LogicalKeyboardKey.numpadAdd;
+          final smaller = key == LogicalKeyboardKey.minus || key == LogicalKeyboardKey.numpadSubtract;
+          if (!bigger && !smaller) return KeyEventResult.ignored;
+          _stepTextSize(bigger ? 1 : -1);
+          return KeyEventResult.handled;
+        }
+        if (!AppPlatform.isTv &&
+            keys.isShiftPressed &&
+            (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.arrowLeft)) {
+          _keySkip(key == LogicalKeyboardKey.arrowRight);
+          return KeyEventResult.handled;
+        }
         final forward = key == LogicalKeyboardKey.arrowRight ||
             (!_scroll && (key == LogicalKeyboardKey.pageDown || key == LogicalKeyboardKey.space));
         final back = key == LogicalKeyboardKey.arrowLeft ||
@@ -9491,9 +10267,13 @@ class _Sentence {
   final String cfi;
   final String text;
   final String? id;
+
+  /// Every id on or around its words.
+  final List<String> ids;
+
   /// A picture standing among the sentences, with [text] as its caption.
   final String? image;
-  const _Sentence({required this.cfi, required this.text, this.id, this.image});
+  const _Sentence({required this.cfi, required this.text, this.id, this.ids = const [], this.image});
 }
 
 class _SearchPayload {

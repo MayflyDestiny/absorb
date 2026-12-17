@@ -75,11 +75,15 @@ class ExpressiveNavHighlight extends StatefulWidget {
   /// it 28 down, with or without labels.
   final double centerY;
 
+  /// The Material 3 nav bar's own measurements, unless given others.
+  final Size pillSize;
+
   const ExpressiveNavHighlight({
     super.key,
     required this.selectedIndex,
     required this.count,
     this.centerY = 28,
+    this.pillSize = const Size(64, 32),
     required this.background,
     required this.pillColor,
     required this.shapeColor,
@@ -146,6 +150,7 @@ class _ExpressiveNavHighlightState extends State<ExpressiveNavHighlight>
                 count: widget.count,
                 shape: _shape,
                 centerY: widget.centerY,
+                pillSize: widget.pillSize,
                 pillColor: widget.pillColor,
                 shapeColor: widget.shapeColor,
                 rtl: Directionality.of(context) == TextDirection.rtl,
@@ -166,12 +171,14 @@ class _NavHighlightPainter extends CustomPainter {
   final int count;
   final WavyShape shape;
   final double centerY;
+  final Size pillSize;
   final Color pillColor;
   final Color shapeColor;
   final bool rtl;
 
   _NavHighlightPainter({
     required this.centerY,
+    required this.pillSize,
     required this.progress,
     required this.from,
     required this.to,
@@ -182,9 +189,7 @@ class _NavHighlightPainter extends CustomPainter {
     required this.rtl,
   }) : super(repaint: progress);
 
-  // The Material 3 nav bar's own measurements: a 64 by 32 pill.
-  static const _pillWidth = 64.0;
-  static const _pillHeight = 32.0;
+  Size get _dot => Size.square(pillSize.shortestSide);
   static const _shapeSize = 38.0;
   static const _travel = Cubic(0.45, 0, 0.25, 1);
 
@@ -202,7 +207,7 @@ class _NavHighlightPainter extends CustomPainter {
     final x2 = _centerX(to, size.width);
 
     if (t >= 1 || from == to) {
-      _paintPill(canvas, x2, _pillWidth, 1);
+      _paintPill(canvas, x2, pillSize, 1);
       return;
     }
 
@@ -213,7 +218,7 @@ class _NavHighlightPainter extends CustomPainter {
       _paintPill(
         canvas,
         x1,
-        _lerp(_pillWidth, _pillHeight, shrink),
+        Size.lerp(pillSize, _dot, shrink)!,
         1 - _span(t, 0.16, 0.22),
       );
     } else if (t > 0.8) {
@@ -221,7 +226,7 @@ class _NavHighlightPainter extends CustomPainter {
       _paintPill(
         canvas,
         x2,
-        _lerp(_pillHeight, _pillWidth, grow),
+        Size.lerp(_dot, pillSize, grow)!,
         _span(t, 0.8, 0.86),
       );
     }
@@ -266,15 +271,15 @@ class _NavHighlightPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintPill(Canvas canvas, double centerX, double width, double opacity) {
+  void _paintPill(Canvas canvas, double centerX, Size size, double opacity) {
     if (opacity <= 0) return;
     final rect = Rect.fromCenter(
       center: Offset(centerX, centerY),
-      width: width,
-      height: _pillHeight,
+      width: size.width,
+      height: size.height,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(_pillHeight / 2)),
+      RRect.fromRectAndRadius(rect, Radius.circular(size.shortestSide / 2)),
       Paint()..color = pillColor.withValues(alpha: pillColor.a * opacity),
     );
   }
@@ -286,6 +291,7 @@ class _NavHighlightPainter extends CustomPainter {
       old.count != count ||
       old.shape != shape ||
       old.centerY != centerY ||
+      old.pillSize != pillSize ||
       old.pillColor != pillColor ||
       old.shapeColor != shapeColor ||
       old.rtl != rtl;
@@ -416,8 +422,53 @@ class CoverPlayButton extends StatelessWidget {
   }
 }
 
-/// The Expressive loading indicator: one filled shape that keeps turning
-/// while it morphs from one outline to the next.
+/// How the loader moves from one shape to the next: it turns slowly and swells
+/// a little, then springs over to the next shape, shrinking slightly as it
+/// settles there.
+abstract final class LoaderMotion {
+  static const stepMs = 1500;
+
+  static const _snapFrom = 0.38;
+  static const _driftTurn = 54.0;
+  static const _snapTurn = 90.0;
+
+  /// Degrees turned per step. A whole run of shapes has to add up to full
+  /// turns, or the loader jumps each time it starts over.
+  static const stepTurn = _driftTurn + _snapTurn;
+
+  // Softer than Material's own loader spring (stiffness 200, damping ratio
+  // 0.6), which turns too far between two frames to look smooth.
+  static const _damping = 0.7;
+  static final double _omega = math.sqrt(90);
+  static final double _rest = _spring(1);
+
+  static double _spring(double t) {
+    final seconds = t * (1 - _snapFrom) * stepMs / 1000;
+    final ring = _omega * math.sqrt(1 - _damping * _damping);
+    final decay = math.exp(-_damping * _omega * seconds);
+    return 1 - decay * (math.cos(ring * seconds) + _damping * _omega / ring * math.sin(ring * seconds));
+  }
+
+  /// How far into the next shape, [t] being how far through the step. Passes 1
+  /// for a moment on the way.
+  static double morph(double t) =>
+      t <= _snapFrom ? 0 : _spring(_span(t, _snapFrom, 1)) / _rest;
+
+  /// How big it is next to its largest. Settled on a shape it is smallest.
+  static double size(double t) {
+    final swell = Curves.easeInOutSine.transform(_span(t, 0, _snapFrom));
+    final settle = Curves.easeInOutSine.transform(_span(t, _snapFrom, 0.85));
+    return _settled + (1 - _settled) * (swell - settle);
+  }
+
+  static const _settled = 0.86;
+
+  /// Radians turned since the step began.
+  static double turn(double t) => (_driftTurn * t + _snapTurn * morph(t)) * math.pi / 180;
+}
+
+/// The Expressive loading indicator: one filled shape that drifts round, then
+/// snaps into the next outline.
 class ExpressiveLoader extends StatefulWidget {
   final Color? color;
   const ExpressiveLoader({super.key, this.color});
@@ -430,7 +481,7 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 3200),
+    duration: Duration(milliseconds: LoaderMotion.stepMs * _LoaderPainter._shapes.length),
   )..repeat();
 
   @override
@@ -443,7 +494,7 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader>
   Widget build(BuildContext context) {
     final color = widget.color ?? Theme.of(context).colorScheme.primary;
     return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
       child: RepaintBoundary(
         child: CustomPaint(
           painter: _LoaderPainter(progress: _controller, color: color),
@@ -470,18 +521,19 @@ class _LoaderPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final t = progress.value * _shapes.length;
-    final index = t.floor() % _shapes.length;
-    // Hold each shape for a beat, then morph quickly into the next.
-    final morph = Curves.easeInOutCubic.transform(_span(t - t.floor(), 0.35, 1));
+    final at = progress.value * _shapes.length;
+    final step = at.floor();
+    final t = at - step;
+    final index = step % _shapes.length;
+    final morph = LoaderMotion.morph(t);
     final path = wavyPath(
       _shapes[index],
       _shapes[(index + 1) % _shapes.length],
       morph,
     );
-    final radius = size.shortestSide / 2;
+    final radius = size.shortestSide / 2 * LoaderMotion.size(t);
     canvas.translate(size.width / 2, size.height / 2);
-    canvas.rotate(progress.value * math.pi * 2);
+    canvas.rotate(step * LoaderMotion.stepTurn * math.pi / 180 + LoaderMotion.turn(t));
     canvas.scale(radius, radius);
     canvas.drawPath(path, Paint()..color = color);
   }

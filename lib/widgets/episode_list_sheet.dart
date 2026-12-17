@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'overlay_toast.dart';
+import 'book_details_card.dart';
 import 'absorb_placement.dart';
 import 'swipe_action.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,6 +23,7 @@ import 'stackable_sheet.dart';
 import 'episode_row.dart';
 import 'action_pill.dart';
 import 'download_confirm.dart';
+import '../utils/phone_sideways.dart';
 import 'adaptive_modal.dart';
 import '../utils/app_platform.dart';
 import 'tints.dart';
@@ -59,6 +61,7 @@ class EpisodeListSheet extends StatefulWidget {
   }) {
     showStackableSheet(
       context: context,
+      card: true,
       useSafeArea: true,
       initialChildSize: 0.85,
       maxChildSize: 0.95,
@@ -828,12 +831,15 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
     final l = AppLocalizations.of(context)!;
     final lib = context.watch<LibraryProvider>();
     final coverUrl = _coverUrl;
+    // On its side there is no height to put one above the other.
+    final sideways = BookDetailsCardScope.maybeOf(context) != null && PhoneSideways.of(context);
+    final clear = MediaQuery.paddingOf(context);
 
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: sheetFill(context, Theme.of(context).scaffoldBackgroundColor),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: sheetCorners(context),
       ),
       child: Stack(children: [
         // Blurred cover background
@@ -863,31 +869,48 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
         )))),
         // Content
         Column(children: [
-          // Drag handle
-          Center(child: Container(width: 40, height: 4, margin: const EdgeInsets.only(top: 8, bottom: 4),
-            decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2)))),
+          SheetHandle(child: Center(child: Container(width: 40, height: 4, margin: const EdgeInsets.only(top: 8, bottom: 4),
+            decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2))))),
 
+          Expanded(child: Flex(
+            direction: sideways ? Axis.horizontal : Axis.vertical,
+            crossAxisAlignment: sideways ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+            children: [
           // ── Header (shrinks when sheet is small) ──
           Flexible(
-            flex: 0,
+            flex: sideways ? 9 : 0,
+            fit: sideways ? FlexFit.tight : FlexFit.loose,
             child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            padding: EdgeInsets.fromLTRB(20 + clear.left, ModalSurface.isDesktopOf(context) ? 4 : 8, 20, 0),
             child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
               // Show title with 3-dot menu pinned right
-              Row(
+              SheetHeader(above: 4, centered: true, child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(width: 48),
+                  if (BookDetailsCardScope.maybeOf(context) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: CardCover(
+                        height: 64,
+                        radius: 10,
+                        picture: ItemCover(itemId: _itemId, title: _title),
+                      ),
+                    )
+                  else
+                    const SizedBox(width: 48),
                   Expanded(
-                    child: Text(_title, textAlign: TextAlign.center,
-                      style: tt.headlineSmall?.copyWith(fontWeight: FontWeight.w700, color: cs.onSurface)),
+                    child: Padding(
+                      padding: EdgeInsets.only(top: ModalSurface.isDesktopOf(context) ? 8 : 0),
+                      child: Text(_title, textAlign: TextAlign.center,
+                        style: tt.headlineSmall?.copyWith(fontWeight: FontWeight.w700, color: cs.onSurface)),
+                    ),
                   ),
                   SizedBox(
                     width: 48,
                     child: _buildOverflowMenu(cs),
                   ),
                 ],
-              ),
+              )),
               if (_author.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(_author, textAlign: TextAlign.center,
@@ -1003,6 +1026,7 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
 
           // ── Scrollable episode list ──
           Expanded(
+            flex: sideways ? 11 : 1,
             child: _isLoading
                 ? Center(child: CircularProgressIndicator(strokeWidth: 2, color: cs.onSurface.withValues(alpha: 0.24)))
                 : _episodes.isEmpty
@@ -1025,7 +1049,7 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
                             : _episodes;
                         return ListView.builder(
                           controller: widget.scrollController,
-                          padding: EdgeInsets.only(bottom: (_selectMode && _selectedEpisodeIds.isNotEmpty ? 64.0 : 32.0) + MediaQuery.of(context).viewPadding.bottom),
+                          padding: EdgeInsets.only(right: clear.right, bottom: (_selectMode && _selectedEpisodeIds.isNotEmpty ? 64.0 : 32.0) + MediaQuery.of(context).viewPadding.bottom),
                           itemCount: visibleEpisodes.length,
                           itemBuilder: (context, index) {
                             final ep = visibleEpisodes[index] as Map<String, dynamic>;
@@ -1098,6 +1122,7 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
                         );
                       }),
           ),
+          ])),
 
           // ── Batch action bar ──
           if (_selectMode && _selectedEpisodeIds.isNotEmpty)

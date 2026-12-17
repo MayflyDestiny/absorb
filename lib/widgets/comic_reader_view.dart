@@ -6,7 +6,6 @@ import 'package:archive/archive_io.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -171,7 +170,6 @@ class _ComicReaderViewState extends State<ComicReaderView> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _setFullscreen(true);
     _api = context.read<AuthProvider>().apiService;
     _otherAccount = DownloadService().isFromOtherAccount(widget.itemId);
     _lib = context.read<LibraryProvider>();
@@ -198,20 +196,11 @@ class _ComicReaderViewState extends State<ComicReaderView> with WidgetsBindingOb
     _lib?.setReaderQuiet(false);
     WidgetsBinding.instance.removeObserver(this);
     _volumeNav.detach();
-    _setFullscreen(false);
     _flushProgress();
     _controller?.dispose();
     final source = _openSource;
     if (source != null) unawaited(source.release());
     super.dispose();
-  }
-
-  void _setFullscreen(bool fullscreen) {
-    if (fullscreen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    } else {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
-    }
   }
 
   /// The saved page: the location when it is a page number, otherwise the
@@ -220,9 +209,9 @@ class _ComicReaderViewState extends State<ComicReaderView> with WidgetsBindingOb
   /// version's page.
   Future<int> _resolveSavedPage(int count) async {
     final spot = _otherSpot;
-    final data = _otherAccount
-        ? (spot == null ? null : {'ebookLocation': spot.location, 'ebookProgress': spot.progress})
-        : _lib?.getProgressData(widget.itemId);
+    final data = spot != null
+        ? {'ebookLocation': spot.location, 'ebookProgress': spot.progress}
+        : (_otherAccount ? null : _lib?.getProgressData(widget.itemId));
     final cfis = _cfis;
     if (cfis != null) {
       final index = pageIndexForCfi(cfis, data?['ebookLocation'] as String?);
@@ -300,6 +289,11 @@ class _ComicReaderViewState extends State<ComicReaderView> with WidgetsBindingOb
         _otherSpot = await DownloadService().otherAccountReadingSpot(widget.itemId);
       } else {
         await _pullServerPosition();
+        final saved = _lib?.getProgressData(widget.itemId);
+        if ((saved?['ebookLocation'] as String? ?? '').isEmpty &&
+            ((saved?['ebookProgress'] as num?) ?? 0) <= 0) {
+          _otherSpot = await DownloadService().otherAccountReadingSpot(widget.itemId);
+        }
       }
       if (!mounted) return;
       final start = await _resolveSavedPage(pages.count);

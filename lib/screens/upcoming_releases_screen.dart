@@ -1694,6 +1694,7 @@ class _RemovedBooksSheetState extends State<_RemovedBooksSheet> {
 
     return ClipRect(child: Column(
       children: [
+        if (ModalSurface.isDesktopOf(context)) const SizedBox(height: 16),
         Icon(Icons.playlist_remove_rounded, size: 20, color: cs.onSurfaceVariant),
         const SizedBox(height: 4),
         Text(l.upcomingReleasesRemovedBooksTitle,
@@ -2100,6 +2101,7 @@ class _SkippedSeriesSheetState extends State<_SkippedSeriesSheet> {
 
     return ClipRect(child: Column(
       children: [
+        if (ModalSurface.isDesktopOf(context)) const SizedBox(height: 16),
         Icon(Icons.visibility_off_rounded, size: 20, color: cs.onSurfaceVariant),
         const SizedBox(height: 4),
         Text(l.upcomingReleasesSkippedTitle,

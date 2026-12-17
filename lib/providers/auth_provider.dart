@@ -506,6 +506,7 @@ class AuthProvider extends ChangeNotifier {
     _userJson = null;
     _signedOut = true;
     AudioPlayerService().useApi(SignedOutPlayback.api());
+    AudioPlayerService().clearShownPaused();
     SignedOutPlayback.started();
     AndroidAutoService().clearCache();
     CarPlayService().clearAndRefresh();
@@ -1475,6 +1476,7 @@ class AuthProvider extends ChangeNotifier {
     // Stop any active playback
     try {
       final player = AudioPlayerService();
+      player.clearShownPaused();
       if (player.hasBook) {
         await player.pause();
         await player.stop();
@@ -1578,6 +1580,7 @@ class AuthProvider extends ChangeNotifier {
     // Stop current playback
     try {
       final player = AudioPlayerService();
+      player.clearShownPaused();
       if (player.hasBook) {
         await player.pause();
         await player.stop();

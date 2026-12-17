@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../tv/tv_focus_ring.dart';
 import 'remote_ok.dart';
@@ -19,6 +20,7 @@ import '../services/api_service.dart';
 import '../services/audio_player_service.dart';
 import '../services/bookmark_service.dart';
 import '../services/chromecast_service.dart';
+import '../services/jump_undo.dart';
 import '../services/download_service.dart';
 import '../services/ebook_annotation_service.dart';
 import '../services/lyrics_service.dart';
@@ -26,12 +28,15 @@ import '../services/transcription_service.dart';
 import '../services/equalizer_service.dart';
 import '../services/playback_history_service.dart';
 import '../services/narrated_books.dart';
+import '../services/narration_service.dart';
+import '../services/transcript_line_store.dart';
 import '../services/scoped_prefs.dart';
 import '../services/screen_wake.dart';
 import '../services/sleep_timer_service.dart';
 import '../utils/app_platform.dart';
 import '../utils/episode_key.dart';
 import 'absorb_slider.dart';
+import 'absorbing_card.dart';
 import 'absorbing_shared.dart';
 import 'adaptive_modal.dart';
 import 'book_detail_sheet.dart';
@@ -1303,13 +1308,13 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).bottomSheetTheme.backgroundColor,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: sheetCorners(context),
         border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.2), width: 1)),
       ),
       child: Column(children: [
-        Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Container(width: 40, height: 4, decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2)))),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Row(children: [
+        SheetHandle(child: Padding(padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Container(width: 40, height: 4, decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2))))),
+        SheetHeader(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Row(children: [
           if (_onHighlights) const SizedBox(width: 36) else RemoteTap(
             onTap: () {
               final next = _sort == 'newest' ? 'position'
@@ -1349,7 +1354,7 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
             decoration: popupControl(context, fill: _accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
             child: Icon(Icons.add_rounded, color: _accent, size: 20),
           )),
-        ])),
+        ]))),
         const SizedBox(height: 8),
         Expanded(child: _onHighlights
             ? _highlightList(tt, cs, l)
@@ -1403,9 +1408,9 @@ class _SimpleBookmarkSheetState extends State<SimpleBookmarkSheet> {
                           if (isActive || _isCasting) {
                             final seekDur = Duration(seconds: position.round());
                             if (_isCasting) {
-                              ChromecastService().seekTo(seekDur);
+                              JumpUndo.around(() => ChromecastService().seekTo(seekDur), casting: true);
                             } else {
-                              await widget.player.seekTo(seekDur);
+                              await JumpUndo.around(() => widget.player.seekTo(seekDur));
                               if (!widget.player.isPlaying) widget.player.play();
                             }
                           } else {
@@ -1706,7 +1711,7 @@ class _MoreMenuSheetState extends State<MoreMenuSheet> {
               Stack(
                 alignment: Alignment.center,
                 children: [
-                  Container(width: 40, height: 4, decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2))),
+                  SheetHandle(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2)))),
                   Align(
                     alignment: Alignment.centerRight,
                     child: RemoteTap(
@@ -2061,6 +2066,7 @@ class CardActionDelegate {
   final bool iconsOnly;
   final bool moreInline;
   final List<String> buttonOrder;
+  /// Off on the desktop player, which has the chapters in its side panel.
   final bool showChaptersAction;
   /// The desktop player, which always carries More among its buttons.
   final bool desktopRow;
@@ -2068,11 +2074,6 @@ class CardActionDelegate {
   final bool preview;
   /// Round buttons with their names under them in place of the pill grid.
   final bool roundButtons;
-  /// What the chapters button does in place of opening the chapters sheet.
-  final void Function(Color accent, TextTheme tt)? onChaptersTap;
-  /// A tap on the chapters button counts as inside this group, so what it
-  /// opens can close on a tap anywhere else without the button reopening it.
-  final Object? chaptersTapGroup;
   final VoidCallback removeFromAbsorbing;
   final VoidCallback? onRemoveExtra;
   final void Function(List<String>, int) onReorder;
@@ -2083,6 +2084,14 @@ class CardActionDelegate {
   final VoidCallback? onEbookTap;
   final VoidCallback? onFindInEbookTap;
   final VoidCallback? onReadAlongTap;
+
+  /// The words of a narrated book's EPUB, from the book's details, for the
+  /// card to show. Null leaves Read along to the reader.
+  final Future<List<TranscriptLine>?> Function(Map<String, dynamic> item)? bookWords;
+
+  /// The card has the words up, with its buttons folded away: More lists
+  /// every one of them.
+  final bool allInMore;
 
   CardActionDelegate({
     required this.context,
@@ -2112,8 +2121,6 @@ class CardActionDelegate {
     this.desktopRow = false,
     this.preview = false,
     this.roundButtons = false,
-    this.onChaptersTap,
-    this.chaptersTapGroup,
     required this.removeFromAbsorbing,
     this.onRemoveExtra,
     required this.onReorder,
@@ -2122,7 +2129,90 @@ class CardActionDelegate {
     this.onEbookTap,
     this.onFindInEbookTap,
     this.onReadAlongTap,
+    this.bookWords,
+    this.allInMore = false,
   });
+
+  String get _wordsKey => episodeId != null ? '$itemId-$episodeId' : itemId;
+
+  bool get _wordsShowing => LyricsService.instance.isOn && LyricsService.instance.activeKey == _wordsKey;
+
+  // Desktop and TV have the reader for this, and a browser can't transcribe.
+  bool get _wordsOnCard => !desktopRow && !AppPlatform.isTv && !kIsWeb && bookWords != null;
+
+  /// Read along: the words on the card itself. A book that reads itself aloud
+  /// has them ready, any other book's are transcribed.
+  Future<void> _tapReadAlong() async {
+    if (!_wordsOnCard) {
+      onReadAlongTap?.call();
+      return;
+    }
+    if (!_wordsShowing && await PlayerSettings.getReadAlongInReader()) {
+      onReadAlongTap?.call();
+      return;
+    }
+    if (!context.mounted) return;
+    await _followOrTranscribe();
+  }
+
+  static bool _lookingForWords = false;
+
+  /// The words from the book's narrated EPUB when it has one that goes with
+  /// its audio, and a transcript for any other book.
+  Future<void> _followOrTranscribe() async {
+    if (_wordsShowing || episodeId != null || !_wordsOnCard) return _toggleLyrics();
+    if (_lookingForWords) return;
+    _lookingForWords = true;
+    final l = AppLocalizations.of(context)!;
+    final narrated = _narratedEbook;
+    final api = context.read<AuthProvider>().apiService;
+    Future<Map<String, dynamic>?> look() => NarrationService.instance.itemToFollow(api, itemId);
+    try {
+      // A book known to have one starts at once and looks while it does.
+      final known = narrated || hasReadAlongEbook(item) || NarrationService.readAlongBesideAudio(item);
+      final book = known ? null : await look();
+      if (!context.mounted) return;
+      if (known || book != null) {
+        if (!await _loadHere()) return;
+        Future<List<TranscriptLine>?> words() async {
+          final from = book ?? await look() ?? (narrated ? item : null);
+          return from == null ? null : bookWords!(from);
+        }
+
+        if (await LyricsService.instance.followBook(words) || !context.mounted) return;
+        if (narrated) {
+          showOverlayToast(context, l.lyricsNoWords, icon: Icons.auto_stories_rounded);
+          return;
+        }
+      }
+    } finally {
+      _lookingForWords = false;
+    }
+    return _toggleLyrics();
+  }
+
+  /// Has this card's book loaded in the player, paused when it wasn't.
+  Future<bool> _loadHere() async {
+    if (LyricsService.playerKey() == _wordsKey) return true;
+    if (!context.mounted) return false;
+    final api = context.read<AuthProvider>().apiService;
+    if (api == null) return false;
+    final error = await player.playItem(
+      api: api,
+      itemId: itemId,
+      episodeId: episodeId,
+      title: title,
+      author: author ?? '',
+      coverUrl: coverUrl,
+      totalDuration: duration,
+      chapters: chapters,
+      libraryId: item['libraryId'] as String?,
+      loadOnly: true,
+    );
+    if (error == null) return true;
+    if (context.mounted) showOverlayToast(context, error, icon: Icons.error_outline_rounded);
+    return false;
+  }
 
   bool get _readAlongInstead =>
       isEbookEpub && episodeId == null && onReadAlongTap != null;
@@ -2144,6 +2234,7 @@ class CardActionDelegate {
   List<String> get _shownOrder {
     final narrated = _narratedEbook;
     return buttonOrder.where((id) {
+      if (!showChaptersAction && id == 'chapters') return false;
       if (narrated && id == 'findinebook') return false;
       // A TV can't make a transcript, so read along shows only for a book
       // whose EPUB carries its own narration timings.
@@ -2164,8 +2255,9 @@ class CardActionDelegate {
   Future<void> _toggleLyrics() async {
     final l = AppLocalizations.of(context)!;
     if (LyricsService.instance.isOn) {
+      final here = _wordsShowing;
       LyricsService.instance.disable();
-      return;
+      if (here) return;
     }
     if (!await PlayerSettings.getTranscriptionEnabled()) {
       if (context.mounted) {
@@ -2174,8 +2266,7 @@ class CardActionDelegate {
       }
       return;
     }
-    final cardKey = episodeId != null ? '$itemId-$episodeId' : itemId;
-    if (!TranscriptionService.instance.canTranscribeBook(cardKey)) {
+    if (!TranscriptionService.instance.canTranscribeBook(_wordsKey)) {
       if (context.mounted) {
         await promptDownloadForTranscription(context,
             itemId: itemId,
@@ -2214,29 +2305,7 @@ class CardActionDelegate {
     // The transcript is for THIS card's book. When something else (or
     // nothing) is loaded, load it paused with no session - the runway builds
     // while it sits ready, and pressing play is still the user's move.
-    if (LyricsService.playerKey() != cardKey) {
-      if (!context.mounted) return;
-      final api = context.read<AuthProvider>().apiService;
-      if (api == null) return;
-      final error = await player.playItem(
-        api: api,
-        itemId: itemId,
-        episodeId: episodeId,
-        title: title,
-        author: author ?? '',
-        coverUrl: coverUrl,
-        totalDuration: duration,
-        chapters: chapters,
-        libraryId: item['libraryId'] as String?,
-        loadOnly: true,
-      );
-      if (error != null) {
-        if (context.mounted) {
-          showOverlayToast(context, error, icon: Icons.error_outline_rounded);
-        }
-        return;
-      }
-    }
+    if (!await _loadHere()) return;
     await LyricsService.instance.enableForCurrent();
   }
 
@@ -2272,7 +2341,6 @@ class CardActionDelegate {
         .take(showAll ? order.length : count)
         .where((id) => !showAll || id != '_more')
         .where((id) => !showAll || buttonDefById(id) != null)
-        .where((id) => showChaptersAction || id != 'chapters')
         .toList();
     if (!showAll && roundButtons) return [buildRoundActions(accent, tt)];
     if (desktopRow && !showAll && !ids.contains('_more')) ids.add('_more');
@@ -2369,7 +2437,7 @@ class CardActionDelegate {
     final cs = Theme.of(context).colorScheme;
     final ids = _shownOrder
         .take(visibleButtonCount)
-        .where((id) => id == '_more' || ((showChaptersAction || id != 'chapters') && buttonDefById(id) != null))
+        .where((id) => id == '_more' || buttonDefById(id) != null)
         .toList();
     if (desktopRow && !ids.contains('_more')) ids.add('_more');
     if (ids.isEmpty) return const SizedBox.shrink();
@@ -2494,7 +2562,7 @@ class CardActionDelegate {
       // doesn't, so More came out with every corner rounded.
       builder: (slotContext, __) {
         final castActive = ChromecastService().isCasting &&
-            !buttonOrder.take(visibleCount).contains('cast');
+            !_shownOrder.take(visibleCount).contains('cast');
         final iconColor = castActive ? accent : cs.onSurfaceVariant;
         final moreIcon = castActive ? Icons.cast_connected_rounded : Icons.more_horiz_rounded;
         return Pressable(
@@ -2543,17 +2611,13 @@ class CardActionDelegate {
     final l = AppLocalizations.of(context)!;
     switch (id) {
       case 'chapters':
-        final openChapters = onChaptersTap;
-        final button = CardWideButton(
+        return CardWideButton(
           icon: Icons.list_rounded, label: l.chapters,
           accent: accent, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
           onTap: chapters.isEmpty
               ? _showNoChapters
-              : openChapters != null
-                  ? () => openChapters(accent, tt)
-                  : () => showChapters(context, accent, tt),
+              : () => showChapters(context, accent, tt),
         );
-        return chaptersTapGroup == null ? button : TapRegion(groupId: chaptersTapGroup, child: button);
       case 'speed':
         return CardWideButton(
           icon: Icons.speed_rounded, label: l.speed,
@@ -2726,7 +2790,8 @@ class CardActionDelegate {
             icon: Icons.auto_stories_rounded,
             label: l.readAlong,
             accent: accent, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
-            onTap: () => onReadAlongTap?.call(),
+            highlighted: _wordsShowing,
+            onTap: _tapReadAlong,
           );
         }
         // Usable with nothing playing: the handler hot-loads this card's
@@ -2735,8 +2800,8 @@ class CardActionDelegate {
           icon: Icons.subtitles_rounded,
           label: l.lyricsMode,
           accent: accent, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
-          highlighted: LyricsService.instance.isOn,
-          onTap: _toggleLyrics,
+          highlighted: _wordsShowing,
+          onTap: _followOrTranscribe,
         );
       default:
         return const SizedBox.shrink();
@@ -2753,8 +2818,6 @@ class CardActionDelegate {
           onTap: () {
             Navigator.pop(ctx);
             if (chapters.isEmpty) { _showNoChapters(); return; }
-            final openChapters = onChaptersTap;
-            if (openChapters != null) { openChapters(accent, tt); return; }
             showChapters(context, accent, tt);
           },
         );
@@ -2952,7 +3015,7 @@ class CardActionDelegate {
             label: l.readAlong, accent: accent,
             onTap: () {
               Navigator.pop(ctx);
-              onReadAlongTap?.call();
+              _tapReadAlong();
             },
           );
         }
@@ -2961,7 +3024,7 @@ class CardActionDelegate {
           label: l.lyricsMode, accent: accent,
           onTap: () {
             Navigator.pop(ctx);
-            _toggleLyrics();
+            _followOrTranscribe();
           },
         );
       default:
@@ -2969,11 +3032,19 @@ class CardActionDelegate {
     }
   }
 
+  /// Phones share this saved order, so a chapters button left out of the
+  /// edit list here goes back to the place it had.
+  List<String> _withHiddenChapters(List<String> edited) {
+    final at = buttonOrder.indexOf('chapters');
+    if (showChaptersAction || at < 0 || edited.contains('chapters')) return edited;
+    return [...edited]..insert(at.clamp(0, edited.length), 'chapters');
+  }
+
   void showMoreMenu(Color accent, TextTheme tt) {
     final count = visibleButtonCount;
     final overflowIds = _shownOrder
-        .skip(count)
-        .where((id) => id != '_more' && (showChaptersAction || id != 'chapters'))
+        .skip(allInMore ? 0 : count)
+        .where((id) => id != '_more')
         .toList();
     showAdaptiveActionMenu(
       context: context,
@@ -2983,11 +3054,11 @@ class CardActionDelegate {
       isScrollControlled: true,
       builder: (ctx) => MoreMenuSheet(
         overflowIds: overflowIds,
-        allIds: buttonOrder,
+        allIds: showChaptersAction ? buttonOrder : buttonOrder.where((id) => id != 'chapters').toList(),
         visibleCount: count,
         accent: accent,
         buildItem: (id) => buildMoreMenuItem(id, popupAccent(ctx, accent), tt, ctx),
-        onReorder: (order, newCount) => onReorder(order, newCount),
+        onReorder: (order, newCount) => onReorder(_withHiddenChapters(order), newCount),
         readAlongLabel: _readAlongInstead,
         desktopRow: desktopRow,
       ),
@@ -3110,42 +3181,66 @@ class CardActionDelegate {
       openTvBook(context, {...item, 'id': itemId});
       return;
     }
+    // The buttons carry the card's own context, which a search of what is
+    // above it would step right over.
+    final at = context;
+    final card = at is StatefulElement && at.state is AbsorbingCardState
+        ? at.state as AbsorbingCardState
+        : at.findAncestorStateOfType<AbsorbingCardState>();
+    if (card != null && card.turnToDetails()) return;
     if (episodeId != null || isPodcastEpisode) {
-      final episode = await _resolveEpisode();
-      if (context.mounted) EpisodeDetailSheet.show(context, item, episode);
+      final (show, episode) = await _resolveEpisode();
+      if (context.mounted) EpisodeDetailSheet.show(context, show, episode);
     } else {
       showBookDetailSheet(context, itemId);
     }
   }
 
-  Future<Map<String, dynamic>> _resolveEpisode() async {
+  /// The show and episode the details pop-up opens on, the server's full
+  /// copies when the card only has a thin one.
+  Future<(Map<String, dynamic>, Map<String, dynamic>)> _resolveEpisode() async {
     final epId = episodeId ?? player.currentEpisodeId;
     final episodes = _media['episodes'] as List<dynamic>? ?? [];
     for (final ep in episodes) {
-      if (ep is Map<String, dynamic> && ep['id'] == epId) return ep;
+      if (ep is Map<String, dynamic> &&
+          ep['id'] == epId &&
+          '${ep['description'] ?? ''}'.trim().isNotEmpty) {
+        return (item, ep);
+      }
     }
+    // A card's own copy of the episode is often thin (one built from a
+    // download keeps only the title and length), so without a description
+    // the server's full episode is worth the wait.
     final cachedEpisode = recentEpisode;
     if (cachedEpisode != null &&
-        (epId == null || cachedEpisode['id'] == epId)) {
-      return cachedEpisode;
+        (epId == null || cachedEpisode['id'] == epId) &&
+        '${cachedEpisode['description'] ?? ''}'.trim().isNotEmpty) {
+      return (item, cachedEpisode);
     }
     final api = context.read<AuthProvider>().apiService;
     if (api != null) {
-      final fullItem = await api.getLibraryItem(itemId);
-      if (fullItem != null) {
-        final media = fullItem['media'] as Map<String, dynamic>? ?? {};
-        final eps = media['episodes'] as List<dynamic>? ?? [];
-        for (final ep in eps) {
-          if (ep is Map<String, dynamic> && ep['id'] == epId) return ep;
+      try {
+        final fullItem = await api.getLibraryItem(itemId);
+        if (fullItem != null) {
+          final media = fullItem['media'] as Map<String, dynamic>? ?? {};
+          final eps = media['episodes'] as List<dynamic>? ?? [];
+          for (final ep in eps) {
+            if (ep is Map<String, dynamic> && ep['id'] == epId) {
+              return ({...item, ...fullItem}, ep);
+            }
+          }
         }
-      }
+      } catch (_) {}
     }
-    if (cachedEpisode != null) return cachedEpisode;
-    return {
+    for (final ep in episodes) {
+      if (ep is Map<String, dynamic> && ep['id'] == epId) return (item, ep);
+    }
+    if (cachedEpisode != null) return (item, cachedEpisode);
+    return (item, <String, dynamic>{
       'id': epId,
       'title': player.currentEpisodeTitle,
       'duration': player.totalDuration,
-    };
+    });
   }
 }
 
@@ -3322,11 +3417,11 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).bottomSheetTheme.backgroundColor,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: sheetCorners(context),
         border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.2), width: 1)),
       ),
       child: Column(children: [
-        Padding(
+        SheetHandle(child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Container(
             width: 40, height: 4,
@@ -3335,8 +3430,8 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-        ),
-        Padding(
+        )),
+        SheetHeader(child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
             const SizedBox(width: 48),
@@ -3368,7 +3463,7 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
                   : null,
             ),
           ]),
-        ),
+        )),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TabBar(
@@ -3507,9 +3602,9 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
             below: link(older),
             onTap: widget.isActive
                 ? () {
-                    widget.player.seekTo(
-                      Duration(seconds: event.positionSeconds.round()),
-                    );
+                    JumpUndo.around(() => widget.player.seekTo(
+                          Duration(seconds: event.positionSeconds.round()),
+                        ));
                     Navigator.pop(futureContext);
                     showOverlayToast(
                       widget.parentCtx,

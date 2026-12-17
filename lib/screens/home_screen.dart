@@ -1,5 +1,6 @@
 import '../utils/app_platform.dart';
 import '../utils/desktop_workspace.dart';
+import '../utils/phone_sideways.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -29,6 +30,7 @@ import '../widgets/absorb_page_header.dart';
 import '../widgets/library_picker_sheet.dart';
 import '../widgets/shimmer.dart';
 import '../widgets/book_detail_sheet.dart';
+import '../widgets/book_details_card.dart';
 import '../widgets/card_buttons.dart';
 import '../widgets/episode_list_sheet.dart';
 import '../main.dart' show flatNotifier;
@@ -397,6 +399,12 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
 
   /// A heading that opens the whole shelf, over a row of big cover cards.
   /// Reading cards open the reader instead of playing.
+  /// On a phone on its side the rows run on under the camera and the tabs,
+  /// and start and end clear of them.
+  EdgeInsets _clear(BuildContext context) => PhoneSideways.of(context)
+      ? MediaQuery.paddingOf(context).copyWith(top: 0, bottom: 0)
+      : EdgeInsets.zero;
+
   List<Widget> _heroShelf({
     required LibraryProvider lib,
     required String title,
@@ -409,6 +417,7 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
+    final clear = _clear(context);
     return <Widget>[
       SliverToBoxAdapter(
         child: GestureDetector(
@@ -421,7 +430,7 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
           ),
           behavior: HitTestBehavior.opaque,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+            padding: EdgeInsets.fromLTRB(20 + clear.left, 24, 20 + clear.right, 0),
             child: Row(
               children: [
                 Icon(icon, size: 16, color: cs.onSurfaceVariant),
@@ -445,9 +454,12 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
       ),
       if (!reading && !_cardsOpenDetails)
         SliverToBoxAdapter(
-          child: FeatureHint(
-            prefKey: 'hint_continue_listening_gestures',
-            message: l.homeTapCardToResume,
+          child: Padding(
+            padding: clear,
+            child: FeatureHint(
+              prefKey: 'hint_continue_listening_gestures',
+              message: l.homeTapCardToResume,
+            ),
           ),
         ),
       SliverToBoxAdapter(
@@ -459,7 +471,7 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
             height: _rectangleCovers ? 320 : 250,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: EdgeInsets.only(left: 20 + clear.left, right: 20 + clear.right),
               physics: const BouncingScrollPhysics(),
               itemCount: items.length,
               separatorBuilder: (_, __) => const SizedBox(width: 10),
@@ -619,6 +631,8 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
               ),
             ),
           SafeArea(
+          left: !PhoneSideways.of(context),
+          right: !PhoneSideways.of(context),
           // The list runs on underneath the floating pill, as on the library
           // and stats pages: a SafeArea that consumed the extendBody padding
           // would lift the whole page by the pill's height and leave a band
@@ -640,6 +654,8 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
                 SliverToBoxAdapter(
                   child: AbsorbPageHeader(
                     title: l.homeTitle,
+                    padding: EdgeInsets.fromLTRB(
+                        20 + _clear(context).left, 12, 20 + _clear(context).right, 0),
                     trailing: OfflineStatusIcon(
                       onTapWhenOnline: () {
                         lib.setManualOffline(true);
@@ -743,14 +759,18 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
                 // (Continue Listening is now rendered in the generic sections loop below)
 
                 // ── Loading shimmer ──
-                if (lib.isLoading) ...[
-                  const SliverToBoxAdapter(child: SizedBox(height: 16)),
-                  const SliverToBoxAdapter(child: ShimmerHeroCard()),
-                  const SliverToBoxAdapter(child: SizedBox(height: 20)),
-                  const SliverToBoxAdapter(child: ShimmerBookRow()),
-                  const SliverToBoxAdapter(child: SizedBox(height: 8)),
-                  const SliverToBoxAdapter(child: ShimmerBookRow()),
-                ],
+                if (lib.isLoading)
+                  SliverPadding(
+                    padding: _clear(context),
+                    sliver: SliverList.list(children: const [
+                      SizedBox(height: 16),
+                      ShimmerHeroCard(),
+                      SizedBox(height: 20),
+                      ShimmerBookRow(),
+                      SizedBox(height: 8),
+                      ShimmerBookRow(),
+                    ]),
+                  ),
 
                 // ── Error ──
                 if (!lib.isLoading &&
@@ -1248,7 +1268,11 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
                     borderRadius: BorderRadius.circular(10),
                     child: AspectRatio(
                       aspectRatio: widget.rectangleCovers ? 2 / 3 : 1,
-                      child: Stack(children: [
+                      child: CoverOrigin(
+                        item: item,
+                        radius: 10,
+                        cover: _buildCoverImage(coverUrl, cs, lib.mediaHeaders),
+                        child: Stack(children: [
                   Positioned.fill(
                     child: _buildCoverImage(coverUrl, cs, lib.mediaHeaders),
                   ),
@@ -1295,6 +1319,7 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
                       ),
                     ),
                       ]),
+                      ),
                     ),
                   ),
                 ),

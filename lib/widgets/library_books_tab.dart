@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'expressive.dart';
 import '../l10n/app_localizations.dart';
 import '../screens/library_screen.dart';
+import '../utils/desktop_workspace.dart';
 import 'books_sheet_shared.dart';
 import 'library_grid_tiles.dart';
+import 'library_list_row.dart';
 
 class LibraryBooksTab extends StatelessWidget {
   final List<Map<String, dynamic>> items;
@@ -18,12 +21,11 @@ class LibraryBooksTab extends StatelessWidget {
   final bool isPodcastLibrary;
   final bool rectangleCovers;
   final bool showSubtitles;
-
-  /// When true the books tab renders rows of cover-left/text-right list tiles
-  /// instead of the cover grid.
-  final bool listView;
-
   final double coverAspectRatio;
+  final double desktopMaxCrossAxisExtent;
+  final bool selectionMode;
+  final Set<String> selectedItemIds;
+  final void Function(Map<String, dynamic> item, int index)? onSelectionToggle;
   final Future<void> Function() onRefresh;
   final VoidCallback onClearFilter;
 
@@ -47,12 +49,13 @@ class LibraryBooksTab extends StatelessWidget {
   /// IndexedStack each one needs its own controller so scroll positions don't
   /// collide on the PrimaryScrollController.
   final ScrollController? scrollController;
-  final bool selectionMode;
-  final Set<String> selectedItemIds;
-  final void Function(Map<String, dynamic> item, int index)? onSelectionToggle;
+
+  /// Rows in place of cover tiles.
+  final bool listView;
 
   const LibraryBooksTab({
     super.key,
+    this.listView = false,
     required this.items,
     required this.isLoadingPage,
     required this.hasMore,
@@ -63,16 +66,16 @@ class LibraryBooksTab extends StatelessWidget {
     this.isPodcastLibrary = false,
     required this.rectangleCovers,
     required this.showSubtitles,
-    this.listView = false,
     required this.coverAspectRatio,
+    this.desktopMaxCrossAxisExtent = kDesktopLibraryTileMaxExtent,
+    this.selectionMode = false,
+    this.selectedItemIds = const {},
+    this.onSelectionToggle,
     required this.onRefresh,
     required this.onClearFilter,
     required this.onLoadMore,
     this.headerSliver,
     this.scrollController,
-    this.selectionMode = false,
-    this.selectedItemIds = const {},
-    this.onSelectionToggle,
   });
 
   @override
@@ -92,7 +95,7 @@ class LibraryBooksTab extends StatelessWidget {
           ...headers,
           const SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(child: AdaptiveSpinner()),
           ),
         ],
       );
@@ -127,37 +130,41 @@ class LibraryBooksTab extends StatelessWidget {
       final filterMsg = isPodcastLibrary && filter != LibraryFilter.none
           ? l.libraryNoItemsMatchingFilter
           : switch (filter) {
-        LibraryFilter.notFinished => l.libraryNoUnfinishedBooks,
-        LibraryFilter.inProgress => l.libraryNoBooksInProgress,
-        LibraryFilter.finished => l.libraryNoFinishedBooks,
-        LibraryFilter.notStarted => l.libraryAllBooksStarted,
-        LibraryFilter.downloaded => l.libraryNoDownloadedBooks,
-        LibraryFilter.subscribed => l.libraryNoItemsMatchingFilter,
-        LibraryFilter.following => l.libraryNoFollowingBooks,
-        LibraryFilter.inASeries => l.libraryNoSeriesFound,
-        LibraryFilter.hasEbook => l.libraryNoBooksWithEbooks,
-        LibraryFilter.noEbook ||
-        LibraryFilter.hasSupplementaryEbook ||
-        LibraryFilter.noSupplementaryEbook ||
-        LibraryFilter.series ||
-        LibraryFilter.author ||
-        LibraryFilter.narrator ||
-        LibraryFilter.language ||
-        LibraryFilter.publisher ||
-        LibraryFilter.publishedDecade ||
-        LibraryFilter.noTracks ||
-        LibraryFilter.singleTrack ||
-        LibraryFilter.multipleTracks ||
-        LibraryFilter.abridged ||
-        LibraryFilter.issues ||
-        LibraryFilter.feedOpen ||
-        LibraryFilter.explicit ||
-        LibraryFilter.readStatus => l.libraryNoItemsMatchingFilter,
-        LibraryFilter.missingMetadata => l.libraryNoBooksMissingMetadata,
-        LibraryFilter.genre => l.libraryNoBooksInGenre(genreFilter ?? l.genre.toLowerCase()),
-        LibraryFilter.tag => l.libraryNoBooksWithTag(tagFilter ?? l.tag.toLowerCase()),
-        LibraryFilter.none => l.libraryNoBooks,
-      };
+              LibraryFilter.notFinished => l.libraryNoUnfinishedBooks,
+              LibraryFilter.inProgress => l.libraryNoBooksInProgress,
+              LibraryFilter.finished => l.libraryNoFinishedBooks,
+              LibraryFilter.notStarted => l.libraryAllBooksStarted,
+              LibraryFilter.downloaded => l.libraryNoDownloadedBooks,
+              LibraryFilter.subscribed => l.libraryNoItemsMatchingFilter,
+              LibraryFilter.following => l.libraryNoFollowingBooks,
+              LibraryFilter.inASeries => l.libraryNoSeriesFound,
+              LibraryFilter.hasEbook => l.libraryNoBooksWithEbooks,
+              LibraryFilter.noEbook ||
+              LibraryFilter.hasSupplementaryEbook ||
+              LibraryFilter.noSupplementaryEbook ||
+              LibraryFilter.series ||
+              LibraryFilter.author ||
+              LibraryFilter.narrator ||
+              LibraryFilter.language ||
+              LibraryFilter.publisher ||
+              LibraryFilter.publishedDecade ||
+              LibraryFilter.noTracks ||
+              LibraryFilter.singleTrack ||
+              LibraryFilter.multipleTracks ||
+              LibraryFilter.abridged ||
+              LibraryFilter.issues ||
+              LibraryFilter.feedOpen ||
+              LibraryFilter.explicit ||
+              LibraryFilter.readStatus => l.libraryNoItemsMatchingFilter,
+              LibraryFilter.missingMetadata => l.libraryNoBooksMissingMetadata,
+              LibraryFilter.genre => l.libraryNoBooksInGenre(
+                genreFilter ?? l.genre.toLowerCase(),
+              ),
+              LibraryFilter.tag => l.libraryNoBooksWithTag(
+                tagFilter ?? l.tag.toLowerCase(),
+              ),
+              LibraryFilter.none => l.libraryNoBooks,
+            };
       body = CustomScrollView(
         controller: scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -169,17 +176,24 @@ class LibraryBooksTab extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.library_books_outlined,
-                      size: 56, color: cs.onSurfaceVariant.withValues(alpha: 0.3)),
+                  Icon(
+                    Icons.library_books_outlined,
+                    size: 56,
+                    color: cs.onSurfaceVariant.withValues(alpha: 0.3),
+                  ),
                   const SizedBox(height: 12),
-                  Text(filterMsg,
-                      style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant)),
+                  Text(
+                    filterMsg,
+                    style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+                  ),
                   if (filter != LibraryFilter.none) ...[
                     const SizedBox(height: 8),
                     GestureDetector(
                       onTap: onClearFilter,
-                      child: Text(l.libraryClearFilter,
-                          style: tt.bodySmall?.copyWith(color: cs.primary)),
+                      child: Text(
+                        l.libraryClearFilter,
+                        style: tt.bodySmall?.copyWith(color: cs.primary),
+                      ),
                     ),
                   ],
                 ],
@@ -199,7 +213,7 @@ class LibraryBooksTab extends StatelessWidget {
       // the loader cell itself gets built on a tall viewport a page can't
       // fill - so this covers both the scroll case and the iPad fill case.
       final cols = responsiveGridCount(context);
-      final loadAheadAt = items.length - cols * _loadAheadRows;
+      final loadAheadAt = items.length - (listView ? 24 : cols * _loadAheadRows);
       // Not while a sheet is open on top: on a slow server every grid page
       // is seconds of work, queued ahead of whatever the sheet is asking for.
       final route = ModalRoute.of(context);
@@ -212,131 +226,98 @@ class LibraryBooksTab extends StatelessWidget {
         });
       }
 
-      Widget? content;
-      if (listView) {
-        content = SliverPadding(
-          padding:
-              EdgeInsets.fromLTRB(16, 8, 16, libraryGridBottomPadding(context)),
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate((context, index) {
-              maybeLoadAhead(index);
-              if (index >= items.length) {
-                if (loadFailed) {
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(l.failedToLoad,
-                            textAlign: TextAlign.center,
-                            style: tt.bodySmall
-                                ?.copyWith(color: cs.onSurfaceVariant)),
-                        TextButton(
-                            onPressed: onLoadMore, child: Text(l.retry)),
-                      ],
-                    ),
-                  );
-                }
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Center(
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                );
-              }
-              final item = items[index];
-              final itemId = item['id'] as String?;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: LibraryBookListTile(
-                  item: item,
-                  isSeries: item.containsKey('collapsedSeries'),
-                  coverAspectRatio: coverAspectRatio,
-                  selectionMode: selectionMode,
-                  selected: itemId != null && selectedItemIds.contains(itemId),
-                  onSelectionToggle: itemId == null || onSelectionToggle == null
-                      ? null
-                      : () => onSelectionToggle!(item, index),
-                ),
-              );
-            }, childCount: items.length + (hasMore ? 1 : 0)),
-          ),
-        );
-      } else {
-        content = SliverPadding(
-          padding:
-              EdgeInsets.fromLTRB(16, 8, 16, libraryGridBottomPadding(context)),
-          sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              childAspectRatio: rectangleCovers ? 0.48 : 0.68,
-              // Subtitles add a line under every title, and how much room
-              // that needs depends on the cover size, so size the cell from
-              // the tile itself rather than from a second fixed ratio.
-              mainAxisExtent: showSubtitles
-                  ? coverGridTileWidth(context) / (rectangleCovers ? 0.48 : 0.68)
-                      + coverGridSubtitleHeight(context)
-                  : null,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-            ),
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                maybeLoadAhead(index);
-                if (index >= items.length) {
-                  if (loadFailed) {
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(l.failedToLoad,
-                              textAlign: TextAlign.center,
-                              style: tt.bodySmall
-                                  ?.copyWith(color: cs.onSurfaceVariant)),
-                          TextButton(
-                              onPressed: onLoadMore, child: Text(l.retry)),
-                        ],
+      Widget tile(BuildContext context, int index) {
+                  maybeLoadAhead(index);
+                  if (index >= items.length) {
+                    if (loadFailed) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(l.failedToLoad,
+                                textAlign: TextAlign.center,
+                                style: tt.bodySmall
+                                    ?.copyWith(color: cs.onSurfaceVariant)),
+                            TextButton(
+                                onPressed: onLoadMore, child: Text(l.retry)),
+                          ],
+                        ),
+                      );
+                    }
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(16),
+                        child: AdaptiveSpinner(strokeWidth: 2),
                       ),
                     );
                   }
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(16),
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
+                  final item = items[index];
+                  if (item.containsKey('collapsedSeries')) {
+                    return GridSeriesTile(item: item, coverAspectRatio: coverAspectRatio, row: listView);
+                  }
+                  final itemId = item['id'] as String?;
+                  return GridBookTile(
+                    row: listView,
+                    item: item,
+                    coverAspectRatio: coverAspectRatio,
+                    showSubtitle: showSubtitles,
+                    selectionMode: selectionMode,
+                    selected: itemId != null && selectedItemIds.contains(itemId),
+                    onSelectionToggle: itemId == null || onSelectionToggle == null
+                        ? null
+                        : () => onSelectionToggle!(item, index),
                   );
                 }
-                final item = items[index];
-                if (item.containsKey('collapsedSeries')) {
-                  return GridSeriesTile(item: item, coverAspectRatio: coverAspectRatio);
-                }
-                final itemId = item['id'] as String?;
-                return GridBookTile(
-                  item: item,
-                  coverAspectRatio: coverAspectRatio,
-                  showSubtitle: showSubtitles,
-                  selectionMode: selectionMode,
-                  selected: itemId != null && selectedItemIds.contains(itemId),
-                  onSelectionToggle: itemId == null || onSelectionToggle == null
-                      ? null
-                      : () => onSelectionToggle!(item, index),
-                );
-              },
-              childCount: items.length + (hasMore ? 1 : 0),
-            ),
-          ),
-        );
-      }
 
+      final tileCount = items.length + (hasMore ? 1 : 0);
       body = CustomScrollView(
         controller: scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           ...headers,
-          content,
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              libraryGridBottomPadding(context),
+            ),
+            sliver: listView
+                ? LibraryListSliver(count: tileCount, itemBuilder: tile)
+                : SliverGrid(
+              gridDelegate: isDesktopWorkspace(context)
+                  ? CoverTileGridDelegate(
+                      maxCrossAxisExtent: desktopMaxCrossAxisExtent,
+                      coverAspectRatio: coverAspectRatio,
+                      labelHeight:
+                          coverTileLabelHeight(context, subtitle: showSubtitles),
+                    )
+                  : libraryGridDelegate(
+                      context,
+                      childAspectRatio: rectangleCovers ? 0.48 : 0.68,
+                      desktopMaxCrossAxisExtent: desktopMaxCrossAxisExtent,
+                      crossAxisCount: cols,
+                      // Subtitles add a line under every title, and how much
+                      // room that needs depends on the cover size, so size
+                      // the cell from the tile itself rather than from a
+                      // second fixed ratio.
+                      mainAxisExtent: showSubtitles
+                          ? coverGridTileWidth(context) /
+                                  (rectangleCovers ? 0.48 : 0.68) +
+                              coverGridSubtitleHeight(context)
+                          : null,
+                    ),
+              delegate: SliverChildBuilderDelegate(tile, childCount: tileCount),
+            ),
+          ),
         ],
       );
     }
 
-    return RefreshIndicator(onRefresh: onRefresh, child: body);
+      // Paging is index-driven (maybeLoadAhead above); only the pull to
+      // refresh differs, and the desktop workspace has a refresh chip instead.
+      return isDesktopWorkspace(context)
+          ? body
+          : RefreshIndicator(onRefresh: onRefresh, child: body);
   }
 }

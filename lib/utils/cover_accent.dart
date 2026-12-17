@@ -7,6 +7,7 @@ import 'package:palette_generator/palette_generator.dart';
 
 import '../main.dart' show trueCoverColorsNotifier;
 import '../services/scoped_prefs.dart';
+import 'tonal_scheme.dart' show readableColor;
 
 /// A book's colors from its cover color: softened, or kept close to the
 /// cover when True cover colors is on.
@@ -24,15 +25,40 @@ ColorScheme trueCoverScheme(Color seed, ColorScheme soft) {
     brightness: soft.brightness,
     dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
   );
-  return vividInDark(
-    soft.copyWith(
-      primary: faithful.primary,
-      onPrimary: faithful.onPrimary,
-      primaryContainer: faithful.primaryContainer,
-      onPrimaryContainer: faithful.onPrimaryContainer,
-      surfaceTint: faithful.surfaceTint,
+  return _readableContainer(
+    vividInDark(
+      soft.copyWith(
+        primary: faithful.primary,
+        onPrimary: faithful.onPrimary,
+        surfaceTint: faithful.surfaceTint,
+      ),
+      seed,
     ),
     seed,
+  );
+}
+
+/// The faithful style fills with the cover's own color and writes on it in
+/// near black or near white, whichever fits that one fill. The app draws the
+/// accent and plain text on these fills too, and their ink on plain pages, so
+/// the fill stays deep in dark mode and pale in light.
+ColorScheme _readableContainer(ColorScheme cs, Color seed) {
+  final dark = cs.brightness == Brightness.dark;
+  final hsl = HSLColor.fromColor(seed);
+  final shade = hsl.withSaturation(hsl.saturation.clamp(0.0, dark ? 0.6 : 0.8)).withLightness(dark ? 0.26 : 0.86);
+  final fill = readableColor(
+    readableColor(shade.toColor(), cs.primary, lighten: !dark, least: 3),
+    cs.onSurface,
+    lighten: !dark,
+  );
+  return cs.copyWith(
+    primaryContainer: fill,
+    onPrimaryContainer: readableColor(
+      hsl.withSaturation(hsl.saturation.clamp(0.0, 0.7)).withLightness(dark ? 0.9 : 0.15).toColor(),
+      fill,
+      lighten: dark,
+      least: 7,
+    ),
   );
 }
 
@@ -51,13 +77,16 @@ ColorScheme vividInDark(ColorScheme scheme, Color seed) {
   if (scheme.brightness != Brightness.dark) return scheme;
   final hsl = HSLColor.fromColor(seed);
   if (hsl.saturation < 0.15) return scheme;
-  final primary = hsl
-      .withLightness(hsl.lightness.clamp(0.6, 0.72))
-      .withSaturation(hsl.saturation.clamp(0.45, 0.7))
-      .toColor();
+  // Blues and purples are far darker to the eye than other colors this light.
+  final primary = readableColor(
+    hsl.withLightness(hsl.lightness.clamp(0.6, 0.72)).withSaturation(hsl.saturation.clamp(0.45, 0.7)).toColor(),
+    scheme.surfaceContainerHighest,
+    lighten: true,
+    least: 3,
+  );
   return scheme.copyWith(
     primary: primary,
-    onPrimary: primary.computeLuminance() > 0.35 ? Colors.black : Colors.white,
+    onPrimary: primary.computeLuminance() > 0.3 ? Colors.black : Colors.white,
     surfaceTint: primary,
   );
 }
@@ -97,14 +126,26 @@ class CoverAccents {
     return found;
   }
 
-  /// The same cover asked for at another size, or through another proxy
-  /// prefix, is the same cover.
+  /// The same cover asked for at another size, with another sign-in token, or
+  /// through another proxy prefix, is the same cover. The app color and the
+  /// cards once kept apart picks for one cover, so a cover with two strong
+  /// colors could tint the app in one and the card in the other.
   static String _keyOf(String url) {
     var key = url;
     final api = key.indexOf('/api/');
     if (api > 0) key = key.substring(api);
-    return key.replaceAll(RegExp(r'[?&]width=\d+'), '');
+    final at = key.indexOf('?');
+    if (at < 0) return key;
+    final kept = key
+        .substring(at + 1)
+        .split('&')
+        .where((p) => p.isNotEmpty && !p.startsWith('width=') && !p.startsWith('token='))
+        .join('&');
+    return kept.isEmpty ? key.substring(0, at) : '${key.substring(0, at)}?$kept';
   }
+
+  @visibleForTesting
+  static String keyOf(String url) => _keyOf(url);
 
   static Future<Map<String, int>> _loadSaved() async {
     final have = _saved;

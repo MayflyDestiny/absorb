@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'adaptive_modal.dart';
+import 'expressive.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../services/player_settings.dart';
@@ -42,6 +44,7 @@ class PlaylistDetailSheet extends StatefulWidget {
     showStackableSheet(
       context: context,
       useSafeArea: true,
+      card: true,
       showHandle: true,
       maxChildSize: 0.95,
       builder: (context, scrollController) => PlaylistDetailSheet(
@@ -400,7 +403,7 @@ class _PlaylistDetailSheetState extends State<PlaylistDetailSheet> {
 
     return Column(children: [
       const SizedBox(height: 4),
-      Padding(
+      SheetHeader(above: 4, child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Row(children: [
           if (_editing) ...[
@@ -452,7 +455,7 @@ class _PlaylistDetailSheetState extends State<PlaylistDetailSheet> {
               tooltip: l.edit),
           ],
         ]),
-      ),
+      )),
       const SizedBox(height: 12),
       Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.3),
         indent: 20, endIndent: 20),

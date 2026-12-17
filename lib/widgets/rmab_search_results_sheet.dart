@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'adaptive_modal.dart';
+import 'expressive.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:cached_network_image_platform_interface/cached_network_image_platform_interface.dart'
@@ -168,14 +170,13 @@ class _RmabSearchSheetContentState extends State<_RmabSearchSheetContent> {
     final l = AppLocalizations.of(context)!;
 
     return ClipRRect(
-      borderRadius:
-          const BorderRadius.vertical(top: Radius.circular(24)),
+      borderRadius: sheetCorners(context),
       child: Container(
         color: cs.surface,
         child: Column(
           children: [
             // ── Header row ────────────────────────────
-            Padding(
+            SheetHeader(child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
               child: Row(
                 children: [
@@ -189,14 +190,15 @@ class _RmabSearchSheetContentState extends State<_RmabSearchSheetContent> {
                           ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).pop(),
-                    tooltip: l.cancel,
-                  ),
+                  if (!ModalSurface.hasCloseButton(context))
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.of(context).pop(),
+                      tooltip: l.cancel,
+                    ),
                 ],
               ),
-            ),
+            )),
 
             // ── Search field ──────────────────────────
             Padding(

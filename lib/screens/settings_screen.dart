@@ -66,6 +66,7 @@ import '../services/app_icon_service.dart';
 import '../services/settings_sync_service.dart';
 import '../screens/change_password_screen.dart';
 import '../screens/auth_sessions_screen.dart';
+import '../screens/read_along_settings_screen.dart';
 import '../screens/transcription_settings_screen.dart';
 import '../main.dart' show applyThemeMode, applyTrustAllCerts, applyFlatBackground, applyTonalBackground, applyTonalStrength, applyColorSource, applyManualSeed, applyGradientIntensity, applyUseColorEverywhere, applyTrueCoverColors, applyEinkModeTheme, applyOrientationLock, localeNotifier, flatNotifier, snappyTransitionsNotifier;
 import '../services/wording.dart';
@@ -323,6 +324,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _autoDownloadOnStream = false;
   int _rollingDownloadCount = 3;
   bool _rollingDownloadDeleteFinished = false;
+  bool _deleteFinishedElsewhere = false;
   CardScrubberMode _cardScrubberMode = CardScrubberMode.chapter;
   bool _notifChapterProgress = true;
   bool _notifSpeedBookmark = false;
@@ -335,6 +337,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _carBookSortReverse = false;
   String _carPodcastSort = 'title';
   bool _carEpisodesOldestFirst = false;
+  bool _carGroupContinue = false;
   String _siriStatus = 'notDetermined';
   bool _lockSeekBar = false;
   bool _mp3IndexSeeking = false;
@@ -689,6 +692,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     _localServerController = TextEditingController();
     _loadSettings();
+    PlayerSettings.getDeleteFinishedElsewhere().then((on) {
+      if (mounted) setState(() => _deleteFinishedElsewhere = on);
+    });
     _loadBookRequests();
     _loadAdminIssueCount();
     _refreshSyncStatus();
@@ -1749,6 +1755,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final carBookSortReverse = await PlayerSettings.getCarBookSortReverse();
     final carPodcastSort = await PlayerSettings.getCarPodcastSort();
     final carEpisodesOldestFirst = await PlayerSettings.getCarEpisodesOldestFirst();
+    final carGroupContinue = await PlayerSettings.getCarGroupContinue();
     unawaited(JsonFileCache.usageBytes().then((b) {
       if (mounted) setState(() => _jsonCacheBytes = b);
     }));
@@ -1816,6 +1823,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _carBookSortReverse = carBookSortReverse;
         _carPodcastSort = carPodcastSort;
         _carEpisodesOldestFirst = carEpisodesOldestFirst;
+        _carGroupContinue = carGroupContinue;
         _lockSeekBar = lockSeek;
         _speedAdjustedTime = speedAdj;
         _forwardSkip = fwd;
@@ -3163,7 +3171,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       case 'en': return 'English';
       case 'de': return 'Deutsch';
       case 'fr': return 'Français';
+      case 'ja': return '日本語';
       case 'pl': return 'Polski';
+      case 'ru': return 'Русский';
       case 'zh': return '中文';
       default: return l.languageSystemDefault;
     }
@@ -3173,7 +3183,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
-    const codes = ['', 'en', 'de', 'fr', 'pl', 'zh'];
+    const codes = ['', 'en', 'de', 'fr', 'ja', 'pl', 'ru', 'zh'];
 
     final picked = await showAppSheet<String>(
       context: context,
@@ -3564,19 +3574,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.auto_awesome_rounded, color: cs.onPrimaryContainer, size: 22),
-                          const SizedBox(width: 12),
+                          SizedBox(
+                            width: 40,
+                            child: Icon(Icons.auto_awesome_rounded, color: cs.onSurface, size: 22),
+                          ),
+                          const SizedBox(width: 14),
                           Expanded(child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(l.tipsAndHiddenFeatures, style: tt.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w600, color: cs.onPrimaryContainer)),
+                                fontWeight: FontWeight.w600, color: cs.onSurface)),
                               const SizedBox(height: 2),
                               Text(l.tipsSubtitle, style: tt.bodySmall?.copyWith(
-                                color: cs.onPrimaryContainer.withValues(alpha: 0.7))),
+                                color: cs.onSurfaceVariant)),
                             ],
                           )),
-                          Icon(Icons.chevron_right_rounded, color: cs.onPrimaryContainer.withValues(alpha: 0.5)),
+                          Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant.withValues(alpha: 0.7)),
                         ],
                       ),
                     ),
@@ -3726,6 +3739,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   updateTooltip: _serverUpdate == null
                                       ? ''
                                       : l.serverUpdateAvailable(_serverUpdate!.latestVersion),
+                                  releaseUrl: _serverUpdate?.releaseUrl,
                                 ),
                                 const SizedBox(width: 10),
                               ],
@@ -3768,6 +3782,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   issueCount: 0,
                                   updateVersion: _serverUpdate!.latestVersion,
                                   updateTooltip: l.serverUpdateAvailable(_serverUpdate!.latestVersion),
+                                  releaseUrl: _serverUpdate!.releaseUrl,
                                 ),
                                 const SizedBox(width: 10),
                               ],
@@ -5687,6 +5702,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               PlayerSettings.setKeepScreenOnInCarMode(v);
             } : null,
           ),
+          SettingsSwitchTile(
+            title: l.carGroupContinue,
+            subtitle: l.carGroupContinueSubtitle,
+            value: _carGroupContinue,
+            onChanged: _loaded ? (v) {
+              setState(() => _carGroupContinue = v);
+              PlayerSettings.setCarGroupContinue(v)
+                  .then((_) => AndroidAutoService.browseOrderChanged());
+            } : null,
+          ),
         ],
       ),
       SettingsGroup(
@@ -6289,6 +6314,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   .then((_) => HomeWidgetService().republishToWatch());
             } : null,
           ),
+          if (_rollingDownloadDeleteFinished)
+            SettingsSwitchTile(
+              title: l.deleteFinishedElsewhere,
+              subtitle: l.deleteFinishedElsewhereSubtitle,
+              value: _deleteFinishedElsewhere,
+              onChanged: _loaded ? (v) {
+                setState(() => _deleteFinishedElsewhere = v);
+                PlayerSettings.setDeleteFinishedElsewhere(v);
+                if (v) unawaited(context.read<LibraryProvider>().refreshProgressOnly());
+              } : null,
+            ),
         ],
       ),
       SettingsGroup(
@@ -7098,6 +7134,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : l.adminRmabAskAdmin,
             trailing: Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
             onTap: _openRmabSheetFromSettings,
+          ),
+          SettingsTile(
+            icon: Icons.auto_stories_rounded,
+            title: l.readAlong,
+            subtitle: l.readAlongSettingsSubtitle,
+            trailing: Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => const ReadAlongSettingsScreen())),
           ),
           // Transcription runs on-device; the web build only has a stub.
           if (!AppPlatform.isWeb) ...[
