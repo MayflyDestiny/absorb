@@ -14,7 +14,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../build_info.dart';
 import 'audio_player_service.dart';
 import 'inflight_temp_writes.dart';
-import 'player_settings.dart';
 import 'update_policy.dart';
 import '../utils/app_platform.dart';
 
@@ -99,6 +98,8 @@ class UpdateCheckerService {
 
   static bool _updatesFromGitHub() {
     if (kIsWeb) return false;
+    // A dev build holds work that no release has yet.
+    if (const bool.fromEnvironment('DEV_BUILD')) return false;
     if (AppPlatform.isAndroid) return const bool.fromEnvironment('GITHUB_BUILD');
     if (!AppPlatform.isWindows) return false;
     try {

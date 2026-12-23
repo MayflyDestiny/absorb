@@ -852,10 +852,57 @@ class AppLocalizationsZh extends AppLocalizations {
   String get miniPlayer => '迷你播放器';
 
   @override
+  String get fullScreenWindow => '全屏';
+
+  @override
+  String get fullScreenLeave => '退出全屏';
+
+  @override
   String get miniPlayerBack => '返回 Absorb';
 
   @override
   String get desktopAbsorbingQueueHint => '在书籍或单集上使用「添加到收听中」即可加入这里，按此顺序播放。';
+
+  @override
+  String get desktopUnknownAuthor => '未知作者';
+
+  @override
+  String get desktopMute => '静音';
+
+  @override
+  String get desktopUnmute => '取消静音';
+
+  @override
+  String desktopVolumePercent(int percent) {
+    return '音量 $percent%';
+  }
+
+  @override
+  String get desktopReplaceCovers => '替换封面';
+
+  @override
+  String get desktopReplaceDetails => '替换详情';
+
+  @override
+  String get workspaceAccount => '账号';
+
+  @override
+  String get workspaceDeselect => '取消选择';
+
+  @override
+  String get workspaceSmallerCovers => '缩小封面';
+
+  @override
+  String get workspaceBiggerCovers => '放大封面';
+
+  @override
+  String get workspaceKeepSidebarOpen => '保持侧栏展开';
+
+  @override
+  String get workspaceUnpinSidebar => '取消固定侧栏';
+
+  @override
+  String get workspaceSmartScope => '智能范围';
 
   @override
   String get absorbingDone => '完成';
@@ -1610,7 +1657,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get flatBackgroundSubtitle => '页面背后不再有辉光。深色模式下 OLED 屏幕为纯黑色。';
 
   @override
-  String get appStyleLabel => '风格';
+  String get appStyleLabel => '应用页面';
 
   @override
   String get appStyleGlow => '光晕';
@@ -1686,13 +1733,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startScreenStats => '统计';
 
   @override
-  String get disablePageFade => '禁用页面淡入淡出';
+  String get animationsLabel => '动画';
 
   @override
-  String get disablePageFadeOnSubtitle => '页面立即切换';
+  String get animationsDefault => '默认';
 
   @override
-  String get disablePageFadeOffSubtitle => '切换标签页时页面淡入淡出';
+  String get animationsFaster => '更快';
+
+  @override
+  String get animationsOff => '关闭';
+
+  @override
+  String get animationsDefaultSubtitle => '页面滑动，卡片放大与翻转';
+
+  @override
+  String get animationsFasterSubtitle => '同样的动效约用一半时间完成';
+
+  @override
+  String get animationsOffSubtitle => '所有页面和切换立即完成';
+
+  @override
+  String get hapticFeedback => '触觉反馈';
+
+  @override
+  String get hapticFeedbackOnSubtitle => '按下或拖动时提供轻微震动反馈';
+
+  @override
+  String get hapticFeedbackOffSubtitle => '按下或拖动时不震动';
 
   @override
   String get rectangleBookCovers => '矩形书籍封面';
@@ -2658,7 +2726,73 @@ class AppLocalizationsZh extends AppLocalizations {
   String get breqShowHidden => '显示已隐藏';
 
   @override
+  String get yirShareWeek => '分享你的本周';
+
+  @override
+  String get yirShareMonth => '分享你的本月';
+
+  @override
   String get yirShareYear => '分享你的年度';
+
+  @override
+  String get yirTotalTime => '总时长';
+
+  @override
+  String get yirDailyAverage => '日均时长';
+
+  @override
+  String get yirSessions => '收听次数';
+
+  @override
+  String get yirParts => '包含内容';
+
+  @override
+  String get yirPartsHint => '拖动以调整顺序';
+
+  @override
+  String get yirNumbers => '数字';
+
+  @override
+  String get yirChart => '图表';
+
+  @override
+  String get yirHowManyBooks => '听了多少本书';
+
+  @override
+  String get yirBackground => '背景';
+
+  @override
+  String get yirBackgroundColor => '颜色';
+
+  @override
+  String get yirBackgroundCover => '书籍封面';
+
+  @override
+  String get yirBackgroundPlain => '纯色';
+
+  @override
+  String get yirOwnTitle => '自定义标题';
+
+  @override
+  String get yirBookOrder => '书籍顺序';
+
+  @override
+  String get yirOrderTime => '时长最多';
+
+  @override
+  String get yirOrderRating => '你的评分';
+
+  @override
+  String get yirOrderMine => '自定义顺序';
+
+  @override
+  String get yirArrangeBooks => '排列书籍';
+
+  @override
+  String get yirArrangeHint => '拖动喜欢的书籍置顶';
+
+  @override
+  String get yirMoveToTop => '移至顶部';
 
   @override
   String get yirShareStats => '分享你的统计';
@@ -2841,6 +2975,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get yirTopBook => '年度之书';
+
+  @override
+  String get yirBooksListened => '已听书籍';
+
+  @override
+  String get yirTopNarrator => '最常听的朗读者';
+
+  @override
+  String get yirLongestFinished => '最长的已完成书籍';
 
   @override
   String get yirShare => '分享';
@@ -3603,6 +3746,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String chaptersLeftCount(int count) {
     return '剩余 $count 章';
+  }
+
+  @override
+  String chaptersShortCount(int count) {
+    return '$count 章';
   }
 
   @override
@@ -4929,6 +5077,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get fullyAbsorbAction => '标记为已完成';
 
   @override
+  String get fullyAbsorbAllAction => '全部标记为已完成';
+
+  @override
   String get removeFromAbsorbing => '从收听中移除';
 
   @override
@@ -5869,6 +6020,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cardBackground => '卡片背景';
 
   @override
+  String get bookCardsBackground => '书籍卡片';
+
+  @override
+  String get bookCardsBackgroundSubtitle => '播放器卡片与书籍详情背后的背景';
+
+  @override
   String get cardBackgroundBlurred => '模糊';
 
   @override
@@ -6384,6 +6541,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cardLayoutHidden => '已隐藏';
+
+  @override
+  String get roundNameWake => '屏幕常亮';
+
+  @override
+  String get roundNameFind => '在电子书中查找';
+
+  @override
+  String get roundNameTranscript => '转写';
+
+  @override
+  String cardLayoutLimit(int count) {
+    return '卡片上最多显示 $count 个按钮';
+  }
+
+  @override
+  String cardLayoutLimitBar(int count) {
+    return '按钮栏中最多显示 $count 个按钮（含「更多」）';
+  }
 
   @override
   String get speed => '速度';
@@ -7337,6 +7513,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get episodeListHideFinishedEpisodes => '隐藏已完成的单集';
+
+  @override
+  String get episodeListHideFinished => '隐藏已完成';
 
   @override
   String get episodeListShowSettings => '显示设置';
@@ -9044,7 +9223,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tipsSheetCoverPlayPauseDesc =>
-      '点击任意卡片的封面即可播放或暂停。可在设置的“收听卡片”中切换此功能。播放时会显示淡淡的暂停图标，提示封面可点击。';
+      '在设置的「播放」中开启「封面播放/暂停」，然后点击任意卡片的封面即可播放或暂停。下方控件会隐藏播放按钮以腾出空间。';
 
   @override
   String get tipsSheetFullScreenPlayerTitle => '全屏播放器';
@@ -9458,6 +9637,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get authInvalidUsernameOrPassword => '用户名或密码无效';
+
+  @override
+  String get authTooManyTries => '登录尝试次数过多，请稍等几分钟后重试。';
 
   @override
   String get authInvalidApiKey => 'API 密钥无效';
@@ -11204,6 +11386,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get classicFullyAbsorbAction => '标记为已完成';
 
   @override
+  String get classicFullyAbsorbAllAction => '全部标记为已完成';
+
+  @override
   String get classicAddToAbsorbing => '添加到正在播放';
 
   @override
@@ -11449,6 +11634,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get readerChapters => '章节';
+
+  @override
+  String get readerAudioChapters => '音频章节';
 
   @override
   String get readerSettings => '阅读器设置';
@@ -13433,13 +13621,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cardButtonShape => '按钮形状';
 
   @override
-  String get cardButtonShapeSubtitle => '网格中的宽胶囊，或下方带名称的圆形按钮';
+  String get cardButtonShapeSubtitle => '网格中的宽胶囊、下方带名称的圆形按钮，或一排图标按钮';
 
   @override
   String get cardButtonShapePills => '胶囊';
 
   @override
   String get cardButtonShapeRound => '圆形';
+
+  @override
+  String get cardButtonShapeBar => '工具栏';
 
   @override
   String get cardButtonFill => '按钮背景';
@@ -13483,6 +13674,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get comicRightToLeft => '从右到左（漫画）';
+
+  @override
+  String get readerDirection => '方向';
 
   @override
   String get comicNeedsConnection => '该漫画会从你的服务器逐页加载，因此需要连接网络。';
@@ -17114,7 +17308,61 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsGroupGlow => '辉光';
 
   @override
-  String get settingsGroupStyle => '样式';
+  String get settingsGroupStyle => '背景';
+
+  @override
+  String get settingsGroupPlayerCard => '播放器卡片';
+
+  @override
+  String get settingsClassicWording => '经典播放用语';
+
+  @override
+  String get settingsClassicWordingOnSubtitle => '使用“播放”“正在播放”“已完成”这类说法';
+
+  @override
+  String get settingsClassicWordingOffSubtitle => '使用“收听”“正在收听”“已完成”这类说法';
+
+  @override
+  String get settingsLockRotation => '锁定屏幕旋转';
+
+  @override
+  String get settingsLockRotationOnSubtitle => '屏幕保持竖屏';
+
+  @override
+  String get settingsLockRotationOffSubtitle => '屏幕可随设备旋转';
+
+  @override
+  String get settingsDuckInterruptions => '短暂中断时降低音量';
+
+  @override
+  String get settingsDuckInterruptionsOnSubtitle => '收到通知或提示时降低音量而非暂停';
+
+  @override
+  String get settingsDuckInterruptionsOffSubtitle => '收到通知或提示时暂停播放';
+
+  @override
+  String get settingsAutoDownloadSeries => '自动下载系列';
+
+  @override
+  String get settingsAutoDownloadSeriesOnSubtitle => '开始播放系列中的一本书时，自动下载后续书籍';
+
+  @override
+  String get settingsAutoDownloadSeriesOffSubtitle => '在系列菜单中自行开启系列下载';
+
+  @override
+  String get backgroundLabel => '背景';
+
+  @override
+  String get expressiveShapesLabel => 'Expressive 形状';
+
+  @override
+  String get expressiveShapesOnSubtitle => '更圆润的形状，按下时会回弹';
+
+  @override
+  String get expressiveShapesOffSubtitle => '标准按钮与形状';
+
+  @override
+  String get backgroundPlain => '纯色';
 
   @override
   String get glowStrengthLabel => '辉光强度';
@@ -17154,6 +17402,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get iconColorsSubtitle => '使用应用强调色显示统计和设置中的图标。';
+
+  @override
+  String get appColorCover => '封面色';
+
+  @override
+  String get appColorCoverDescription => '跟随正在播放书籍的封面，色调强度决定显示多少封面颜色';
 
   @override
   String get bookDockJoinTitle => '新建图书还是加入已有图书？';
@@ -17435,7 +17689,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String yirLoadFailed(int year) {
-    return '无法加载 $year 年';
+    return 'Couldn\'t load $year';
   }
 
   @override
@@ -17445,4 +17699,154 @@ class AppLocalizationsZh extends AppLocalizations {
   String yirNothing(int year) {
     return '$year 年还没有记录';
   }
+
+  @override
+  String get appShellDockTab => 'Dock';
+
+  @override
+  String get lpFinishedOnAnotherDevice => 'Finished on another device';
+
+  @override
+  String bookDockBulkFiled(int count, String library) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Added $count files to $library',
+      one: 'Added 1 file to $library',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkFiledSome(int added, int total, String library) {
+    return 'Added $added of $total to $library';
+  }
+
+  @override
+  String bookDockBulkUsedFound(int used, int total) {
+    return 'Used the found details on $used of $total';
+  }
+
+  @override
+  String bookDockBulkLookingUp(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Looking up details for $count files',
+      one: 'Looking up details for 1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkRemoveBody(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'This deletes $count files from the server.',
+      one: 'This deletes 1 file from the server.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkRemoved(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Removed $count files from Book Dock',
+      one: 'Removed 1 file from Book Dock',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkRemovedSome(int removed, int total) {
+    return 'Removed $removed of $total from Book Dock';
+  }
+
+  @override
+  String get startWithWindowsLabel => 'Start with Windows';
+
+  @override
+  String get startWithWindowsSubtitle =>
+      'Open the app when you sign in to this computer';
+
+  @override
+  String get startWithWindowsFailed => 'Could not change this in Windows';
+
+  @override
+  String readerFontNewerVersion(String name) {
+    return 'A newer version is out: $name';
+  }
+
+  @override
+  String get readerFontGetNewer => 'Get the newer version';
+
+  @override
+  String get syncFirstTitle => 'Your server already has settings';
+
+  @override
+  String get syncFirstBody =>
+      'Another device has synced settings for this account. Download them to this device, or replace them with the settings on this device? Replacing changes them on every synced device.';
+
+  @override
+  String get syncFirstDownload => 'Download';
+
+  @override
+  String get syncFirstUseDevice => 'Use this device';
+
+  @override
+  String get syncHistoryTitle => 'Earlier settings';
+
+  @override
+  String get syncHistoryBody =>
+      'This device keeps its settings from before a sync changed them, so you can go back. Lists, notes and highlights are not included.';
+
+  @override
+  String get syncHistoryKeep => 'Copies to keep';
+
+  @override
+  String get syncHistoryEmpty => 'Nothing kept yet';
+
+  @override
+  String get syncHistoryBeforeSync => 'Before a sync';
+
+  @override
+  String get syncHistoryBeforeDownload => 'Before a download';
+
+  @override
+  String get syncHistoryBeforeGoBack => 'Before going back';
+
+  @override
+  String get syncHistoryGoBack => 'Go back';
+
+  @override
+  String get syncHistoryGoBackTitle => 'Go back to these settings?';
+
+  @override
+  String syncHistoryGoBackBody(String when) {
+    return 'This device goes back to its settings from $when. Your other devices get them on their next sync.';
+  }
+
+  @override
+  String get syncHistoryRestored => 'Settings restored';
+
+  @override
+  String get signInTvSameKeyNote =>
+      'The TV signs in with the same key as this phone.';
+
+  @override
+  String get tvOpenInReader => 'Open in reader';
+
+  @override
+  String get settingsAutoDownloadShows => 'Auto-download podcasts';
+
+  @override
+  String get settingsAutoDownloadShowsOnSubtitle =>
+      'Starting an episode keeps that podcast\'s next episodes downloaded';
+
+  @override
+  String get settingsAutoDownloadShowsOffSubtitle =>
+      'Turn on downloads yourself from each podcast\'s episode list';
 }

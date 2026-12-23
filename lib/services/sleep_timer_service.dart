@@ -248,7 +248,6 @@ class SleepTimerService extends ChangeNotifier {
       if (!reset || !_isPlaybackActive || _isTriggeringSleep) return;
       _resetToFull();
       debugPrint('[SleepTimer] Reset to ${_initialDuration.inMinutes}m on resume');
-      onToast?.call('Sleep timer reset: ${_initialDuration.inMinutes}m');
     } finally {
       if (generation == _timerGeneration) _resumeResetInFlight = false;
     }
@@ -295,7 +294,6 @@ class SleepTimerService extends ChangeNotifier {
       // Wind-down: vibration + optional fade + optional chime
       if (!_warningSent && _timeRemaining <= _fadeThreshold && _timeRemaining.inSeconds > 0) {
         _warningSent = true;
-        onToast?.call('Sleep timer ending soon...');
         final fadeEnabled = await PlayerSettings.getSleepFadeOut();
         // Only fade when something is actually playing — otherwise there's no
         // volume to ramp and touching it would just alter the next playback.
@@ -824,8 +822,6 @@ class SleepTimerService extends ChangeNotifier {
     });
   }
 
-  // Toast callback — UI sets this to show snackbars
-  void Function(String message)? onToast;
 
   // ── Auto Sleep Timer ──
   AutoSleepSettings? _autoSleepSettings;
@@ -908,12 +904,10 @@ class SleepTimerService extends ChangeNotifier {
           debugPrint('[SleepTimer] Auto sleep: in window ${settings.startLabel}–${settings.endLabel}, '
               'starting end-of-chapter timer');
           setChapterSleep(1);
-          onToast?.call('Auto sleep: end of chapter timer started');
         } else {
           debugPrint('[SleepTimer] Auto sleep: in window ${settings.startLabel}–${settings.endLabel}, '
               'starting ${settings.durationMinutes}m timer');
           setTimeSleep(Duration(minutes: settings.durationMinutes));
-          onToast?.call('Auto sleep: ${settings.durationMinutes}m timer started');
         }
         _autoStarted = true;
       }
@@ -941,11 +935,9 @@ class SleepTimerService extends ChangeNotifier {
         if (settings.useEndOfChapter) {
           debugPrint('[SleepTimer] Window boundary hit — starting end-of-chapter timer');
           setChapterSleep(1);
-          onToast?.call('Auto sleep: end of chapter timer started');
         } else {
           debugPrint('[SleepTimer] Window boundary hit — starting ${settings.durationMinutes}m timer');
           setTimeSleep(Duration(minutes: settings.durationMinutes));
-          onToast?.call('Auto sleep: ${settings.durationMinutes}m timer started');
         }
         _autoStarted = true;
       }
@@ -961,21 +953,14 @@ class SleepTimerService extends ChangeNotifier {
     _vibrateSnooze();
 
     if (_shakeMode == 'resetTimer') {
-      if (_mode == SleepTimerMode.time) {
-        _resetToFull();
-        onToast?.call('Timer reset to ${_initialDuration.inMinutes}m');
-      } else if (_mode == SleepTimerMode.chapters) {
-        // For chapter mode, re-count from current position
-        onToast?.call('Timer reset');
-      }
+      // A chapter timer already counts from the current spot.
+      if (_mode == SleepTimerMode.time) _resetToFull();
     } else if (_shakeMode == 'addTime') {
       if (_mode == SleepTimerMode.time) {
         final addMins = await PlayerSettings.getShakeAddMinutes();
         addTime(Duration(minutes: addMins));
-        onToast?.call('+$addMins min added!');
       } else if (_mode == SleepTimerMode.chapters) {
         addChapter();
-        onToast?.call('+1 chapter added!');
       }
     }
   }

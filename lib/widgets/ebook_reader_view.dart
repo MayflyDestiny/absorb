@@ -1,3 +1,4 @@
+import '../utils/after_slide_in.dart';
 import '../utils/app_platform.dart';
 import '../utils/phone_sideways.dart';
 import '../utils/reader_frame_stub.dart' if (dart.library.js_interop) '../utils/reader_frame_web.dart';
@@ -83,6 +84,9 @@ import 'chromecast_button.dart';
 import 'equalizer_sheet.dart';
 import 'sleep_timer_sheet.dart';
 import 'remote_text_field.dart';
+import '../utils/haptics.dart';
+import '../services/transcript_chunker.dart';
+import 'reduce_motion.dart';
 
 typedef _ReaderAction = ({
   IconData icon,
@@ -565,7 +569,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   // Gates the WebView mount until the entering route animation completes, so
   // the heavy platform view doesn't stutter the open transition.
   bool _entered = false;
-  Animation<double>? _routeAnim;
+  AfterSlideIn? _arrival;
 
   // Whether the engine is actually using Hybrid Composition++. When it is,
   // the WebView keeps its native selection handles and magnifier; otherwise
@@ -1289,20 +1293,10 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_entered) return;
-    _routeAnim = ModalRoute.of(context)?.animation;
-    if (_routeAnim == null || _routeAnim!.isCompleted) {
-      _entered = true;
-    } else {
-      _routeAnim!.addStatusListener(_onRouteAnim);
-    }
-  }
-
-  void _onRouteAnim(AnimationStatus status) {
-    if (status == AnimationStatus.completed && mounted) {
-      _routeAnim?.removeStatusListener(_onRouteAnim);
-      setState(() => _entered = true);
-    }
+    if (_entered || _arrival != null) return;
+    _arrival = AfterSlideIn(context, () {
+      if (mounted) setState(() => _entered = true);
+    });
   }
 
   Future<void> _loadSettings() async {
@@ -1463,6 +1457,8 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
 
   // E-ink screens smear anything that moves, so pages turn at once there.
   String get _turnNow => PlayerSettings.einkMode ? 'none' : _turnStyle;
+  // The reader's own motion, apart from the turn and read along styles picked in its settings.
+  bool get _stillNow => PlayerSettings.einkMode || MediaQuery.disableAnimationsOf(context);
   // "Curl" in names here covers every turn drawn over pictures of the page.
   bool get _curlOn => kDrawnTurnStyles.contains(_turnNow) && !_scroll && !_autoScroll;
 
@@ -1806,7 +1802,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     _quietLib.setReaderQuiet(false);
     WidgetsBinding.instance.removeObserver(this);
     _volumeNav.detach();
-    _routeAnim?.removeStatusListener(_onRouteAnim);
+    _arrival?.cancel();
     PlayerSettings.settingsChanged.removeListener(_loadSkipSettings);
     SleepTimerService.pausedForSleep.removeListener(_onPausedForSleep);
     _pendingTapAction?.cancel();
@@ -1823,9 +1819,14 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     super.dispose();
   }
 
-  /// How much of the bottom of the page the read along player stands in.
+  /// How much of the bottom of the page the read along player stands in. A
+  /// phone takes the room back when the player is tucked into the corner.
+  /// A wide window keeps it: resizing the page lays the chapter out again,
+  /// and with two columns the line being read lands somewhere else.
   double get _pillRoom =>
-      !AppPlatform.isTv && !_pillDown && (_readAlongOn || _readAlongResume || _readAlongReturning)
+      !AppPlatform.isTv &&
+              (!_pillDown || isDesktopWorkspace(context)) &&
+              (_readAlongOn || _readAlongResume || _readAlongReturning)
           ? ReaderDock.pillRoom
           : 0;
 
@@ -2004,7 +2005,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
     }
     if (!mounted || cfi is! String || !cfi.startsWith('epubcfi(')) return;
     debugPrint('[ReadAlong] double tap - playing from $cfi');
-    HapticFeedback.lightImpact();
+    Haptics.light();
     setState(() => _readAlongBrowsing = false);
     _narrationWentTo = null;
     await _playNarrationFromCfi(cfi);
@@ -4502,7 +4503,7 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
 
   /// The chosen tab's settings sliding in from the side the swipe came from.
   Widget _settingsTabSwitcher(Widget child) {
-    if (PlayerSettings.einkMode) return child;
+    if (_stillNow) return child;
     final dir = _settingsTabDir.toDouble();
     final current = child.key;
     return AnimatedSwitcher(
@@ -4823,24 +4824,37 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
               final installed = !f.downloadable || svc.isInstalled(f.id);
               final downloading = svc.isDownloading(f.id);
               final tooLarge = svc.tooLarge(f);
+              final newer = f.replacedBy == null ? null : readerFontById(f.replacedBy!);
+              final update = newer != null && installed && !svc.isInstalled(newer.id);
+              final updating = newer != null && svc.isDownloading(newer.id);
               return ListTile(
                 dense: true,
                 enabled: !tooLarge,
                 subtitle: tooLarge
                     ? Text(AppLocalizations.of(ctx)!.readerFontTooLarge,
                         style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant))
-                    : null,
+                    : (update
+                        ? Text(AppLocalizations.of(ctx)!.readerFontNewerVersion(newer.label),
+                            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant))
+                        : null),
                 leading: Icon(
                   selected
                       ? Icons.radio_button_checked_rounded
                       : Icons.radio_button_unchecked_rounded,
                   color: selected ? cs.primary : cs.onSurfaceVariant,
                 ),
+                // Each name in its own face, so the look can be judged here.
                 title: Text(f.label,
                     style: TextStyle(
                         color: cs.onSurface,
+                        fontSize: 16,
+                        fontFamily: switch (f.id) {
+                          'serif' => 'serif',
+                          _ => svc.previewFamily(f),
+                        },
+                        fontFamilyFallback: f.id == 'serif' ? const ['Georgia', 'Noto Serif', 'Times New Roman'] : null,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w400)),
-                trailing: downloading
+                trailing: downloading || updating
                     ? const SizedBox(
                         width: 20, height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2))
@@ -4875,6 +4889,13 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
               );
             }
 
+            // A font once downloaded sits with the built-in ones; only those
+            // still to get stay below.
+            bool have(ReaderFont f) => svc.isInstalled(f.id) && !svc.isDownloading(f.id);
+            // Skips any already loaded or loading, so it is cheap on each pass.
+            unawaited(svc.loadPreviews([...kDownloadableReaderFonts, ...kRetiredReaderFonts, ...svc.serverFonts]));
+            final serverToGet = svc.serverFonts.where((f) => !have(f)).toList();
+            final moreToGet = kDownloadableReaderFonts.where((f) => !have(f)).toList();
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -4900,22 +4921,29 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
                 Flexible(
                   child: ListView(
                     shrinkWrap: true,
+                    // The last font clear of the screen's bottom edge.
+                    padding: EdgeInsets.only(bottom: ModalSurface.isDesktopOf(ctx) ? 8 : 28),
                     children: [
                       for (final f in kBuiltinReaderFonts) tile(f),
-                      if (svc.serverFonts.isNotEmpty) ...[
+                      for (final f in svc.serverFonts) if (have(f)) tile(f),
+                      for (final f in kDownloadableReaderFonts) if (have(f)) tile(f),
+                      for (final f in kRetiredReaderFonts) if (have(f)) tile(f),
+                      if (serverToGet.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                           child: Text(AppLocalizations.of(ctx)!.readerServerFonts,
                               style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                         ),
-                        for (final f in svc.serverFonts) tile(f),
+                        for (final f in serverToGet) tile(f),
                       ],
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                        child: Text(AppLocalizations.of(ctx)!.readerMoreFonts,
-                            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                      ),
-                      for (final f in kDownloadableReaderFonts) tile(f),
+                      if (moreToGet.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                          child: Text(AppLocalizations.of(ctx)!.readerMoreFonts,
+                              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                        ),
+                        for (final f in moreToGet) tile(f),
+                      ],
                     ],
                   ),
                 ),
@@ -6957,22 +6985,24 @@ class EbookReaderViewState extends State<EbookReaderView> with WidgetsBindingObs
   }
 
   /// A transcript of [window] seconds around [pos], or null when the engine
-  /// can't (busy for too long, nothing downloaded, silence).
+  /// can't (busy for too long, nothing downloaded, silence). The lines are
+  /// kept with the rest of the book's, so read along starts after them
+  /// instead of hearing the same audio again.
   Future<String?> _transcribeForJump(double pos, double window) async {
+    final key = LyricsService.playerKey();
+    if (key == null) return null;
+    final player = AudioPlayerService();
+    final chunker = TranscriptChunker(
+      key: key,
+      epubItemId: player.currentEpisodeId == null ? player.currentItemId : null,
+    );
     for (var attempt = 0; attempt < 8; attempt++) {
       try {
-        final r = await TranscriptionService.instance.transcribeAt(
-          itemId: widget.itemId,
-          positionSeconds: pos + window / 2,
+        final r = await chunker.transcribeInto(
+          start: (pos - window / 2).clamp(0.0, double.infinity),
           windowSeconds: window,
-          leadSeconds: window,
           preferAccuracy: false,
-          feature: TranscriptionFeature.readAlong,
         );
-        try {
-          final f = File(r.audioPath);
-          if (f.existsSync()) await f.delete();
-        } catch (_) {}
         final t = r.text.trim();
         return t.isEmpty ? null : t;
       } on TranscriptionException catch (e) {
@@ -8964,7 +8994,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
       case 'chapters':
         return (
           icon: Icons.list_rounded,
-          label: l.chapters,
+          label: l.readerAudioChapters,
           tint: null,
           enabled: true,
           onTap: () => _showAudioChapters(accent, Theme.of(context).textTheme),
@@ -9178,6 +9208,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                   leading: Icon(
                       buttonDefById(id)?.icon ?? _readerAction(id).icon),
                   title: Text(switch (buttonDefById(id)) {
+                    _ when id == 'chapters' => l.readerAudioChapters,
                     final def? => localizedCardButtonLabel(l, def),
                     null => _readerAction(id).label,
                   }),
@@ -9347,8 +9378,8 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                               size: 46,
                               playing: playing,
                               color: accent,
-                              child: Icon(
-                                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              child: PlayPauseGlyph(
+                                playing: playing,
                                 size: 26,
                                 color: ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
                                     ? Colors.white
@@ -9427,12 +9458,14 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
     final eink = PlayerSettings.einkMode;
     return Stack(
       children: [
-        // Solid behind the panel, so no half line of text shows around it.
+        // Solid behind the panel on a phone, so no half line of text shows
+        // around it. A wide window has room to keep the page in view.
         Positioned.fill(
           child: IgnorePointer(
             child: AnimatedOpacity(
-              opacity: full ? 1 : 0,
-              duration: eink ? Duration.zero : const Duration(milliseconds: 200),
+              key: const ValueKey('reader-controls-backing'),
+              opacity: full && !isDesktopWorkspace(context) ? 1 : 0,
+              duration: eink ? Duration.zero : paced(const Duration(milliseconds: 200)),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
@@ -9533,7 +9566,6 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
       listenable: Listenable.merge([AudioPlayerService(), expressiveNotifier]),
       builder: (context, _) {
         final playing = _thisBookPlaying;
-        final icon = playing ? Icons.pause_rounded : Icons.play_arrow_rounded;
         return IconButton(
           style: snug,
           constraints: const BoxConstraints.tightFor(width: 48, height: 48),
@@ -9546,7 +9578,8 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                   size: 40,
                   playing: playing,
                   color: accent,
-                  child: Icon(icon,
+                  child: PlayPauseGlyph(
+                      playing: playing,
                       size: 23,
                       color: ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
                           ? Colors.white
@@ -9587,10 +9620,10 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
               small(_forwardIcon, l.skipForward, () => _skipFromPill(true)),
               small(Icons.keyboard_arrow_down_rounded, l.readerTuckPlayer, () => _setPillDown(true),
                   color: dim, size: 24),
-              small(Icons.keyboard_arrow_up_rounded, l.readerMoreControls, _toggleControls, color: dim, size: 24),
+              small(Icons.keyboard_arrow_up_rounded, l.readerTapMenu, _toggleControls, color: dim, size: 24),
             ])
           : Center(
-              child: small(Icons.keyboard_arrow_up_rounded, l.readerMoreControls, _toggleControls, color: dim)),
+              child: small(Icons.keyboard_arrow_up_rounded, l.readerTapMenu, _toggleControls, color: dim)),
       wayBack: FilledButton.icon(
         onPressed: _backToNarration,
         icon: const Icon(Icons.my_location_rounded, size: 18),
@@ -9652,7 +9685,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
           accent,
           beside: Row(children: [
             AnimatedSwitcher(
-              duration: still ? Duration.zero : const Duration(milliseconds: 320),
+              duration: still ? Duration.zero : paced(const Duration(milliseconds: 320)),
               switchInCurve: Curves.easeOutCubic,
               switchOutCurve: Curves.easeInCubic,
               transitionBuilder: (w, animation) => FadeTransition(
@@ -9688,7 +9721,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
             padding: const EdgeInsets.only(bottom: 6),
             child: Center(
               child: AnimatedSwitcher(
-                duration: still ? Duration.zero : const Duration(milliseconds: 320),
+                duration: still ? Duration.zero : paced(const Duration(milliseconds: 320)),
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeInCubic,
                 transitionBuilder: (w, animation) => FadeTransition(
@@ -9755,6 +9788,85 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
     );
   }
 
+  /// The highlight colors and what else can be done with the selected text.
+  Widget _selectionToolbar(ColorScheme cs) {
+    final l = AppLocalizations.of(context)!;
+    final eink = PlayerSettings.einkMode;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: ClickShield(child: Material(
+          elevation: eink ? 0 : 8,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+            side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+          ),
+          color: cs.surfaceContainer,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 12, 10, 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    for (final color in HighlightColor.values)
+                      Expanded(
+                        child: _HighlightColorButton(
+                          color: Color(int.parse('FF${color.hex.substring(1)}', radix: 16)),
+                          onTap: () => _addHighlight(color),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    IconButton(
+                      icon: Icon(Icons.copy_rounded, color: cs.onSurfaceVariant),
+                      onPressed: _copySelection,
+                      tooltip: l.readerTooltipCopy,
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.search_rounded, color: cs.onSurfaceVariant),
+                      onPressed: _searchSelection,
+                      tooltip: l.readerTooltipSearch,
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.menu_book_rounded, color: cs.onSurfaceVariant),
+                      onPressed: _defineSelection,
+                      tooltip: l.readerTooltipDefine,
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.translate_rounded, color: cs.onSurfaceVariant),
+                      onPressed: _translateSelection,
+                      tooltip: l.readerTooltipTranslate,
+                    ),
+                    if (_transcriptionOn || _useNarration)
+                      IconButton(
+                        icon: Icon(
+                            _useNarration ? Icons.play_arrow_rounded : Icons.headphones_rounded,
+                            color: cs.onSurfaceVariant),
+                        onPressed: _findInAudiobookFromSelection,
+                        tooltip: _useNarration
+                            ? l.narrationPlayFromHere
+                            : l.findInAudiobook,
+                      ),
+                    IconButton(
+                      icon: Icon(Icons.close_rounded, color: cs.onSurfaceVariant),
+                      onPressed: _dismissSelection,
+                      tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        )),
+      ),
+    );
+  }
+
   /// The accent as drawn on the page. E-ink builds are monochrome, so the
   /// theme accent is black and vanishes on the dark and grey looks; the
   /// page's own text colour stands in whenever the accent would not contrast
@@ -9797,7 +9909,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
         Center(
           child: Padding(
             padding: const EdgeInsets.all(32),
-            child: Text(_error ?? 'Unknown error', textAlign: TextAlign.center,
+            child: Text(_error ?? AppLocalizations.of(context)!.noEbookFileFound, textAlign: TextAlign.center,
                 style: TextStyle(color: cs.onSurfaceVariant)),
           ),
         ),
@@ -10090,7 +10202,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                     _controlsTouchGuard(Container(
-                      color: bg,
+                      color: isDesktopWorkspace(context) ? null : bg,
                       child: SafeArea(
                         bottom: false,
                         child: AppPlatform.isTv
@@ -10113,18 +10225,19 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
                               ),
                       ),
                     )),
-                    IgnorePointer(
-                      child: Container(
-                        height: 14,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [bg, bg.withValues(alpha: 0.0)],
+                    if (!isDesktopWorkspace(context))
+                      IgnorePointer(
+                        child: Container(
+                          height: 14,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [bg, bg.withValues(alpha: 0.0)],
+                            ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               builder: (context, show, child) => AnimatedOpacity(
@@ -10235,83 +10348,18 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
             ),
           ),
 
-          // Selection toolbar - appears when text is selected. It spans the
-          // screen so ten colors get room to be a decent size.
-          if (_selectionRect != null && _selectionCfi != null)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: MediaQuery.of(context).padding.bottom + 16,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 520),
-                  child: ClickShield(child: Material(
-                    elevation: 8,
-                    borderRadius: BorderRadius.circular(28),
-                    color: cs.surfaceContainer,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 12, 10, 4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              for (final color in HighlightColor.values)
-                                Expanded(
-                                  child: _HighlightColorButton(
-                                    color: Color(int.parse('FF${color.hex.substring(1)}', radix: 16)),
-                                    onTap: () => _addHighlight(color),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              IconButton(
-                                icon: Icon(Icons.copy_rounded, color: cs.onSurfaceVariant),
-                                onPressed: _copySelection,
-                                tooltip: AppLocalizations.of(context)!.readerTooltipCopy,
-                              ),
-                              IconButton(
-                                icon: Icon(Icons.search_rounded, color: cs.onSurfaceVariant),
-                                onPressed: _searchSelection,
-                                tooltip: AppLocalizations.of(context)!.readerTooltipSearch,
-                              ),
-                              IconButton(
-                                icon: Icon(Icons.menu_book_rounded, color: cs.onSurfaceVariant),
-                                onPressed: _defineSelection,
-                                tooltip: AppLocalizations.of(context)!.readerTooltipDefine,
-                              ),
-                              IconButton(
-                                icon: Icon(Icons.translate_rounded, color: cs.onSurfaceVariant),
-                                onPressed: _translateSelection,
-                                tooltip: AppLocalizations.of(context)!.readerTooltipTranslate,
-                              ),
-                              if (_transcriptionOn || _useNarration)
-                                IconButton(
-                                  icon: Icon(
-                                      _useNarration ? Icons.play_arrow_rounded : Icons.headphones_rounded,
-                                      color: cs.onSurfaceVariant),
-                                  onPressed: _findInAudiobookFromSelection,
-                                  tooltip: _useNarration
-                                      ? AppLocalizations.of(context)!.narrationPlayFromHere
-                                      : AppLocalizations.of(context)!.findInAudiobook,
-                                ),
-                              IconButton(
-                                icon: Icon(Icons.close_rounded, color: cs.onSurfaceVariant),
-                                onPressed: _dismissSelection,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  )),
-                ),
-              ),
+          // Selection toolbar - grows up from the bottom edge when text is
+          // selected. It spans the screen so ten colors get room to be a
+          // decent size.
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: MediaQuery.of(context).padding.bottom + 16,
+            child: ReaderPopIn(
+              alignment: Alignment.bottomCenter,
+              child: _selectionRect != null && _selectionCfi != null ? _selectionToolbar(cs) : null,
             ),
+          ),
 
         ],
       );

@@ -188,7 +188,7 @@ class _CarModeScreenState extends State<CarModeScreen> {
             imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet,
           );
     _coverSeed = CoverAccents.known(url);
-    if (_coverSeed == null) {
+    if (_coverSeed == null && !pickedColorEverywhere()) {
       CoverAccents.seed(url, provider).then((color) {
         if (!mounted || _lookFor != url || color == null) return;
         setState(() => _coverSeed = color);
@@ -435,12 +435,13 @@ class _CarModeScreenState extends State<CarModeScreen> {
     required Color onFill,
     required VoidCallback? onTap,
   }) {
+    final Widget spinner = SizedBox(
+      width: size * 0.4,
+      height: size * 0.4,
+      child: AdaptiveSpinner(strokeWidth: 3, color: onFill),
+    );
     final Widget inner = loading
-        ? SizedBox(
-            width: size * 0.4,
-            height: size * 0.4,
-            child: const CircularProgressIndicator(strokeWidth: 3, color: Colors.white),
-          )
+        ? spinner
         : Icon(
             playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
             size: size * 0.54,
@@ -450,7 +451,18 @@ class _CarModeScreenState extends State<CarModeScreen> {
       focusCircle: true,
       onTap: onTap,
       child: expressiveNotifier.value
-          ? ExpressivePlayShape(size: size, playing: playing, color: fill, child: inner)
+          ? ExpressivePlayShape(
+              size: size,
+              playing: playing,
+              color: fill,
+              child: PlayPauseGlyph(
+                playing: playing,
+                loading: loading,
+                size: size * 0.54,
+                color: onFill,
+                loader: spinner,
+              ),
+            )
           : Container(
               width: size,
               height: size,

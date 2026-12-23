@@ -12,6 +12,7 @@ import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../services/api_service.dart';
 import '../services/native_tab_bar.dart';
+import '../widgets/expressive.dart';
 import '../services/book_search_index.dart';
 import '../services/socket_service.dart';
 import '../services/download_service.dart';
@@ -19,6 +20,7 @@ import '../services/audio_player_service.dart';
 import '../services/json_file_cache.dart';
 import '../services/serial_tracking_service.dart';
 import '../widgets/tints.dart';
+import '../widgets/reduce_motion.dart';
 import '../widgets/absorb_page_header.dart';
 import '../widgets/library_picker_sheet.dart';
 import '../widgets/library_search_results.dart';
@@ -58,6 +60,8 @@ import '../l10n/app_localizations.dart';
 import 'smart_scope_editor_screen.dart';
 import '../widgets/new_list_flow.dart';
 import '../widgets/cover_glow.dart';
+import '../widgets/refresh_spin_icon.dart';
+import '../widgets/book_dock_batch.dart';
 import '../widgets/adaptive_modal.dart';
 
 /// Responsive grid column count based on available width and the cover size
@@ -527,6 +531,7 @@ class LibraryScreenState extends State<LibraryScreen>
 
   // ── Batch selection (books tab and authors tab) ──
   bool _selectionMode = false;
+  bool _refreshingTab = false;
   bool _batchActionBusy = false;
   bool _matchingAuthors = false;
   String? _matchingAuthorId;
@@ -763,7 +768,8 @@ class LibraryScreenState extends State<LibraryScreen>
       _dropGlassPill();
       return;
     }
-    final hidden = NativeTabBar.shownPage.value != 1;
+    // It also gives its place to the selection bar while books are picked.
+    final hidden = NativeTabBar.shownPage.value != 1 || _selectionMode;
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final labels = [
@@ -3982,8 +3988,9 @@ lib.registerHasCoverFromItem(id, r);
         canAccessExplicitContent:
             context.read<AuthProvider>().canAccessExplicitContent,
         // Browsers block Audible's catalog API (no CORS), so the series scan
-        // can't work on web - hide the entry there
-        onUpcomingReleases: tab == LibraryTab.series && !kIsWeb
+        // can't work on web - hide the entry there. The workspace has its
+        // own button for it beside Sort.
+        onUpcomingReleases: tab == LibraryTab.series && !kIsWeb && !isDesktopWorkspace(context)
             ? () {
                 Navigator.pop(ctx);
                 _openUpcomingReleases();
@@ -4125,7 +4132,7 @@ lib.registerHasCoverFromItem(id, r);
       floatingActionButton: !_selectionMode
           ? null
           : authorSelectionAvailable
-          ? DesktopBatchActionBar(
+          ? _aboveBottomBar(DesktopBatchActionBar(
               selectedCount: _selectedItemIds.length,
               selectableCount: selectableCount,
               busy: _batchActionBusy,
@@ -4142,9 +4149,9 @@ lib.registerHasCoverFromItem(id, r);
               onMarkFinished: () {},
               onMarkUnfinished: () {},
               onDelete: () {},
-            )
+            ))
           : bookSelectionAvailable
-          ? DesktopBatchActionBar(
+          ? _aboveBottomBar(DesktopBatchActionBar(
               selectedCount: _selectedItemIds.length,
               selectableCount: selectableCount,
               busy: _batchActionBusy,
@@ -4152,6 +4159,9 @@ lib.registerHasCoverFromItem(id, r);
               canQuickMatch: _canQuickMatchBooks(auth, libWatch),
               canMarkProgress: !libWatch.isPodcastLibrary,
               canDelete: auth.canDelete,
+              actions: libWatch.selectedLibraryId == ApiService.bookDockLibraryId
+                  ? _dockBatchActions()
+                  : null,
               canDownload: !AppPlatform.lacksDownloads && !libWatch.isPodcastLibrary,
               onSelectAll: _toggleSelectAll,
               onClear: _clearSelection,
@@ -4194,7 +4204,7 @@ lib.registerHasCoverFromItem(id, r);
                   _selectedItemIds.toList(),
                 ),
               ),
-            )
+            ))
           : null,
       body: Stack(
         children: [
@@ -4295,7 +4305,8 @@ lib.registerHasCoverFromItem(id, r);
                       // Translate only; skip the Opacity saveLayer that was
                       // forcing a per-frame re-raster of the BackdropFilter
                       // pill. Skip painting entirely once basically hidden.
-                      builder: (_, reveal, child) {
+                      builder: (_, scrolled, child) => _awayWhileSelecting((away) {
+                        final reveal = scrolled * away;
                         if (reveal < 0.02) return const SizedBox.shrink();
                         return IgnorePointer(
                           ignoring: reveal < 0.5,
@@ -4304,7 +4315,7 @@ lib.registerHasCoverFromItem(id, r);
                             child: child,
                           ),
                         );
-                      },
+                      }),
                       child: RepaintBoundary(child: _buildFloatingTabBar(cs)),
                     ),
                   ),
@@ -4351,6 +4362,25 @@ lib.registerHasCoverFromItem(id, r);
     );
   }
 
+  /// The row at the bottom gives its place to the selection bar while books
+  /// are being picked, sliding away as it does on a scroll.
+  Widget _awayWhileSelecting(Widget Function(double shown) builder) =>
+      TweenAnimationBuilder<double>(
+        tween: Tween(end: _selectionMode ? 0 : 1),
+        duration: paced(const Duration(milliseconds: 220)),
+        curve: Curves.easeOutCubic,
+        builder: (_, shown, __) => builder(shown),
+      );
+
+  /// The selection bar floats over the page, and so does a bottom bar that
+  /// the page runs under, which the bar has to clear.
+  Widget _aboveBottomBar(Widget bar) {
+    if (!NativeTabBar.overPage) return bar;
+    final media = MediaQuery.of(context);
+    final under = media.padding.bottom - media.viewPadding.bottom;
+    return under <= 0 ? bar : Padding(padding: EdgeInsets.only(bottom: under), child: bar);
+  }
+
   /// Build the floating SliverAppBar header that goes at the top of each
   /// tab's CustomScrollView. Each tab in the IndexedStack gets its own
   /// instance — when [useSharedFocus] is true, the SearchBar inside binds to
@@ -4394,13 +4424,9 @@ lib.registerHasCoverFromItem(id, r);
     // the page color kept since nothing lighter shows through from behind.
     final frostedHeader = clearPage || DesktopWorkspaceScope.frostOf(context);
     final headerBackground = frostedHeader
-        ? ClipRect(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-              child: ColoredBox(
-                color: scaffoldBg.withValues(alpha: clearPage ? 0.3 : 0.5),
-              ),
-            ),
+        ? _FrostedHeaderTint(
+            color: scaffoldBg.withValues(alpha: clearPage ? 0.3 : 0.5),
+            comesInOnScroll: clearPage,
           )
         : flatNotifier.value
         ? ColoredBox(color: scaffoldBg)
@@ -4689,111 +4715,204 @@ lib.registerHasCoverFromItem(id, r);
     _scheduleMeasurePodcastPill();
     final l = AppLocalizations.of(context)!;
     final labels = [l.appShellShowsTab, l.libraryTabEpisodes];
+    // Inline in the desktop header the pill is opaque: nothing scrolls under
+    // it, so the blur would only cost a saveLayer.
+    if (!floating) {
+      return Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+        ),
+        child: _podcastViewPillRow(cs, labels),
+      );
+    }
+    return _floatingSurface(cs, child: _podcastViewPillRow(cs, labels));
+  }
+
+  /// What the pills floating over the library sit on: frosted glass, or
+  /// under E-ink plain paper with a line around it, where a blur only smears.
+  Widget _floatingSurface(
+    ColorScheme cs, {
+    required Widget child,
+    EdgeInsets padding = const EdgeInsets.all(4),
+    bool round = false,
+  }) {
+    final eink = PlayerSettings.einkMode;
+    final surface = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: eink ? cs.surface : cs.surface.withValues(alpha: 0.6),
+        shape: round ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: round ? null : BorderRadius.circular(24),
+        border: Border.all(color: eink ? cs.outline : cs.outlineVariant.withValues(alpha: 0.25)),
+      ),
+      child: child,
+    );
+    if (eink) return surface;
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: cs.surface.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.25)),
-          ),
-          child: Stack(
-            key: _podcastPillBarKey,
-            children: [
-              if (_podcastPillWidth > 0)
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  left: _podcastPillLeft,
-                  top: 0,
-                  bottom: 0,
-                  child: Container(
-                    width: _podcastPillWidth,
-                    decoration: BoxDecoration(
-                      color: cs.primary.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
+        child: surface,
+      ),
+    );
+  }
+
+  Widget _podcastViewPillRow(ColorScheme cs, List<String> labels) {
+    final desktop = isDesktopWorkspace(context);
+    return Builder(builder: (context) {
+      return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(labels.length, (i) {
+              final active = _podcastView == i;
+              return GestureDetector(
+                // The whole tab's visible area must be tappable, including padding.
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (!active) {
+                    setState(() => _podcastView = i);
+                    PlayerSettings.setPodcastView(i);
+                  } else if (i == 0 && !desktop) {
+                    // Re-tap on the active Shows pill opens the sort sheet,
+                    // same as the book libraries' pills.
+                    _showSortFilterSheet(
+                      context,
+                      cs,
+                      Theme.of(context).textTheme,
+                    );
+                  }
+                },
+                child: ExpressivePop(active: active, child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeInOut,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: active ? 14 : 12,
+                    vertical: 8,
                   ),
-                ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: List.generate(labels.length, (i) {
-                  final active = _podcastView == i;
-                  return GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      if (!active) {
-                        _switchPodcastView(i);
-                      } else if (i == 0) {
-                        // Re-tap on the active Shows pill opens the sort sheet,
-                        // same as the book libraries' pills.
-                        _showSortFilterSheet(
-                          context,
-                          cs,
-                          Theme.of(context).textTheme,
-                        );
-                      }
-                    },
-                    child: Container(
-                      key: _podcastTabKeys[i],
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? cs.primary.withValues(alpha: Tints.soft)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        labels[i],
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: active ? cs.primary : cs.onSurfaceVariant,
+                        ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            labels[i],
-                            maxLines: 1,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: active
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: active
-                                  ? cs.primary
-                                  : cs.onSurfaceVariant,
-                            ),
-                          ),
-                          if (active && i == 0) ...[
-                            const SizedBox(width: 4),
-                            TweenAnimationBuilder<double>(
-                              tween: Tween<double>(begin: 0, end: 1),
-                              duration:
-                                  PlayerSettings.einkMode ||
-                                      snappyTransitionsNotifier.value
-                                  ? Duration.zero
-                                  : const Duration(milliseconds: 160),
-                              curve: Curves.easeOutCubic,
-                              builder: (context, t, child) => Opacity(
-                                opacity: t,
-                                child: Transform.scale(
-                                  scale: 0.85 + 0.15 * t,
-                                  child: child,
-                                ),
+                      if (active && i == 0 && !desktop) ...[
+                        const SizedBox(width: 4),
+                        Icon(Icons.sort_rounded, size: 14, color: cs.primary),
+                      ],
+                    ],
+                  ),
+                )),
+              );
+            }),
+          );
+    });
+  }
+
+  Widget _tabPillRow(ColorScheme cs, List<String> labels) {
+    final desktop = isDesktopWorkspace(context);
+    return FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: List.generate(labels.length, (i) {
+                    final active = _currentTab == i;
+                    final pill = NativeTabBar.floatingPill;
+                    final barTheme = Theme.of(context).navigationBarTheme;
+                    return GestureDetector(
+                      // The whole tab's visible area must be tappable, including padding.
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        if (active) {
+                          if (desktop) return;
+                          _showSortFilterSheet(
+                            context,
+                            cs,
+                            Theme.of(context).textTheme,
+                          );
+                        } else {
+                          _tabController?.animateTo(i);
+                        }
+                      },
+                      child: ExpressivePop(active: active, child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeInOut,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: active ? (pill ? 16 : 14) : 12,
+                          vertical: pill ? 9 : 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: !active
+                              ? Colors.transparent
+                              // The same highlight the tab pill gives its
+                              // selected tab.
+                              : (pill
+                                  ? (barTheme.indicatorColor ?? cs.secondaryContainer)
+                                  : cs.primary.withValues(alpha: Tints.soft)),
+                          borderRadius: BorderRadius.circular(pill ? 100 : 20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              labels[i],
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: active
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: active
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
                               ),
-                              child: Icon(
+                            ),
+                            if (active && !desktop) ...[
+                              const SizedBox(width: 4),
+                              Icon(
                                 Icons.sort_rounded,
                                 size: 14,
                                 color: cs.primary,
                               ),
-                            ),
+                            ],
                           ],
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ],
-          ),
-        ),
-      ),
+                        ),
+                      )),
+                    );
+                  }),
+                ),
+    );
+  }
+
+  Future<void> _openUpcomingReleases() async {
+    final saved = await PlayerSettings.getAudibleRegion();
+    if (saved.isEmpty) {
+      if (!mounted) return;
+      final chosen = await showAudibleRegionPicker(context, currentRegion: '');
+      if (chosen == null || !mounted) return;
+      await PlayerSettings.setAudibleRegion(chosen);
+    }
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const UpcomingReleasesScreen()),
     );
   }
 
@@ -4816,134 +4935,18 @@ lib.registerHasCoverFromItem(id, r);
         // pill row down to fit this width so it never overflows on small or
         // zoomed/large-font screens.
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: cs.surface.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.25)),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Stack(
-                  key: _pillBarKey,
-                  children: [
-                    if (_pillWidth > 0)
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        left: _pillLeft,
-                        top: 0,
-                        bottom: 0,
-                        child: Container(
-                          width: _pillWidth,
-                          decoration: BoxDecoration(
-                            color: cs.primary.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                        ),
-                      ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: List.generate(labels.length, (i) {
-                        final active = _currentTab == i;
-                        return GestureDetector(
-                          // 整个 tab 的可视区域都要能点中。子 Container 只有 padding、
-                          // 没有背景，默认的 deferToChild 会让左右 padding 成为死区，
-                          // 点在文字旁边就没有反应。
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            if (active) {
-                              _showSortFilterSheet(
-                                context,
-                                cs,
-                                Theme.of(context).textTheme,
-                              );
-                            } else {
-                              _tabController?.index = i;
-                            }
-                          },
-                          child: Container(
-                            key: _tabKeys[i],
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  labels[i],
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: active
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: active
-                                        ? cs.primary
-                                        : cs.onSurfaceVariant,
-                                  ),
-                                ),
-                                if (active) ...[
-                                  const SizedBox(width: 4),
-                                  // 只淡入/缩放图标，不动布局宽度：胶囊是换页后
-                                  // 按最终布局测量的，宽度动画会让它先量到中间值。
-                                  TweenAnimationBuilder<double>(
-                                    tween: Tween<double>(begin: 0, end: 1),
-                                    duration:
-                                        PlayerSettings.einkMode ||
-                                            snappyTransitionsNotifier.value
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 160),
-                                    curve: Curves.easeOutCubic,
-                                    builder: (context, t, child) => Opacity(
-                                      opacity: t,
-                                      child: Transform.scale(
-                                        scale: 0.85 + 0.15 * t,
-                                        child: child,
-                                      ),
-                                    ),
-                                    child: Icon(
-                                      Icons.sort_rounded,
-                                      size: 14,
-                                      color: cs.primary,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+        // Beside the floating tab pill it is drawn as the same kind of pill.
+        child: NativeTabBar.floatingPill
+            ? Material(
+                color: cs.surfaceContainerHigh.withValues(alpha: 0.94),
+                elevation: 6,
+                shadowColor: Colors.black,
+                clipBehavior: Clip.antiAlias,
+                shape: StadiumBorder(side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.35))),
+                child: Padding(padding: const EdgeInsets.all(5), child: _tabPillRow(cs, labels)),
+              )
+            : _floatingSurface(cs, child: _tabPillRow(cs, labels)),
       ),
-    );
-  }
-
-  Future<void> _openUpcomingReleases() async {
-    final saved = await PlayerSettings.getAudibleRegion();
-    if (saved.isEmpty) {
-      if (!mounted) return;
-      final chosen = await showAudibleRegionPicker(context, currentRegion: '');
-      if (chosen == null || !mounted) return;
-      await PlayerSettings.setAudibleRegion(chosen);
-    }
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const UpcomingReleasesScreen()),
     );
   }
 
@@ -4960,20 +4963,11 @@ lib.registerHasCoverFromItem(id, r);
           );
         }
       },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: cs.surface.withValues(alpha: 0.6),
-              shape: BoxShape.circle,
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.25)),
-            ),
-            child: Icon(Icons.settings_rounded, size: 16, color: cs.onSurfaceVariant),
-          ),
-        ),
+      child: _floatingSurface(
+        cs,
+        padding: const EdgeInsets.all(8),
+        round: true,
+        child: Icon(Icons.settings_rounded, size: 16, color: cs.onSurfaceVariant),
       ),
     );
   }
@@ -5065,6 +5059,16 @@ lib.registerHasCoverFromItem(id, r);
               ),
             ],
             const Spacer(),
+            if (_currentTab == 1 && !kIsWeb) ...[
+              _toolButton(
+                cs,
+                icon: Icons.travel_explore_rounded,
+                label: l.librarySortFilterUpcomingReleases,
+                tooltip: l.librarySortFilterUpcomingReleasesSubtitle,
+                onTap: _openUpcomingReleases,
+              ),
+              const SizedBox(width: 8),
+            ],
             if (!episodes) ...[
               _toolButton(
                 cs,
@@ -5106,9 +5110,18 @@ lib.registerHasCoverFromItem(id, r);
                 tooltip: l.refreshTooltip,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-                onPressed: _refreshCurrentTab,
-                icon: Icon(
-                  Icons.refresh_rounded,
+                onPressed: _refreshingTab
+                    ? null
+                    : () async {
+                        setState(() => _refreshingTab = true);
+                        try {
+                          await _refreshCurrentTab();
+                        } finally {
+                          if (mounted) setState(() => _refreshingTab = false);
+                        }
+                      },
+                icon: RefreshSpinIcon(
+                  busy: _refreshingTab,
                   size: 20,
                   color: cs.onSurfaceVariant,
                 ),
@@ -5609,6 +5622,49 @@ lib.registerHasCoverFromItem(id, r);
       _batchActionBusy = false;
       if (success == true) _resetSelectionState();
     });
+  }
+
+  /// Book Dock files aren't books yet: they get filed, matched and removed
+  /// the Book Dock's way, not marked finished or downloaded.
+  List<BatchBarAction> _dockBatchActions() {
+    final l = AppLocalizations.of(context)!;
+    VoidCallback run(
+      Future<bool?> Function(BuildContext, List<Map<String, dynamic>>,
+              {void Function(int done, int total)? onProgress})
+          action,
+    ) =>
+        () => _runBatchAction(() async {
+              final ok = await action(
+                context,
+                _selectableVisibleItems()
+                    .where((i) => _selectedItemIds.contains(i['id']))
+                    .toList(),
+                onProgress: (done, total) {
+                  if (mounted) setState(() => _bookMatchProgress = '$done/$total');
+                },
+              );
+              if (mounted) setState(() => _bookMatchProgress = null);
+              return ok;
+            });
+    return [
+      BatchBarAction(
+          icon: Icons.library_add_rounded,
+          tooltip: l.bookDockAddToLibrary,
+          onPressed: run(BookDockBatch.addToLibrary)),
+      BatchBarAction(
+          icon: Icons.auto_fix_high_rounded,
+          tooltip: l.bookDockUseFound,
+          onPressed: run(BookDockBatch.useFoundDetails)),
+      BatchBarAction(
+          icon: Icons.travel_explore_rounded,
+          tooltip: l.bookDockLookUpAgain,
+          onPressed: run(BookDockBatch.lookUpAgain)),
+      BatchBarAction(
+          icon: Icons.delete_outline_rounded,
+          tooltip: l.remove,
+          danger: true,
+          onPressed: run(BookDockBatch.remove)),
+    ];
   }
 
   /// Audiobookshelf admins, and on BookOrbit anyone who may edit metadata.
@@ -6224,6 +6280,36 @@ class _SearchCacheEntry {
 
 /// The Library header on a phone on its side: the search box, the tab pill
 /// and the buttons on one line. The box gives way first, then the pill.
+/// The tint behind a frosted header. Over a clear page it comes in as the
+/// list scrolls under, so a header with nothing beneath it matches the page.
+class _FrostedHeaderTint extends StatelessWidget {
+  const _FrostedHeaderTint({required this.color, required this.comesInOnScroll});
+
+  final Color color;
+  final bool comesInOnScroll;
+
+  Widget _frost(double strength) => ClipRect(
+    child: BackdropFilter(
+      filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+      child: ColoredBox(color: color.withValues(alpha: color.a * strength)),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final position = comesInOnScroll
+        ? Scrollable.maybeOf(context)?.position
+        : null;
+    if (position == null) return _frost(1);
+    return ListenableBuilder(
+      listenable: position,
+      builder: (context, _) => _frost(
+        position.hasPixels ? (position.pixels / 40).clamp(0.0, 1.0) : 0,
+      ),
+    );
+  }
+}
+
 class _HeaderLine extends MultiChildLayoutDelegate {
   static const search = 0, pill = 1, actions = 2;
   static const _gap = 8.0;

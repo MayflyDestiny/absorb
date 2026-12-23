@@ -12,7 +12,7 @@ import '../services/serial_tracking_service.dart';
 import '../services/download_service.dart';
 import 'author_books_sheet.dart';
 import 'book_detail_sheet.dart';
-import 'absorbing_shared.dart' show BlurPaddedCover;
+import 'absorbing_shared.dart' show BlurPaddedCover, softCover;
 import 'book_details_card.dart';
 import 'episode_list_sheet.dart';
 import 'narrator_books_sheet.dart';
@@ -107,7 +107,7 @@ class BookResultTile extends StatelessWidget {
                 child: CoverOrigin(
                   item: item,
                   radius: 0,
-                  cover: BlurPaddedCover(blurChild: picture, child: picture),
+                  cover: BlurPaddedCover(blurChild: coverUrl == null ? picture : softCover(coverUrl), child: picture),
                   child: Stack(
                   fit: StackFit.expand,
                   children: [

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'adaptive_modal.dart';
 import '../l10n/app_localizations.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
@@ -139,7 +140,8 @@ Future<void> openEbookReader(
         icon: Icons.menu_book_outlined);
     return;
   }
-  final route = MaterialPageRoute<void>(builder: (_) => ReaderFrame(title: title, paper: paper, child: viewer));
+  final route = MaterialPageRoute<void>(
+      builder: (_) => SolidPopups(child: ReaderFrame(title: title, paper: paper, child: viewer)));
   WebAddress.instance.opened(route, WebLocation.readerPopup(itemId));
   try {
     final closed = Navigator.of(context, rootNavigator: true).push(route);

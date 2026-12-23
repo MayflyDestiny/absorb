@@ -616,10 +616,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get filter => 'Фильтр';
 
   @override
-  String get libraryViewGrid => 'Grid';
+  String get libraryViewGrid => 'Сетка';
 
   @override
-  String get libraryViewList => 'List';
+  String get libraryViewList => 'Список';
 
   @override
   String get filterActive => 'Фильтр ●';
@@ -895,11 +895,58 @@ class AppLocalizationsRu extends AppLocalizations {
   String get miniPlayer => 'Мини-плеер';
 
   @override
+  String get fullScreenWindow => 'Во весь экран';
+
+  @override
+  String get fullScreenLeave => 'Выйти из полноэкранного режима';
+
+  @override
   String get miniPlayerBack => 'Вернуться в Absorb';
 
   @override
   String get desktopAbsorbingQueueHint =>
       'Выберите «Добавить в Поглощение» у книги или выпуска, чтобы они появились здесь. Элементы воспроизводятся в этом порядке.';
+
+  @override
+  String get desktopUnknownAuthor => 'Неизвестный автор';
+
+  @override
+  String get desktopMute => 'Выключить звук';
+
+  @override
+  String get desktopUnmute => 'Включить звук';
+
+  @override
+  String desktopVolumePercent(int percent) {
+    return 'Громкость $percent процентов';
+  }
+
+  @override
+  String get desktopReplaceCovers => 'Заменить обложки';
+
+  @override
+  String get desktopReplaceDetails => 'Заменить сведения';
+
+  @override
+  String get workspaceAccount => 'Аккаунт';
+
+  @override
+  String get workspaceDeselect => 'Снять выбор';
+
+  @override
+  String get workspaceSmallerCovers => 'Обложки меньше';
+
+  @override
+  String get workspaceBiggerCovers => 'Обложки больше';
+
+  @override
+  String get workspaceKeepSidebarOpen => 'Не сворачивать боковую панель';
+
+  @override
+  String get workspaceUnpinSidebar => 'Открепить боковую панель';
+
+  @override
+  String get workspaceSmartScope => 'Smart Scope';
 
   @override
   String get absorbingDone => 'Готово';
@@ -988,16 +1035,16 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get downloadsFreeUpSpace => 'Free up space';
+  String get downloadsFreeUpSpace => 'Освободить место';
 
   @override
-  String get downloadsPickFinished => 'Finished';
+  String get downloadsPickFinished => 'Прослушано';
 
   @override
-  String get downloadsPickUnopened => 'Not opened in a month';
+  String get downloadsPickUnopened => 'Не открывались месяц';
 
   @override
-  String get downloadsPickLarge => 'Over 500 MB';
+  String get downloadsPickLarge => 'Больше 500 МБ';
 
   @override
   String get downloadsDeleteContent => 'Загруженные файлы будут удалены.';
@@ -1071,57 +1118,62 @@ class AppLocalizationsRu extends AppLocalizations {
   String get highlightOpenInBook => 'Открыть в книге';
 
   @override
-  String get bookmarksTabWords => 'Words';
+  String get bookmarksTabWords => 'Слова';
 
   @override
-  String get wordsEmpty => 'Words you look up while reading are kept here.';
+  String get wordsEmpty =>
+      'Здесь хранятся слова, которые вы ищете во время чтения.';
 
   @override
   String wordsReviewDue(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Review $count words',
-      one: 'Review 1 word',
+      other: 'Повторить $count слова',
+      many: 'Повторить $count слов',
+      few: 'Повторить $count слова',
+      one: 'Повторить $count слово',
     );
     return '$_temp0';
   }
 
   @override
-  String get wordsReviewTitle => 'Review words';
+  String get wordsReviewTitle => 'Повторение слов';
 
   @override
   String wordsReviewLeft(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count words left',
-      one: '1 word left',
+      other: 'Осталось $count слова',
+      many: 'Осталось $count слов',
+      few: 'Осталось $count слова',
+      one: 'Осталось $count слово',
     );
     return '$_temp0';
   }
 
   @override
-  String get wordsReviewDone => 'All caught up';
+  String get wordsReviewDone => 'Всё повторено';
 
   @override
-  String get wordsShowMeaning => 'Show meaning';
+  String get wordsShowMeaning => 'Показать значение';
 
   @override
-  String get wordsForgot => 'Forgot';
+  String get wordsForgot => 'Не помню';
 
   @override
-  String get wordsGotIt => 'Got it';
+  String get wordsGotIt => 'Помню';
 
   @override
-  String get wordsSave => 'Save word';
+  String get wordsSave => 'Сохранить слово';
 
   @override
-  String get wordsRemoveFromSaved => 'Remove from saved words';
+  String get wordsRemoveFromSaved => 'Удалить из сохранённых слов';
 
   @override
   String wordsRemoved(String word) {
-    return 'Removed \"$word\"';
+    return 'Удалено: «$word»';
   }
 
   @override
@@ -1755,14 +1807,39 @@ class AppLocalizationsRu extends AppLocalizations {
   String get startScreenStats => 'Статистика';
 
   @override
-  String get disablePageFade => 'Отключить затухание страницы';
+  String get animationsLabel => 'Анимации';
 
   @override
-  String get disablePageFadeOnSubtitle => 'Страницы переключаются мгновенно';
+  String get animationsDefault => 'Стандартные';
 
   @override
-  String get disablePageFadeOffSubtitle =>
-      'Страницы затухают при смене вкладок';
+  String get animationsFaster => 'Быстрее';
+
+  @override
+  String get animationsOff => 'Выкл';
+
+  @override
+  String get animationsDefaultSubtitle =>
+      'Страницы сдвигаются, карточки растут и переворачиваются';
+
+  @override
+  String get animationsFasterSubtitle =>
+      'Те же движения примерно вдвое быстрее';
+
+  @override
+  String get animationsOffSubtitle =>
+      'Всё открывается и переключается мгновенно';
+
+  @override
+  String get hapticFeedback => 'Виброотклик';
+
+  @override
+  String get hapticFeedbackOnSubtitle =>
+      'Лёгкая вибрация при нажатии или перетаскивании';
+
+  @override
+  String get hapticFeedbackOffSubtitle =>
+      'Без вибрации при нажатии или перетаскивании';
 
   @override
   String get rectangleBookCovers => 'Прямоугольные обложки для книг';
@@ -2790,57 +2867,125 @@ class AppLocalizationsRu extends AppLocalizations {
   String get breqShowHidden => 'Показывать скрытые';
 
   @override
+  String get yirShareWeek => 'Поделиться неделей';
+
+  @override
+  String get yirShareMonth => 'Поделиться месяцем';
+
+  @override
   String get yirShareYear => 'Поделиться своим годом';
 
   @override
-  String get yirShareStats => 'Share your stats';
+  String get yirTotalTime => 'Всего времени';
 
   @override
-  String get yirWeek => 'Week';
+  String get yirDailyAverage => 'В среднем за день';
 
   @override
-  String get yirMonth => 'Month';
+  String get yirSessions => 'Сеансы';
 
   @override
-  String get yirYear => 'Year';
+  String get yirParts => 'Что показать';
 
   @override
-  String get yirPastWeek => 'Past 7 days';
+  String get yirPartsHint => 'Перетащите, чтобы изменить порядок';
 
   @override
-  String get yirPastMonth => 'Past 30 days';
+  String get yirNumbers => 'Цифры';
 
   @override
-  String get yirPastYear => 'Past 12 months';
+  String get yirChart => 'График';
 
   @override
-  String get yirWeekInReview => 'Week in Review';
+  String get yirHowManyBooks => 'Сколько книг';
 
   @override
-  String get yirMonthInReview => 'Month in Review';
+  String get yirBackground => 'Фон';
 
   @override
-  String get yirLayoutDays => 'Days';
+  String get yirBackgroundColor => 'Цвет';
 
   @override
-  String get yirTopDay => 'Busiest day';
+  String get yirBackgroundCover => 'Обложка книги';
 
   @override
-  String get yirBooks => 'Books';
+  String get yirBackgroundPlain => 'Простой';
 
   @override
-  String get yirLoadFailedHere => 'Couldn\'t load your stats';
+  String get yirOwnTitle => 'Свой заголовок';
 
   @override
-  String get yirNothingHere => 'Nothing in these dates yet';
+  String get yirBookOrder => 'Порядок книг';
+
+  @override
+  String get yirOrderTime => 'По времени';
+
+  @override
+  String get yirOrderRating => 'По вашей оценке';
+
+  @override
+  String get yirOrderMine => 'Мой порядок';
+
+  @override
+  String get yirArrangeBooks => 'Расставить книги';
+
+  @override
+  String get yirArrangeHint => 'Перетащите любимые наверх';
+
+  @override
+  String get yirMoveToTop => 'Переместить наверх';
+
+  @override
+  String get yirShareStats => 'Поделиться статистикой';
+
+  @override
+  String get yirWeek => 'Неделя';
+
+  @override
+  String get yirMonth => 'Месяц';
+
+  @override
+  String get yirYear => 'Год';
+
+  @override
+  String get yirPastWeek => 'Последние 7 дней';
+
+  @override
+  String get yirPastMonth => 'Последние 30 дней';
+
+  @override
+  String get yirPastYear => 'Последние 12 месяцев';
+
+  @override
+  String get yirWeekInReview => 'Итоги недели';
+
+  @override
+  String get yirMonthInReview => 'Итоги месяца';
+
+  @override
+  String get yirLayoutDays => 'Дни';
+
+  @override
+  String get yirTopDay => 'Самый активный день';
+
+  @override
+  String get yirBooks => 'Книги';
+
+  @override
+  String get yirLoadFailedHere => 'Не удалось загрузить статистику';
+
+  @override
+  String get yirNothingHere => 'За эти даты пока ничего нет';
 
   @override
   String yirBooksCount(int n) {
     String _temp0 = intl.Intl.pluralLogic(
       n,
       locale: localeName,
-      other: '$n books',
-      one: '1 book',
+      other: '$n книги',
+      many: '$n книг',
+      few: '$n книги',
+      one: '$n книга',
     );
     return '$_temp0';
   }
@@ -2850,8 +2995,10 @@ class AppLocalizationsRu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       n,
       locale: localeName,
-      other: 'minutes listened',
-      one: 'minute listened',
+      other: 'минуты прослушивания',
+      many: 'минут прослушивания',
+      few: 'минуты прослушивания',
+      one: 'минута прослушивания',
     );
     return '$_temp0';
   }
@@ -2861,8 +3008,10 @@ class AppLocalizationsRu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       n,
       locale: localeName,
-      other: 'minutes read',
-      one: 'minute read',
+      other: 'минуты чтения',
+      many: 'минут чтения',
+      few: 'минуты чтения',
+      one: 'минута чтения',
     );
     return '$_temp0';
   }
@@ -2872,8 +3021,10 @@ class AppLocalizationsRu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       n,
       locale: localeName,
-      other: 'minutes listening and reading',
-      one: 'minute listening and reading',
+      other: 'минуты прослушивания и чтения',
+      many: 'минут прослушивания и чтения',
+      few: 'минуты прослушивания и чтения',
+      one: 'минута прослушивания и чтения',
     );
     return '$_temp0';
   }
@@ -2974,6 +3125,15 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get yirTopBook => 'Лучшая книга';
+
+  @override
+  String get yirBooksListened => 'Прослушано книг';
+
+  @override
+  String get yirTopNarrator => 'Любимый чтец';
+
+  @override
+  String get yirLongestFinished => 'Самая длинная из завершённых';
 
   @override
   String get yirShare => 'Поделиться';
@@ -3783,6 +3943,11 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String chaptersLeftCount(int count) {
     return '$count Гл. осталось';
+  }
+
+  @override
+  String chaptersShortCount(int count) {
+    return '$count гл';
   }
 
   @override
@@ -5192,6 +5357,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get fullyAbsorbAction => 'Полное Поглощение';
 
   @override
+  String get fullyAbsorbAllAction => 'Полностью поглотить все';
+
+  @override
   String get removeFromAbsorbing => 'Удалить из Поглощения';
 
   @override
@@ -5544,10 +5712,10 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get jumpUndoMessage => 'Moved your spot';
+  String get jumpUndoMessage => 'Место изменено';
 
   @override
-  String get jumpUndoAction => 'Undo';
+  String get jumpUndoAction => 'Отменить';
 
   @override
   String booksInSeriesCount(int count) {
@@ -6177,6 +6345,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get cardBackground => 'Фон карточки';
 
   @override
+  String get bookCardsBackground => 'Карточки книг';
+
+  @override
+  String get bookCardsBackgroundSubtitle =>
+      'За карточкой плеера и сведениями о книге';
+
+  @override
   String get cardBackgroundBlurred => 'Размытый';
 
   @override
@@ -6715,6 +6890,25 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get cardLayoutHidden => 'Скрыто';
+
+  @override
+  String get roundNameWake => 'Экран вкл';
+
+  @override
+  String get roundNameFind => 'Найти';
+
+  @override
+  String get roundNameTranscript => 'Расшифровка';
+
+  @override
+  String cardLayoutLimit(int count) {
+    return 'До $count кнопок на карточке';
+  }
+
+  @override
+  String cardLayoutLimitBar(int count) {
+    return 'До $count кнопок на панели, включая «Больше»';
+  }
 
   @override
   String get speed => 'Скорость';
@@ -7699,6 +7893,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get episodeListHideFinishedEpisodes => 'Скрыть завершенные эпизоды';
+
+  @override
+  String get episodeListHideFinished => 'Скрыть прослушанные';
 
   @override
   String get episodeListShowSettings => 'Настройки шоу';
@@ -9667,96 +9864,97 @@ class AppLocalizationsRu extends AppLocalizations {
       'Удерживайте вкладку «Главная», чтобы переключать библиотеки с любой страницы. Удерживайте вкладку «Библиотека», чтобы сразу перейти к поиску.';
 
   @override
-  String get tipsSheetReadAlongTitle => 'Read Along on the Card';
+  String get tipsSheetReadAlongTitle => 'Чтение вместе с аудио на карточке';
 
   @override
   String get tipsSheetReadAlongDesc =>
-      'Tap Read along on a card and the cover makes way for the words as they\'re read. A read aloud EPUB works right away, and other audiobooks need Transcription turned on. Size, color and where it opens are in Settings under Advanced.';
+      'Нажмите «Чтение вместе с аудио» на карточке, и вместо обложки появится текст, который сейчас читают. EPUB с озвучкой работает сразу, а для других аудиокниг нужно включить транскрипцию. Размер, цвет и место открытия находятся в настройках, в разделе «Расширенные».';
 
   @override
-  String get tipsSheetJumpUndoTitle => 'Undo a Jump';
+  String get tipsSheetJumpUndoTitle => 'Отмена перехода';
 
   @override
   String get tipsSheetJumpUndoDesc =>
-      'Bumped the progress bar? Tap Undo on the card right after and you\'re back where you were.';
+      'Случайно задели полосу прогресса? Сразу нажмите «Отменить» на карточке, и вы вернётесь туда, где были.';
 
   @override
-  String get tipsSheetReaderSwipeTitle => 'Swipe the Reader\'s Player';
+  String get tipsSheetReaderSwipeTitle => 'Свайпы по плееру в читалке';
 
   @override
   String get tipsSheetReaderSwipeDesc =>
-      'While a book plays in the reader, swipe the small player right or left to skip. Swipe it up for the rest of the controls.';
+      'Пока книга играет в читалке, проведите по маленькому плееру вправо или влево, чтобы перемотать. Проведите вверх, чтобы увидеть остальные кнопки.';
 
   @override
-  String get tipsSheetSentenceModeTitle => 'Sentence Mode';
+  String get tipsSheetSentenceModeTitle => 'Режим предложений';
 
   @override
   String get tipsSheetSentenceModeDesc =>
-      'Read one sentence at a time, with nothing else on the page. Turn it on in the reader\'s settings.';
+      'Читайте по одному предложению, без ничего лишнего на странице. Включается в настройках читалки.';
 
   @override
-  String get tipsSheetTapZonesTitle => 'Your Own Tap Zones';
+  String get tipsSheetTapZonesTitle => 'Свои зоны нажатия';
 
   @override
   String get tipsSheetTapZonesDesc =>
-      'Choose what tapping each part of a page does, and drag the lines to resize the squares. Look for Tap zones in the reader\'s settings.';
+      'Выберите, что делает нажатие на каждую часть страницы, и перетаскивайте линии, чтобы менять размер квадратов. Ищите «Зоны нажатия» в настройках читалки.';
 
   @override
-  String get tipsSheetAutoScrollTitle => 'Auto Scroll';
+  String get tipsSheetAutoScrollTitle => 'Автопрокрутка';
 
   @override
   String get tipsSheetAutoScrollDesc =>
-      'Tap Auto scroll in the reader and the pages move on their own. Drag the middle of the screen to change the speed and tap to stop. Hold the button to set a sleep timer for it.';
+      'Нажмите «Автопрокрутка» в читалке, и страницы будут двигаться сами. Проведите по середине экрана, чтобы изменить скорость, и нажмите, чтобы остановить. Удерживайте кнопку, чтобы задать для неё таймер сна.';
 
   @override
-  String get tipsSheetQuickMenuTitle => 'Hold a Book';
+  String get tipsSheetQuickMenuTitle => 'Удержание книги';
 
   @override
   String get tipsSheetQuickMenuDesc =>
-      'Press and hold a book on Home or in the Library for quick actions, without opening its details.';
+      'Нажмите и удерживайте книгу на главной или в библиотеке, чтобы открыть быстрые действия, не заходя в сведения о ней.';
 
   @override
-  String get tipsSheetShareStatsTitle => 'Share Your Stats';
+  String get tipsSheetShareStatsTitle => 'Поделитесь статистикой';
 
   @override
   String get tipsSheetShareStatsDesc =>
-      'Tap the share button on the Stats page to turn your week, month or year of listening and reading into pictures. You choose what goes in them.';
+      'Нажмите кнопку «Поделиться» на странице «Статистика», чтобы превратить вашу неделю, месяц или год прослушивания и чтения в картинки. Что в них попадёт, решаете вы.';
 
   @override
-  String get tipsSheetLibrarySpeedTitle => 'A Speed for Each Library';
+  String get tipsSheetLibrarySpeedTitle =>
+      'Своя скорость для каждой библиотеки';
 
   @override
   String get tipsSheetLibrarySpeedDesc =>
-      'Give each library its own default speed and skip times, so podcasts can start faster than audiobooks. It\'s in Settings under Library.';
+      'Задайте каждой библиотеке свою скорость по умолчанию и шаги перемотки, чтобы подкасты играли быстрее аудиокниг. Это в настройках, в разделе «Библиотека».';
 
   @override
-  String get tipsSheetEditLayoutTitle => 'Arrange the Card\'s Buttons';
+  String get tipsSheetEditLayoutTitle => 'Кнопки на карточке';
 
   @override
   String get tipsSheetEditLayoutDesc =>
-      'Open More on a card and tap the pencil to pick which buttons show on the card and in what order.';
+      'Откройте «Больше» на карточке и нажмите карандаш, чтобы выбрать, какие кнопки показывать на карточке и в каком порядке.';
 
   @override
-  String get tipsSheetAppLookTitle => 'Color From the Cover';
+  String get tipsSheetAppLookTitle => 'Цвет из обложки';
 
   @override
   String get tipsSheetAppLookDesc =>
-      'In Settings under Appearance, let the app take its color from the book you\'re playing. The Tonal style carries that color through every page.';
+      'В настройках, в разделе «Внешний вид», можно брать цвет приложения из книги, которая сейчас играет. Тональный фон переносит этот цвет на все страницы.';
 
   @override
-  String get tipsSectionListening => 'Listening';
+  String get tipsSectionListening => 'Прослушивание';
 
   @override
-  String get tipsSectionReading => 'Reading';
+  String get tipsSectionReading => 'Чтение';
 
   @override
-  String get tipsSectionFinding => 'Finding books';
+  String get tipsSectionFinding => 'Поиск книг';
 
   @override
-  String get tipsSectionSaving => 'Bookmarks and sharing';
+  String get tipsSectionSaving => 'Закладки и обмен';
 
   @override
-  String get tipsSectionYours => 'Make it yours';
+  String get tipsSectionYours => 'Под себя';
 
   @override
   String get bookCardUnknownTitle => 'Неизвестное название';
@@ -9908,6 +10106,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get authInvalidUsernameOrPassword => 'Неверный логин или пароль';
+
+  @override
+  String get authTooManyTries =>
+      'Слишком много попыток входа. Подождите несколько минут и попробуйте снова.';
 
   @override
   String get authInvalidApiKey => 'Недопустимый ключ API';
@@ -11754,6 +11956,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get classicFullyAbsorbAction => 'Mark Finished';
 
   @override
+  String get classicFullyAbsorbAllAction => 'Mark All Finished';
+
+  @override
   String get classicAddToAbsorbing => 'Add to Now Playing';
 
   @override
@@ -12010,6 +12215,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get readerChapters => 'Главы';
+
+  @override
+  String get readerAudioChapters => 'Главы аудио';
 
   @override
   String get readerSettings => 'Настройки читалки';
@@ -12282,14 +12490,14 @@ class AppLocalizationsRu extends AppLocalizations {
   String get readerMoreControls => 'Другие элементы управления';
 
   @override
-  String get readerTuckPlayer => 'Tuck the player away';
+  String get readerTuckPlayer => 'Скрыть плеер';
 
   @override
-  String get readerShowPlayer => 'Show the player';
+  String get readerShowPlayer => 'Показать плеер';
 
   @override
   String get readerSwipeToSkip =>
-      'Swipe the player right or left to skip. Swipe up for the rest of the controls.';
+      'Проведите по плееру вправо или влево, чтобы перемотать. Проведите вверх, чтобы увидеть остальные кнопки.';
 
   @override
   String get readerAutoScrollSleep => 'Таймер сна автопрокрутки';
@@ -12443,7 +12651,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String readerWords(int count) {
-    return 'Words ($count)';
+    return 'Слова ($count)';
   }
 
   @override
@@ -12529,11 +12737,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get syncSettingsExtras => 'Также синхронизировать';
 
   @override
-  String get syncSettingsIncludeLook => 'Theme and look';
+  String get syncSettingsIncludeLook => 'Тема и вид';
 
   @override
   String get syncSettingsIncludeLookSub =>
-      'Turn off to keep this device\'s own theme, colors and card background';
+      'Выключите, чтобы оставить на этом устройстве свою тему, цвета и фон карточек';
 
   @override
   String get syncSettingsIncludeRmab => 'Настройки ReadMeABook';
@@ -13293,17 +13501,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get lyricsListeningAhead => 'Прослушивание наперёд...';
 
   @override
-  String get lyricsFindingWords => 'Opening the book...';
+  String get lyricsFindingWords => 'Открытие книги...';
 
   @override
   String get lyricsAudioUnreadable =>
-      'Live transcript stopped. Couldn\'t load this book\'s audio.';
+      'Живая расшифровка остановлена. Не удалось загрузить аудио этой книги.';
 
   @override
-  String get lyricsNoWords => 'Couldn\'t load the words for this book';
+  String get lyricsNoWords => 'Не удалось загрузить текст этой книги';
 
   @override
-  String get cardShowCover => 'Cover';
+  String get cardShowCover => 'Обложка';
 
   @override
   String get lyricsDisplaySection => 'Живая расшифровка';
@@ -13313,46 +13521,47 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get readAlongSettingsSubtitle =>
-      'What it needs, and how the words look';
+      'Что для этого нужно и как выглядит текст';
 
   @override
-  String get readAlongNeedsOne => 'Read along needs one of these';
+  String get readAlongNeedsOne =>
+      'Для чтения вместе с аудио нужно одно из этого';
 
   @override
-  String get readAlongNeedsThis => 'Read along needs this';
+  String get readAlongNeedsThis => 'Для чтения вместе с аудио нужно это';
 
   @override
-  String get readAlongNeedsEpub => 'A read aloud EPUB';
+  String get readAlongNeedsEpub => 'EPUB с озвучкой';
 
   @override
   String get readAlongNeedsEpubHint =>
-      'The narration and its timing are already in the book, so there is nothing to set up.';
+      'Озвучка и её тайминги уже есть в книге, так что настраивать ничего не нужно.';
 
   @override
-  String get readAlongNeedsWhisper => 'Transcription';
+  String get readAlongNeedsWhisper => 'Транскрипция';
 
   @override
   String get readAlongNeedsWhisperHint =>
-      'For other audiobooks, Whisper listens along and writes out the words on this device.';
+      'Для других аудиокниг Whisper слушает вместе с вами и записывает текст на этом устройстве.';
 
   @override
-  String get readAlongWhisperReady => 'Ready';
+  String get readAlongWhisperReady => 'Готово';
 
   @override
-  String get readAlongWhisperSetUp => 'Set up';
+  String get readAlongWhisperSetUp => 'Настроить';
 
   @override
-  String get readAlongOpens => 'Read along opens';
+  String get readAlongOpens => 'Где открывать чтение вместе с аудио';
 
   @override
   String get readAlongOpensHint =>
-      'The card shows the words in place of the cover while you listen. The reader opens the whole ebook.';
+      'Карточка показывает текст вместо обложки, пока вы слушаете. Читалка открывает весь e-book.';
 
   @override
-  String get readAlongOpensCard => 'On the card';
+  String get readAlongOpensCard => 'На карточке';
 
   @override
-  String get readAlongOpensReader => 'In the reader';
+  String get readAlongOpensReader => 'В читалке';
 
   @override
   String get lyricsBatteryInfo =>
@@ -13510,11 +13719,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get readAlongStyleInk => 'Исчезающие чернила';
 
   @override
-  String get readAlongAsReading => 'Count read along as reading time';
+  String get readAlongAsReading =>
+      'Считать чтение вместе с аудио временем чтения';
 
   @override
   String get readAlongAsReadingHint =>
-      'When this is off, it counts as listening time in your stats.';
+      'Когда выключено, в статистике это считается временем прослушивания.';
 
   @override
   String get readAlongColor => 'Цвет чтения вместе с аудио';
@@ -14105,6 +14315,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get cardButtonShapeRound => 'Круглые';
 
   @override
+  String get cardButtonShapeBar => 'Полоса';
+
+  @override
   String get cardButtonFill => 'Фон кнопок';
 
   @override
@@ -14149,6 +14362,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get comicRightToLeft => 'Справа налево (манга)';
+
+  @override
+  String get readerDirection => 'Направление';
 
   @override
   String get comicNeedsConnection =>
@@ -18029,6 +18245,69 @@ class AppLocalizationsRu extends AppLocalizations {
   String get settingsGroupStyle => 'Стиль';
 
   @override
+  String get settingsGroupPlayerCard => 'Карточка плеера';
+
+  @override
+  String get settingsClassicWording => 'Классические названия';
+
+  @override
+  String get settingsClassicWordingOnSubtitle =>
+      'Используются «Play», «Now Playing», «Finished»';
+
+  @override
+  String get settingsClassicWordingOffSubtitle =>
+      'Используются «Поглощение» и «Полностью Поглощено»';
+
+  @override
+  String get settingsLockRotation => 'Блокировка поворота';
+
+  @override
+  String get settingsLockRotationOnSubtitle =>
+      'Экран остаётся в портретной ориентации';
+
+  @override
+  String get settingsLockRotationOffSubtitle =>
+      'Экран поворачивается вместе с устройством';
+
+  @override
+  String get settingsDuckInterruptions => 'Приглушать короткие прерывания';
+
+  @override
+  String get settingsDuckInterruptionsOnSubtitle =>
+      'Уведомления и подсказки уменьшают громкость, а не ставят на паузу';
+
+  @override
+  String get settingsDuckInterruptionsOffSubtitle =>
+      'Уведомления и подсказки ставят воспроизведение на паузу';
+
+  @override
+  String get settingsAutoDownloadSeries => 'Автозагрузка серий';
+
+  @override
+  String get settingsAutoDownloadSeriesOnSubtitle =>
+      'Если начать книгу из серии, следующие книги будут скачаны';
+
+  @override
+  String get settingsAutoDownloadSeriesOffSubtitle =>
+      'Включайте загрузку серии сами в меню серии';
+
+  @override
+  String get backgroundLabel => 'Фон';
+
+  @override
+  String get expressiveShapesLabel => 'Выразительные формы';
+
+  @override
+  String get expressiveShapesOnSubtitle =>
+      'Более круглые формы, которые сжимаются при нажатии';
+
+  @override
+  String get expressiveShapesOffSubtitle => 'Обычные кнопки и формы';
+
+  @override
+  String get backgroundPlain => 'Простой';
+
+  @override
   String get glowStrengthLabel => 'Сила свечения';
 
   @override
@@ -18072,6 +18351,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get iconColorsSubtitle =>
       'Use the app accent color for icons in stats and settings.';
+
+  @override
+  String get appColorCover => 'Обложка';
+
+  @override
+  String get appColorCoverDescription =>
+      'Следует за обложкой играющей книги. Сила тона задаёт, сколько её цвета видно';
 
   @override
   String get bookDockJoinTitle => 'Новая книга или уже имеющаяся?';
@@ -18373,7 +18659,7 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get lyricsMaxLines => 'Показывать строк';
+  String get lyricsMaxLines => 'Lines shown';
 
   @override
   String get chapterBarrierSubtitle =>
@@ -18381,18 +18667,168 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get lyricsFullCoverHint =>
-      'Показывает расшифровку вместо обложки, пока она идёт, вмещая столько строк, сколько есть места.';
+      'Shows the transcript in place of the artwork while it runs, fitting as many lines as there is room for.';
 
   @override
   String yirLoadFailed(int year) {
-    return 'Не удалось загрузить $year';
+    return 'Couldn\'t load $year';
   }
 
   @override
-  String get lyricsFullCover => 'Использовать всю обложку';
+  String get lyricsFullCover => 'Use the whole cover';
 
   @override
   String yirNothing(int year) {
-    return 'В $year пока ничего нет';
+    return 'Nothing in $year yet';
   }
+
+  @override
+  String get appShellDockTab => 'Dock';
+
+  @override
+  String get lpFinishedOnAnotherDevice => 'Finished on another device';
+
+  @override
+  String bookDockBulkFiled(int count, String library) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Added $count files to $library',
+      one: 'Added 1 file to $library',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkFiledSome(int added, int total, String library) {
+    return 'Added $added of $total to $library';
+  }
+
+  @override
+  String bookDockBulkUsedFound(int used, int total) {
+    return 'Used the found details on $used of $total';
+  }
+
+  @override
+  String bookDockBulkLookingUp(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Looking up details for $count files',
+      one: 'Looking up details for 1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkRemoveBody(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'This deletes $count files from the server.',
+      one: 'This deletes 1 file from the server.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkRemoved(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Removed $count files from Book Dock',
+      one: 'Removed 1 file from Book Dock',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String bookDockBulkRemovedSome(int removed, int total) {
+    return 'Removed $removed of $total from Book Dock';
+  }
+
+  @override
+  String get startWithWindowsLabel => 'Start with Windows';
+
+  @override
+  String get startWithWindowsSubtitle =>
+      'Open the app when you sign in to this computer';
+
+  @override
+  String get startWithWindowsFailed => 'Could not change this in Windows';
+
+  @override
+  String readerFontNewerVersion(String name) {
+    return 'A newer version is out: $name';
+  }
+
+  @override
+  String get readerFontGetNewer => 'Get the newer version';
+
+  @override
+  String get syncFirstTitle => 'Your server already has settings';
+
+  @override
+  String get syncFirstBody =>
+      'Another device has synced settings for this account. Download them to this device, or replace them with the settings on this device? Replacing changes them on every synced device.';
+
+  @override
+  String get syncFirstDownload => 'Download';
+
+  @override
+  String get syncFirstUseDevice => 'Use this device';
+
+  @override
+  String get syncHistoryTitle => 'Earlier settings';
+
+  @override
+  String get syncHistoryBody =>
+      'This device keeps its settings from before a sync changed them, so you can go back. Lists, notes and highlights are not included.';
+
+  @override
+  String get syncHistoryKeep => 'Copies to keep';
+
+  @override
+  String get syncHistoryEmpty => 'Nothing kept yet';
+
+  @override
+  String get syncHistoryBeforeSync => 'Before a sync';
+
+  @override
+  String get syncHistoryBeforeDownload => 'Before a download';
+
+  @override
+  String get syncHistoryBeforeGoBack => 'Before going back';
+
+  @override
+  String get syncHistoryGoBack => 'Go back';
+
+  @override
+  String get syncHistoryGoBackTitle => 'Go back to these settings?';
+
+  @override
+  String syncHistoryGoBackBody(String when) {
+    return 'This device goes back to its settings from $when. Your other devices get them on their next sync.';
+  }
+
+  @override
+  String get syncHistoryRestored => 'Settings restored';
+
+  @override
+  String get signInTvSameKeyNote =>
+      'The TV signs in with the same key as this phone.';
+
+  @override
+  String get tvOpenInReader => 'Open in reader';
+
+  @override
+  String get settingsAutoDownloadShows => 'Auto-download podcasts';
+
+  @override
+  String get settingsAutoDownloadShowsOnSubtitle =>
+      'Starting an episode keeps that podcast\'s next episodes downloaded';
+
+  @override
+  String get settingsAutoDownloadShowsOffSubtitle =>
+      'Turn on downloads yourself from each podcast\'s episode list';
 }

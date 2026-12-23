@@ -52,10 +52,13 @@ import 'services/read_listen_sync.dart';
 import 'services/window_backdrop.dart';
 import 'widgets/edge_swipe_guard.dart';
 import 'widgets/reader_frame.dart';
+import 'widgets/reduce_motion.dart';
 import 'widgets/tap_spot.dart';
 import 'widgets/mini_player_view.dart';
 import 'widgets/click_cursor_host.dart';
 import 'services/windows_media_controls.dart';
+import 'services/frame_watch.dart';
+import 'services/full_screen.dart';
 import 'services/log_service.dart';
 import 'services/cover_cache_manager.dart';
 import 'services/quick_actions_service.dart';
@@ -128,6 +131,14 @@ ColorScheme manualColorScheme(Color seed, Brightness brightness) {
       : Colors.black;
   return base.copyWith(primary: seed, onPrimary: onSeed);
 }
+/// The usual page slide in half the time, for the Faster animations setting.
+class _FasterPageTransitionsBuilder extends CupertinoPageTransitionsBuilder {
+  const _FasterPageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => super.transitionDuration * 0.5;
+}
+
 /// Route transition that just shows the page - e-ink panels smear animations
 /// into a mess of ghosting, so pages should simply appear.
 class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
@@ -144,7 +155,12 @@ class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
       child;
 }
 
-/// Whether to disable the fade animation when switching bottom nav tabs.
+TransitionBuilder _reduceMotion(TransitionBuilder? inner) => (context, child) => ReduceMotion(
+      level: motionLevelNotifier,
+      child: inner == null ? child! : inner(context, child),
+    );
+
+/// Quick transitions for the library grid (kept in sync with the motion level).
 final ValueNotifier<bool> snappyTransitionsNotifier = ValueNotifier(false);
 
 /// User-selected language override. null means follow the system language.
@@ -261,6 +277,7 @@ final ValueNotifier<bool> einkModeNotifier = ValueNotifier(false);
 void applyEinkModeTheme(bool value) {
   PlayerSettings.einkMode = value;
   einkModeNotifier.value = value;
+  syncExpressiveLook();
 }
 
 /// Push every appearance setting from storage into the notifiers that drive
@@ -270,12 +287,12 @@ void applyEinkModeTheme(bool value) {
 /// nothing has told the theme it moved.
 Future<void> applyAppearanceFromPrefs() async {
   applyThemeMode(await PlayerSettings.getThemeMode());
+  await PlayerSettings.settleLook();
   applyFlatBackground(await PlayerSettings.getFlatBackground());
   applyTonalBackground(await PlayerSettings.getTonalBackground());
   applyEinkModeTheme(await PlayerSettings.getEinkMode());
   // A TV has only the Expressive look.
-  expressiveNotifier.value = AppPlatform.isTv ||
-      (AppPlatform.isAndroid && await PlayerSettings.getMaterialExpressive());
+  setExpressiveLook(AppPlatform.isTv || await PlayerSettings.getMaterialExpressive());
   applyColorSource(await PlayerSettings.getColorSource());
   applyManualSeed(await PlayerSettings.getManualSeedColor());
   await applyWallpaperSeed();
@@ -284,6 +301,7 @@ Future<void> applyAppearanceFromPrefs() async {
   applyUseColorEverywhere(await PlayerSettings.getUseColorEverywhere());
   applyTrueCoverColors(await PlayerSettings.getTrueCoverColors());
   coloredIconsNotifier.value = await PlayerSettings.getColoredIcons();
+  motionLevelNotifier.value = await PlayerSettings.getMotionLevel();
   await applyOrientationLock();
 }
 
@@ -372,12 +390,12 @@ void main(List<String> args) async {
       savedTheme = 'dark';
     }
     applyThemeMode(savedTheme);
+    await PlayerSettings.settleLook();
     flatNotifier.value = await PlayerSettings.getFlatBackground();
     tonalNotifier.value = await PlayerSettings.getTonalBackground();
     applyEinkModeTheme(await PlayerSettings.getEinkMode());
     // A TV has only the Expressive look.
-    expressiveNotifier.value = AppPlatform.isTv ||
-        (AppPlatform.isAndroid && await PlayerSettings.getMaterialExpressive());
+    setExpressiveLook(AppPlatform.isTv || await PlayerSettings.getMaterialExpressive());
     colorSourceNotifier.value = await PlayerSettings.getColorSource();
     manualSeedNotifier.value = Color(await PlayerSettings.getManualSeedColor());
     await applyWallpaperSeed();
@@ -388,7 +406,7 @@ void main(List<String> args) async {
     coloredIconsNotifier.value = await PlayerSettings.getColoredIcons();
     final savedLang = await PlayerSettings.getLanguage();
     if (savedLang.isNotEmpty) localeNotifier.value = Locale(savedLang);
-    snappyTransitionsNotifier.value = await PlayerSettings.getSnappyTransitions();
+    motionLevelNotifier.value = await PlayerSettings.getMotionLevel();
     classicWordingNotifier.value = await PlayerSettings.getClassicWording();
     PlayerSettings.showExplicitBadge = await PlayerSettings.getShowExplicitBadge();
     PlayerSettings.showEbookBadge = await PlayerSettings.getShowEbookBadge();
@@ -403,6 +421,8 @@ void main(List<String> args) async {
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
+    PlayerSettings.haptics = await PlayerSettings.getHaptics();
+    await PlayerSettings.getCardBackground();
     // Restore last cover seed color so the theme doesn't flash on startup
     {
       final seedInt = await PlayerSettings.getCoverSeedColor();
@@ -448,6 +468,9 @@ void main(List<String> args) async {
     } catch (_) {}
   }
 
+  FullScreen.closesSomething = () => rootNavigatorKey.currentState?.canPop() ?? false;
+  FullScreen.start();
+
   runApp(
     MultiProvider(
       providers: [
@@ -484,6 +507,7 @@ class AbsorbApp extends StatelessWidget {
         gradientIntensityNotifier,
         useColorEverywhereNotifier,
         einkModeNotifier,
+        motionLevelNotifier,
       ]),
       builder: (context, _) {
         final isEink = einkModeNotifier.value;
@@ -618,13 +642,20 @@ class AbsorbApp extends StatelessWidget {
           );
         }
 
-            final pageTransition = isEink
+            final pageTransition = isEink || motionLevelNotifier.value == MotionLevel.off
                 ? const PageTransitionsTheme(
                     builders: {
                       TargetPlatform.android: _InstantPageTransitionsBuilder(),
                       TargetPlatform.iOS: _InstantPageTransitionsBuilder(),
                     },
                   )
+                : motionLevelNotifier.value == MotionLevel.faster
+                    ? const PageTransitionsTheme(
+                        builders: {
+                          TargetPlatform.android: _FasterPageTransitionsBuilder(),
+                          TargetPlatform.iOS: _FasterPageTransitionsBuilder(),
+                        },
+                      )
                 : const PageTransitionsTheme(
                     builders: {
                       TargetPlatform.android: CupertinoPageTransitionsBuilder(),
@@ -643,7 +674,7 @@ class AbsorbApp extends StatelessWidget {
               // them after OK, instead of keeping every arrow once reached.
               // Material's focus highlight is a faint wash, invisible from
               // the couch; a TV gets a strong one.
-              builder: AppPlatform.isTv
+              builder: _reduceMotion(AppPlatform.isTv
                   ? (context, child) {
                       final theme = Theme.of(context);
                       return MediaQuery(
@@ -673,7 +704,7 @@ class AbsorbApp extends StatelessWidget {
                           ? (context, child) => WebMiniHost(child: ClickCursorHost(child: child!))
                           : AppPlatform.isAndroid
                               ? (context, child) => EdgeSwipeGuard(child: child!)
-                              : null,
+                              : null),
               locale: overrideLocale,
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
@@ -888,11 +919,9 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   void _queueSetupLink(Uri uri) {
-    if (TvPairLink.isTvLink(uri)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _openTvLink(uri));
-      return;
-    }
-    if (!SetupLinkService.isSetupLink(uri)) return;
+    // A TV's code waits its turn like a setup link: opened by the link, the
+    // app has not loaded its saved sign-in yet.
+    if (!TvPairLink.isTvLink(uri) && !SetupLinkService.isSetupLink(uri)) return;
     if (_pendingSetupLink == uri || _activeSetupLink == uri) return;
     _pendingSetupLink = uri;
     _tryHandleSetupLink();
@@ -921,6 +950,10 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _handleSetupLink(Uri link) async {
+    if (TvPairLink.isTvLink(link)) {
+      _openTvLink(link);
+      return;
+    }
     await handleSetupLinkLogin(context, link);
   }
 
@@ -995,6 +1028,7 @@ class _AuthGateState extends State<AuthGate> {
       final loggingEnabled = await PlayerSettings.getLoggingEnabled();
       await LogService().init(loggingEnabled);
     } catch (_) {}
+    FrameWatch.start();
 
     final sw = Stopwatch()..start();
     debugPrint('[Init] _initServices started');
@@ -1018,12 +1052,12 @@ class _AuthGateState extends State<AuthGate> {
       scopedTheme = 'dark';
     }
     applyThemeMode(scopedTheme);
+    await PlayerSettings.settleLook();
     flatNotifier.value = await PlayerSettings.getFlatBackground();
     tonalNotifier.value = await PlayerSettings.getTonalBackground();
     applyEinkModeTheme(await PlayerSettings.getEinkMode());
     // A TV has only the Expressive look.
-    expressiveNotifier.value = AppPlatform.isTv ||
-        (AppPlatform.isAndroid && await PlayerSettings.getMaterialExpressive());
+    setExpressiveLook(AppPlatform.isTv || await PlayerSettings.getMaterialExpressive());
     colorSourceNotifier.value = await PlayerSettings.getColorSource();
     manualSeedNotifier.value = Color(await PlayerSettings.getManualSeedColor());
     await applyWallpaperSeed();
@@ -1033,6 +1067,7 @@ class _AuthGateState extends State<AuthGate> {
     trueCoverColorsNotifier.value = await PlayerSettings.getTrueCoverColors();
     coloredIconsNotifier.value = await PlayerSettings.getColoredIcons();
     snappyTransitionsNotifier.value = await PlayerSettings.getSnappyTransitions();
+    motionLevelNotifier.value = await PlayerSettings.getMotionLevel();
     classicWordingNotifier.value = await PlayerSettings.getClassicWording();
     PlayerSettings.showExplicitBadge = await PlayerSettings.getShowExplicitBadge();
     PlayerSettings.showEbookBadge = await PlayerSettings.getShowEbookBadge();
@@ -1047,6 +1082,8 @@ class _AuthGateState extends State<AuthGate> {
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
+    PlayerSettings.haptics = await PlayerSettings.getHaptics();
+    await PlayerSettings.getCardBackground();
     // Rotation lock: main() applied it before scope was active, so that pass
     // read the never-written unscoped key and always came up unlocked. The
     // timeout matters: on a headless boot (Android Auto bind) there is no

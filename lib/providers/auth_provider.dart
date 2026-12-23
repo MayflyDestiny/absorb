@@ -14,6 +14,7 @@ import '../services/ebook_preferences.dart';
 import '../services/ebook_progress_store.dart';
 import '../services/equalizer_service.dart';
 import '../services/session_cache.dart';
+import '../services/settings_sync_service.dart';
 import '../services/socket_service.dart';
 import '../services/server_backend.dart';
 import '../services/signed_out_playback.dart';
@@ -88,6 +89,12 @@ class AuthProvider extends ChangeNotifier {
 
   /// Current access token (or legacy token for old servers).
   String? get token => _accessToken;
+
+  /// The sign-in is one token that is never traded for a new one: an API
+  /// key, or an older server's own. Another device can use the same one
+  /// without either being signed out.
+  bool get signedInWithFixedToken =>
+      _isLegacyToken && (_refreshToken == null || _refreshToken!.isEmpty) && (_accessToken?.isNotEmpty ?? false);
   String? get serverUrl => _serverUrl;
   String? get activeServerUrl => (_useLocalServer && _localServerUrl.isNotEmpty)
       ? _localServerUrl
@@ -833,6 +840,11 @@ class AuthProvider extends ChangeNotifier {
       return false;
     }
     if (login.data == null) {
+      if (login.statusCode == 429) {
+        _errorMessage = l?.authTooManyTries ??
+            'Too many sign-in tries. Wait a few minutes and try again.';
+        return false;
+      }
       _errorMessage = login.statusCode == 401
           ? _loginFailureMessage(login.failure, login.statusCode, l)
           : await _wrongServerTypeMessage(url, backend, customHeaders, l) ??
@@ -950,6 +962,7 @@ class AuthProvider extends ChangeNotifier {
 
     _pushSessionToWear();
     _startOnAbsorbingAfterAccountChange = true;
+    unawaited(SettingsSyncService().onAccountChanged());
     _isLoading = false;
     notifyListeners();
     return true;
@@ -1127,6 +1140,7 @@ class AuthProvider extends ChangeNotifier {
 
     _pushSessionToWear();
     _startOnAbsorbingAfterAccountChange = true;
+    unawaited(SettingsSyncService().onAccountChanged());
     _isLoading = false;
     notifyListeners();
     return true;
@@ -1250,6 +1264,7 @@ class AuthProvider extends ChangeNotifier {
 
     _pushSessionToWear();
     _startOnAbsorbingAfterAccountChange = true;
+    unawaited(SettingsSyncService().onAccountChanged());
     _isLoading = false;
     notifyListeners();
     return true;
@@ -1616,6 +1631,7 @@ class AuthProvider extends ChangeNotifier {
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
     PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
+    PlayerSettings.haptics = await PlayerSettings.getHaptics();
 
     // The look of the app is kept per account too, and was only read at
     // startup: the theme, colors and Material 3 Expressive shapes stayed the
@@ -1747,6 +1763,7 @@ class AuthProvider extends ChangeNotifier {
       debugPrint('[Auth] Media proxy did not start: $e');
     }
     _pushSessionToWear();
+    unawaited(SettingsSyncService().onAccountChanged());
     notifyListeners();
     return true;
   }

@@ -8,6 +8,7 @@ import '../services/download_service.dart';
 import '../utils/phone_sideways.dart';
 import 'absorbing_shared.dart';
 import 'book_card.dart';
+import 'book_details_card.dart' show CoverOrigin;
 import 'author_card.dart';
 import 'series_card.dart';
 import 'episode_list_sheet.dart';
@@ -430,6 +431,11 @@ class _EpisodeCard extends StatelessWidget {
     final showTitle = metadata['title'] as String? ?? '';
     final coverUrl = lib.getCoverUrl(itemId);
     final isSubscribed = lib.isPodcastSubscribed(itemId);
+    final coverPicture = coverUrl == null
+        ? ColoredBox(color: cs.surfaceContainerHigh)
+        : isLocalFilePath(coverUrl)
+        ? Image.file(File(coverUrl), fit: BoxFit.cover)
+        : Image.network(coverUrl, fit: BoxFit.cover, headers: lib.mediaHeaders);
 
     // Get episode info from recentEpisode
     final episode = item['recentEpisode'] as Map<String, dynamic>?;
@@ -464,41 +470,53 @@ class _EpisodeCard extends StatelessWidget {
                 episode,
                 sourcePlaylistId: sourcePlaylistId,
               ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Square cover
-          AspectRatio(
-            aspectRatio: 1,
-            child: Card(
-              elevation: 0,
-              margin: EdgeInsets.zero,
-              color: cs.surfaceContainerHigh,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (coverUrl != null)
-                    isLocalFilePath(coverUrl)
-                        ? BlurPaddedCover(
-                            blurChild: Image.file(File(coverUrl), fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-                            child: Image.file(File(coverUrl), fit: BoxFit.contain,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Square cover
+            AspectRatio(
+              aspectRatio: 1,
+              child: CoverOrigin(
+                item: item,
+                cover: coverPicture,
+                child: Card(
+                elevation: 0,
+                margin: EdgeInsets.zero,
+                color: cs.surfaceContainerHigh,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (coverUrl != null)
+                      isLocalFilePath(coverUrl)
+                          ? BlurPaddedCover(
+                              blurChild: softCover(coverUrl),
+                              child: Image.file(
+                                File(coverUrl),
+                                fit: BoxFit.contain,
                                 errorBuilder: (_, __, ___) => Container(
                                   color: cs.surfaceContainerHigh,
-                                  child: Icon(Icons.podcasts_rounded, size: 32,
-                                    color: cs.onSurfaceVariant.withValues(alpha: 0.3)))))
-                        : BlurPaddedCover(
-                            blurChild: CachedNetworkImage(imageUrl: coverUrl, fit: BoxFit.cover,
-                                httpHeaders: lib.mediaHeaders,
-                                errorWidget: (_, __, ___) => const SizedBox.shrink()),
-                            child: CachedNetworkImage(imageUrl: coverUrl, fit: BoxFit.contain,
-                                httpHeaders: lib.mediaHeaders,
-                                errorWidget: (_, __, ___) => Container(
+                                  child: Icon(
+                                    Icons.podcasts_rounded,
+                                    size: 32,
+                                    color: cs.onSurfaceVariant.withValues(
+                                      alpha: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : BlurPaddedCover(
+                              blurChild: softCover(coverUrl, headers: lib.mediaHeaders),
+                              child: Image.network(
+                                coverUrl,
+                                fit: BoxFit.contain,
+                                headers: lib.mediaHeaders,
+                                errorBuilder: (_, __, ___) => Container(
                                   color: cs.surfaceContainerHigh,
                                   child: Icon(Icons.podcasts_rounded, size: 32,
                                     color: cs.onSurfaceVariant.withValues(alpha: 0.3)))))
@@ -553,6 +571,7 @@ class _EpisodeCard extends StatelessWidget {
                       ),
                     ),
                 ],
+              ),
               ),
             ),
           ),

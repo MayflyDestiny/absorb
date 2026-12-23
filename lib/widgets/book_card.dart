@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image_platform_interface/cached_network_image_platform_interface.dart'
+    show ImageRenderMethodForWeb;
 import '../l10n/app_localizations.dart';
 import 'cover_badges.dart';
 import '../services/narrated_books.dart';
@@ -554,7 +556,7 @@ class _CoverImage extends StatelessWidget {
       if (file.existsSync()) {
         return EinkCoverTone(child: BlurPaddedCover(
           enabled: isSquare,
-          blurChild: Image.file(file, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+          blurChild: softCover(coverUrl!),
           child: Image.file(file, fit: effectiveFit, errorBuilder: (_, __, ___) => _placeholder()),
         ));
       }
@@ -563,14 +565,8 @@ class _CoverImage extends StatelessWidget {
 
     return EinkCoverTone(child: BlurPaddedCover(
       enabled: isSquare,
-      blurChild: CachedNetworkImage(
-        imageUrl: coverUrl!,
-        fit: BoxFit.cover,
-        httpHeaders: httpHeaders,
-        useOldImageOnUrlChange: true,
-        errorWidget: (_, __, ___) => const SizedBox.shrink(),
-      ),
-      child: CachedNetworkImage(
+      blurChild: softCover(coverUrl!, headers: httpHeaders),
+      child: CachedNetworkImage(imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet, 
         imageUrl: coverUrl!,
         fit: effectiveFit,
         httpHeaders: httpHeaders,

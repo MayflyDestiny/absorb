@@ -433,8 +433,30 @@
   "absorbingPanelPin": "Keep open beside the player",
   "absorbingPanelUnpin": "Float over the player",
   "miniPlayer": "Mini player",
+  "fullScreenWindow": "Full screen",
+  "fullScreenLeave": "Leave full screen",
   "miniPlayerBack": "Back to Absorb",
   "desktopAbsorbingQueueHint": "Use Add to Absorbing on a book or episode to put it here. Items play in this order.",
+  "desktopUnknownAuthor": "Unknown author",
+  "desktopMute": "Mute",
+  "desktopUnmute": "Unmute",
+  "desktopVolumePercent": "Volume {percent} percent",
+  "@desktopVolumePercent": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "desktopReplaceCovers": "Replace covers",
+  "desktopReplaceDetails": "Replace details",
+  "workspaceAccount": "Account",
+  "workspaceDeselect": "Deselect",
+  "workspaceSmallerCovers": "Smaller covers",
+  "workspaceBiggerCovers": "Bigger covers",
+  "workspaceKeepSidebarOpen": "Keep sidebar expanded",
+  "workspaceUnpinSidebar": "Unpin sidebar",
+  "workspaceSmartScope": "Smart Scope",
   "absorbingDone": "Done",
   "absorbingNoDownloadedEpisodes": "No downloaded episodes",
   "absorbingNoDownloadedBooks": "No downloaded books",
@@ -900,7 +922,7 @@
   "useColorEverywhereSubtitle": "Also color book detail pages and the player card with your set color instead of each book's cover",
   "flatBackgroundLabel": "Flat background",
   "flatBackgroundSubtitle": "No glow behind the pages. Pure black in dark mode for OLED screens.",
-  "appStyleLabel": "Style",
+  "appStyleLabel": "App pages",
   "appStyleGlow": "Glow",
   "appStyleTonal": "Tonal",
   "appStyleFlat": "Flat",
@@ -925,9 +947,16 @@
   "startScreenLibrary": "Library",
   "startScreenAbsorb": "Absorb",
   "startScreenStats": "Stats",
-  "disablePageFade": "Disable page fade",
-  "disablePageFadeOnSubtitle": "Pages switch instantly",
-  "disablePageFadeOffSubtitle": "Pages fade when switching tabs",
+  "animationsLabel": "Animations",
+  "animationsDefault": "Default",
+  "animationsFaster": "Faster",
+  "animationsOff": "Off",
+  "animationsDefaultSubtitle": "Pages slide and cards grow and flip",
+  "animationsFasterSubtitle": "The same moves in about half the time",
+  "animationsOffSubtitle": "Everything opens and switches instantly",
+  "hapticFeedback": "Haptic feedback",
+  "hapticFeedbackOnSubtitle": "A light tap back when you press or drag",
+  "hapticFeedbackOffSubtitle": "No vibration when you press or drag",
   "rectangleBookCovers": "Rectangle book covers",
   "progressTextSize": "Progress text size",
   "rectangleBookCoversOnSubtitle": "Covers display in 2:3 book proportion",
@@ -1392,7 +1421,29 @@
   "breqReady": "Ready in your library",
   "breqSomethingWrong": "Something went wrong",
   "breqShowHidden": "Show hidden",
+  "yirShareWeek": "Share your week",
+  "yirShareMonth": "Share your month",
   "yirShareYear": "Share your year",
+  "yirTotalTime": "Total time",
+  "yirDailyAverage": "Daily average",
+  "yirSessions": "Sessions",
+  "yirParts": "What's on it",
+  "yirPartsHint": "Drag to change the order",
+  "yirNumbers": "Numbers",
+  "yirChart": "Chart",
+  "yirHowManyBooks": "How many books",
+  "yirBackground": "Background",
+  "yirBackgroundColor": "Color",
+  "yirBackgroundCover": "Book cover",
+  "yirBackgroundPlain": "Plain",
+  "yirOwnTitle": "Your own title",
+  "yirBookOrder": "Book order",
+  "yirOrderTime": "Most time",
+  "yirOrderRating": "Your rating",
+  "yirOrderMine": "My order",
+  "yirArrangeBooks": "Arrange books",
+  "yirArrangeHint": "Drag your favorites to the top",
+  "yirMoveToTop": "Move to top",
   "yirShareStats": "Share your stats",
   "yirWeek": "Week",
   "yirMonth": "Month",
@@ -1471,6 +1522,9 @@
   "yirListened": "Listened",
   "yirTopAuthors": "Top authors",
   "yirTopBook": "Top book",
+  "yirBooksListened": "Books listened",
+  "yirTopNarrator": "Top narrator",
+  "yirLongestFinished": "Longest finished",
   "yirShare": "Share",
   "yirSavePicture": "Save picture",
   "yirSaved": "Saved to Downloads",
@@ -1983,6 +2037,14 @@
   "cancelTimer": "Cancel timer",
   "chaptersLeftCount": "{count} ch left",
   "@chaptersLeftCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chaptersShortCount": "{count} ch",
+  "@chaptersShortCount": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -2684,6 +2746,7 @@
   "absorbAudioNotDownloadedEbookOnly": "Audio not downloaded, ebook only",
   "fullyAbsorbed": "Fully Absorbed",
   "fullyAbsorbAction": "Fully Absorb",
+  "fullyAbsorbAllAction": "Fully Absorb All",
   "removeFromAbsorbing": "Remove from Absorbing",
   "addToAbsorbing": "Add to Absorbing",
   "absorbNext": "Absorb Next",
@@ -3186,6 +3249,8 @@
   "coverPlayPauseOnSubtitle": "On - tap cover art to play/pause",
   "coverPlayPauseOffSubtitle": "Off - dedicated play/pause button in controls",
   "cardBackground": "Card background",
+  "bookCardsBackground": "Book cards",
+  "bookCardsBackgroundSubtitle": "Behind the player card and book details",
   "cardBackgroundBlurred": "Blurred",
   "cardBackgroundGradient": "Gradient",
   "queueModeMergedSubtitle": "Playback stops, manual queue, or auto-plays next item",
@@ -3528,6 +3593,25 @@
   "cardIconsOnlyChip": "Icons only",
   "cardMoreInGridChip": "\"More\" in grid",
   "cardLayoutHidden": "Hidden",
+  "roundNameWake": "Screen on",
+  "roundNameFind": "Find",
+  "roundNameTranscript": "Transcript",
+  "cardLayoutLimit": "Up to {count} buttons on the card",
+  "@cardLayoutLimit": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cardLayoutLimitBar": "Up to {count} buttons in the bar, counting More",
+  "@cardLayoutLimitBar": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "speed": "Speed",
   "details": "Details",
   "episodeDetailsLabel": "Episode Details",
@@ -4177,6 +4261,7 @@
   "episodeListSubscribe": "Subscribe",
   "episodeListShowFinishedEpisodes": "Show Finished Episodes",
   "episodeListHideFinishedEpisodes": "Hide Finished Episodes",
+  "episodeListHideFinished": "Hide finished",
   "episodeListShowSettings": "Show Settings",
   "episodeListPlaysNewerToOlder": "Plays newer to older episodes",
   "episodeListPlaysOlderToNewer": "Plays older to newer episodes",
@@ -5398,7 +5483,7 @@
   "tipsSheetQuickBookmarksTitle": "Quick Bookmarks",
   "tipsSheetQuickBookmarksDesc": "Long-press the bookmark button on any card to instantly drop a bookmark at your current position without opening the bookmark sheet.",
   "tipsSheetCoverPlayPauseTitle": "Cover Play/Pause",
-  "tipsSheetCoverPlayPauseDesc": "Turn on Cover play/pause in Settings under Absorbing Cards, then tap the cover on any card to play or pause. The controls below lose their play button to make room.",
+  "tipsSheetCoverPlayPauseDesc": "Turn on Cover play/pause in Settings under Playback, then tap the cover on any card to play or pause. The controls below lose their play button to make room.",
   "tipsSheetFullScreenPlayerTitle": "Full Screen Player",
   "tipsSheetFullScreenPlayerDesc": "Swipe up on any absorbing card to open the full screen player. Swipe down to dismiss it.",
   "tipsSheetQuickAddAbsorbingTitle": "Quick Add to Absorbing",
@@ -5472,7 +5557,7 @@
   "tipsSheetEditLayoutTitle": "Arrange the Card's Buttons",
   "tipsSheetEditLayoutDesc": "Open More on a card and tap the pencil to pick which buttons show on the card and in what order.",
   "tipsSheetAppLookTitle": "Color From the Cover",
-  "tipsSheetAppLookDesc": "In Settings under Appearance, let the app take its color from the book you're playing. The Tonal style carries that color through every page.",
+  "tipsSheetAppLookDesc": "In Settings under Appearance, let the app take its color from the book you're playing. The Tonal background carries that color through every page.",
   "tipsSectionListening": "Listening",
   "tipsSectionReading": "Reading",
   "tipsSectionFinding": "Finding books",
@@ -5602,6 +5687,7 @@
     }
   },
   "authInvalidUsernameOrPassword": "Invalid username or password",
+  "authTooManyTries": "Too many sign-in tries. Wait a few minutes and try again.",
   "authInvalidApiKey": "Invalid API key",
   "authLoginFailedDetail": "Login failed - check your server address and credentials",
   "authUnexpectedServerResponse": "Unexpected server response",
@@ -6288,7 +6374,7 @@
   "statsBooks": "Books",
   "statsPodcasts": "Podcasts",
   "statsBooksSize": "Books size",
-  "statsYearReview": "Year in review",
+  "statsYearReview": "Year in Review",
   "statsNoYearData": "No data for this year",
   "statsListeningTime": "Listening time",
   "statsSessions": "Sessions",
@@ -6505,6 +6591,7 @@
   "classicDownloadToAbsorb": "Download to Play",
   "classicFullyAbsorbed": "Finished",
   "classicFullyAbsorbAction": "Mark Finished",
+  "classicFullyAbsorbAllAction": "Mark All Finished",
   "classicAddToAbsorbing": "Add to Now Playing",
   "classicAbsorbNext": "Play Next",
   "classicAbsorbLast": "Play Last",
@@ -6610,6 +6697,7 @@
   "readerCouldNotOpen": "This ebook couldn't be opened. The file may be damaged.",
   "moreActions": "More",
   "readerChapters": "Chapters",
+  "readerAudioChapters": "Audio chapters",
   "readerSettings": "Reader Settings",
   "readerBarDisplay": "Reading",
   "readerFontSize": "Font Size",
@@ -7799,9 +7887,10 @@
   "coverSlotAudiobook": "Audiobook cover",
   "coverSlotBook": "Book cover",
   "cardButtonShape": "Button shape",
-  "cardButtonShapeSubtitle": "Wide pills in a grid, or round buttons with their names under them",
+  "cardButtonShapeSubtitle": "Wide pills in a grid, round buttons with their names under them, or one bar of icons",
   "cardButtonShapePills": "Pills",
   "cardButtonShapeRound": "Round",
+  "cardButtonShapeBar": "Bar",
   "cardButtonFill": "Button background",
   "cardButtonFillSubtitle": "How the buttons on the player card are filled",
   "cardButtonFillClear": "Clear",
@@ -7832,6 +7921,10 @@
   "comicBookmarkRemoveFailed": "Couldn't remove the bookmark from the server. Try again when you're online.",
   "comicLeftToRight": "Left to right",
   "comicRightToLeft": "Right to left (manga)",
+  "readerDirection": "Direction",
+  "@readerDirection": {
+    "description": "Short name under the reading direction button in the comic reader's bottom panel"
+  },
   "comicNeedsConnection": "This comic opens page by page from your server, so it needs a connection.",
   "comicNoPages": "No pages found in this comic.",
   "coverProviderBest": "Best",
@@ -10194,7 +10287,25 @@
   "trueCoverColorsSubtitle": "Keep each book's color close to its cover instead of softening it",
   "sectionGeneral": "General",
   "settingsGroupGlow": "Glow",
-  "settingsGroupStyle": "Style",
+  "settingsGroupStyle": "Backgrounds",
+  "settingsGroupPlayerCard": "Player card",
+  "settingsClassicWording": "Classic wording",
+  "settingsClassicWordingOnSubtitle": "Using \"Play\", \"Now Playing\", \"Finished\"",
+  "settingsClassicWordingOffSubtitle": "Using \"Absorb\", \"Absorbing\", \"Fully Absorbed\"",
+  "settingsLockRotation": "Lock rotation",
+  "settingsLockRotationOnSubtitle": "Screen stays in portrait",
+  "settingsLockRotationOffSubtitle": "Screen can rotate with the device",
+  "settingsDuckInterruptions": "Duck brief interruptions",
+  "settingsDuckInterruptionsOnSubtitle": "Notifications and prompts lower the volume instead of pausing",
+  "settingsDuckInterruptionsOffSubtitle": "Notifications and prompts pause playback",
+  "settingsAutoDownloadSeries": "Auto-download series",
+  "settingsAutoDownloadSeriesOnSubtitle": "Starting a book in a series keeps the next books downloaded",
+  "settingsAutoDownloadSeriesOffSubtitle": "Turn on series downloads yourself from the series menu",
+  "backgroundLabel": "Background",
+  "expressiveShapesLabel": "Expressive shapes",
+  "expressiveShapesOnSubtitle": "Rounder shapes that squish when pressed",
+  "expressiveShapesOffSubtitle": "Standard buttons and shapes",
+  "backgroundPlain": "Plain",
   "glowStrengthLabel": "Glow strength",
   "appColorLabel": "App color",
   "appColorSoftCover": "Soft cover",
@@ -10208,6 +10319,8 @@
   "keepPlayingWithOtherAudioOffSubtitle": "Pauses when another app starts its own audio",
   "iconColorsLabel": "Icon colors",
   "iconColorsSubtitle": "Use the app accent color for icons in stats and settings.",
+  "appColorCover": "Cover",
+  "appColorCoverDescription": "Follows the cover of the playing book. Tonal strength sets how much of its color shows",
   "bookDockJoinTitle": "New book or one you have?",
   "bookDockJoinHint": "Adding to a book you have puts this file in that book's folder as another format.",
   "bookDockJoinNewBook": "Add as a new book",
@@ -10383,5 +10496,117 @@
         "type": "int"
       }
     }
-  }
+  },
+  "appShellDockTab": "Dock",
+  "lpFinishedOnAnotherDevice": "Finished on another device",
+  "bookDockBulkFiled": "{count, plural, =1{Added 1 file to {library}} other{Added {count} files to {library}}}",
+  "@bookDockBulkFiled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "library": {
+        "type": "String"
+      }
+    }
+  },
+  "bookDockBulkFiledSome": "Added {added} of {total} to {library}",
+  "@bookDockBulkFiledSome": {
+    "placeholders": {
+      "added": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "library": {
+        "type": "String"
+      }
+    }
+  },
+  "bookDockBulkUsedFound": "Used the found details on {used} of {total}",
+  "@bookDockBulkUsedFound": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "bookDockBulkLookingUp": "{count, plural, =1{Looking up details for 1 file} other{Looking up details for {count} files}}",
+  "@bookDockBulkLookingUp": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "bookDockBulkRemoveBody": "{count, plural, =1{This deletes 1 file from the server.} other{This deletes {count} files from the server.}}",
+  "@bookDockBulkRemoveBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "bookDockBulkRemoved": "{count, plural, =1{Removed 1 file from Book Dock} other{Removed {count} files from Book Dock}}",
+  "@bookDockBulkRemoved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "bookDockBulkRemovedSome": "Removed {removed} of {total} from Book Dock",
+  "@bookDockBulkRemovedSome": {
+    "placeholders": {
+      "removed": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "startWithWindowsLabel": "Start with Windows",
+  "startWithWindowsSubtitle": "Open the app when you sign in to this computer",
+  "startWithWindowsFailed": "Could not change this in Windows",
+  "readerFontNewerVersion": "A newer version is out: {name}",
+  "@readerFontNewerVersion": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "readerFontGetNewer": "Get the newer version",
+  "syncFirstTitle": "Your server already has settings",
+  "syncFirstBody": "Another device has synced settings for this account. Download them to this device, or replace them with the settings on this device? Replacing changes them on every synced device.",
+  "syncFirstDownload": "Download",
+  "syncFirstUseDevice": "Use this device",
+  "syncHistoryTitle": "Earlier settings",
+  "syncHistoryBody": "This device keeps its settings from before a sync changed them, so you can go back. Lists, notes and highlights are not included.",
+  "syncHistoryKeep": "Copies to keep",
+  "syncHistoryEmpty": "Nothing kept yet",
+  "syncHistoryBeforeSync": "Before a sync",
+  "syncHistoryBeforeDownload": "Before a download",
+  "syncHistoryBeforeGoBack": "Before going back",
+  "syncHistoryGoBack": "Go back",
+  "syncHistoryGoBackTitle": "Go back to these settings?",
+  "syncHistoryGoBackBody": "This device goes back to its settings from {when}. Your other devices get them on their next sync.",
+  "@syncHistoryGoBackBody": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "syncHistoryRestored": "Settings restored",
+  "signInTvSameKeyNote": "The TV signs in with the same key as this phone.",
+  "tvOpenInReader": "Open in reader",
+  "settingsAutoDownloadShows": "Auto-download podcasts",
+  "settingsAutoDownloadShowsOnSubtitle": "Starting an episode keeps that podcast's next episodes downloaded",
+  "settingsAutoDownloadShowsOffSubtitle": "Turn on downloads yourself from each podcast's episode list"
 }

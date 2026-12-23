@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +10,7 @@ import '../services/api_service.dart';
 import '../services/audio_player_service.dart';
 import '../services/bookorbit_admin.dart';
 import '../services/download_service.dart';
+import '../services/wording.dart';
 import 'delete_confirm_dialog.dart';
 import 'overlay_toast.dart';
 
@@ -65,14 +68,14 @@ Future<DesktopQuickMatchOptions?> showDesktopQuickMatchDialog(
               const SizedBox(height: 12),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(l.batchReplaceCovers),
+                title: Text(l.desktopReplaceCovers),
                 value: overrideCover,
                 onChanged: (value) =>
                     setLocalState(() => overrideCover = value ?? false),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
-                title: Text(l.batchReplaceDetails),
+                title: Text(l.desktopReplaceDetails),
                 value: overrideDetails,
                 onChanged: (value) =>
                     setLocalState(() => overrideDetails = value ?? false),
@@ -295,6 +298,7 @@ class DesktopBatchActions {
     );
     if (!context.mounted) return success;
     final l = AppLocalizations.of(context)!;
+    if (success && isFinished) lib.rememberFinishedHere(itemIds);
     if (success) await lib.refresh();
     if (!context.mounted) return success;
     showOverlayToast(
@@ -363,6 +367,21 @@ class DesktopBatchActions {
   }
 }
 
+/// One button of a selection bar that brings its own actions.
+class BatchBarAction {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool danger;
+
+  const BatchBarAction({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.danger = false,
+  });
+}
+
 class DesktopBatchActionBar extends StatelessWidget {
   final int selectedCount;
   final int selectableCount;
@@ -379,6 +398,9 @@ class DesktopBatchActionBar extends StatelessWidget {
   final VoidCallback onMarkFinished;
   final VoidCallback onMarkUnfinished;
   final VoidCallback onDelete;
+
+  /// Shown in place of the library's own actions when given.
+  final List<BatchBarAction>? actions;
 
   const DesktopBatchActionBar({
     super.key,
@@ -397,6 +419,7 @@ class DesktopBatchActionBar extends StatelessWidget {
     required this.onMarkFinished,
     required this.onMarkUnfinished,
     required this.onDelete,
+    this.actions,
   });
 
   @override
@@ -405,18 +428,26 @@ class DesktopBatchActionBar extends StatelessWidget {
     final l = AppLocalizations.of(context)!;
     final hasSelection = selectedCount > 0;
     final allSelected = selectableCount > 0 && selectedCount >= selectableCount;
+    // A phone is narrower than the full row of actions, so there the buttons
+    // sit closer and the row shrinks to what is left.
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final density = screenWidth < 600 ? VisualDensity.compact : null;
 
-    return Material(
-      elevation: 10,
-      color: cs.surfaceContainerHigh,
-      shadowColor: Colors.black.withValues(alpha: 0.35),
-      borderRadius: BorderRadius.circular(28),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 52),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: math.max(0, screenWidth - 24)),
+      child: Material(
+        elevation: 10,
+        color: cs.surfaceContainerHigh,
+        shadowColor: Colors.black.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(28),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 52),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (busy) ...[
@@ -447,6 +478,7 @@ class DesktopBatchActionBar extends StatelessWidget {
               Tooltip(
                 message: allSelected ? l.deselectAll : l.selectAll,
                 child: IconButton(
+                  visualDensity: density,
                   onPressed: busy || selectableCount == 0 ? null : onSelectAll,
                   icon: Icon(
                     allSelected
@@ -455,26 +487,39 @@ class DesktopBatchActionBar extends StatelessWidget {
                   ),
                 ),
               ),
-              if (canDownload && onDownload != null)
+              for (final action in actions ?? const <BatchBarAction>[])
+                Tooltip(
+                  message: action.tooltip,
+                  child: IconButton(
+                    visualDensity: density,
+                    onPressed: busy || !hasSelection ? null : action.onPressed,
+                    color: action.danger ? cs.error : null,
+                    icon: Icon(action.icon),
+                  ),
+                ),
+              if (actions == null && canDownload && onDownload != null)
                 Tooltip(
                   message: l.download,
                   child: IconButton(
+                    visualDensity: density,
                     onPressed: busy || !hasSelection ? null : onDownload,
                     icon: const Icon(Icons.download_rounded),
                   ),
                 ),
-              if (canQuickMatch)
+              if (actions == null && canQuickMatch)
                 Tooltip(
                   message: l.quickMatch,
                   child: IconButton(
+                    visualDensity: density,
                     onPressed: busy || !hasSelection ? null : onQuickMatch,
                     icon: const Icon(Icons.auto_fix_high_rounded),
                   ),
                 ),
-              if (canMarkProgress) ...[
+              if (actions == null && canMarkProgress) ...[
                 Tooltip(
-                  message: l.markFinished,
+                  message: Wording.of(context).fullyAbsorbAction,
                   child: IconButton(
+                    visualDensity: density,
                     onPressed: busy || !hasSelection ? null : onMarkFinished,
                     icon: const Icon(Icons.check_circle_outline_rounded),
                   ),
@@ -482,15 +527,17 @@ class DesktopBatchActionBar extends StatelessWidget {
                 Tooltip(
                   message: l.markUnfinished,
                   child: IconButton(
+                    visualDensity: density,
                     onPressed: busy || !hasSelection ? null : onMarkUnfinished,
                     icon: const Icon(Icons.radio_button_unchecked_rounded),
                   ),
                 ),
               ],
-              if (canDelete)
+              if (actions == null && canDelete)
                 Tooltip(
                   message: l.deleteFromServerAction,
                   child: IconButton(
+                    visualDensity: density,
                     onPressed: busy || !hasSelection ? null : onDelete,
                     color: cs.error,
                     icon: const Icon(Icons.delete_outline_rounded),
@@ -499,11 +546,14 @@ class DesktopBatchActionBar extends StatelessWidget {
               Tooltip(
                 message: l.downloadsCancelSelection,
                 child: IconButton(
+                  visualDensity: density,
                   onPressed: busy ? null : onClear,
                   icon: const Icon(Icons.close_rounded),
                 ),
               ),
             ],
+              ),
+            ),
           ),
         ),
       ),

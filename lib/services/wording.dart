@@ -37,6 +37,8 @@ class Wording {
       classic ? _l.classicFullyAbsorbed : _l.fullyAbsorbed;
   String get fullyAbsorbAction =>
       classic ? _l.classicFullyAbsorbAction : _l.fullyAbsorbAction;
+  String get fullyAbsorbAll =>
+      classic ? _l.classicFullyAbsorbAllAction : _l.fullyAbsorbAllAction;
 
   // ── Now Playing list ──
   String get addToAbsorbing =>

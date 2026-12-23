@@ -723,6 +723,21 @@ class DownloadService extends ChangeNotifier {
   /// before they call, or they announce work that never happens.
   bool isAutoDownloadBlocked(String itemId) =>
       _autoDownloadBlocked.contains(itemId);
+
+  /// False while downloads are held to Wi-Fi and this is not Wi-Fi, when an
+  /// automatic download asked for now is turned away without a word.
+  Future<bool> autoDownloadsCanStart() async {
+    if (!await PlayerSettings.getWifiOnlyDownloads()) return true;
+    return (await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi);
+  }
+
+  /// The queue's next-up books are wanted whatever happened to an earlier
+  /// download of them, so the planner lifts the block before it downloads.
+  Future<void> liftAutoDownloadBlock(String itemId) async {
+    if (!_autoDownloadBlocked.remove(itemId)) return;
+    debugPrint('[Download] $itemId is next in the queue - auto-download may fetch it again');
+    await _saveAutoDownloadBlocks();
+  }
   static const _autoDownloadBlockedKey = 'auto_download_blocked';
 
   /// The current Android SAF folder URI (content://), or null if using default.
@@ -834,8 +849,10 @@ class DownloadService extends ChangeNotifier {
   /// default; books in Documents would go up to the cloud.
   Future<String> get defaultDownloadFolder async {
     final home = Platform.environment['USERPROFILE'];
-    if (home != null && home.isNotEmpty) return '${_slashed(home)}/Music/Absorb';
-    return '${_slashed((await getApplicationDocumentsDirectory()).path)}/Absorb';
+    // A dev build beside the released app keeps its downloads apart.
+    const folder = bool.fromEnvironment('DEV_BUILD') ? 'Absorb Dev' : 'Absorb';
+    if (home != null && home.isNotEmpty) return '${_slashed(home)}/Music/$folder';
+    return '${_slashed((await getApplicationDocumentsDirectory()).path)}/$folder';
   }
 
   /// Sets the Windows download folder for downloads from now on; the ones

@@ -48,6 +48,7 @@ import 'app_shell.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/duration_format.dart';
 import '../widgets/cover_glow.dart';
+import '../widgets/refresh_spin_icon.dart';
 import '../widgets/tints.dart';
 import '../utils/local_path.dart';
 
@@ -67,6 +68,7 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
 
   // ── Batch selection ──
   bool _selectionMode = false;
+  bool _refreshing = false;
   bool _batchActionBusy = false;
   String? _bookMatchProgress;
   final Set<String> _selectedItemIds = {};
@@ -739,6 +741,44 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
                             ),
                           ),
                         ),
+                      if (isDesktopWorkspace(context) && !lib.isOffline)
+                        Tooltip(
+                          message: l.refreshTooltip,
+                          child: GestureDetector(
+                            onTap: _refreshing
+                                ? null
+                                : () async {
+                                    _clearSelection();
+                                    setState(() => _refreshing = true);
+                                    try {
+                                      await lib.refresh();
+                                    } finally {
+                                      if (mounted) setState(() => _refreshing = false);
+                                    }
+                                  },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: cs.onSurface.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: cs.onSurface.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: SizedBox(
+                                height: 20,
+                                child: RefreshSpinIcon(
+                                  busy: _refreshing,
+                                  size: 18,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (!lib.isOffline)
                         GestureDetector(
                           onTap: () => HomeCustomizeSheet.show(context),
@@ -1033,7 +1073,7 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
     // copy of the cover (matches the absorbing card aesthetic). Both image()
     // calls share the same cached bytes by URL.
     return BlurPaddedCover(
-      blurChild: image(fit: BoxFit.cover),
+      blurChild: softCover(coverUrl, headers: headers),
       child: image(fit: BoxFit.contain),
     );
   }
@@ -1045,10 +1085,12 @@ class _ContinueListeningCardState extends State<_ContinueListeningCard> {
   /// hue intact. Results are memoized in `_accentCache` so the same cover
   /// never runs the extraction twice in a session.
   void _deriveScheme(String? coverUrl) {
-    final key = coverUrl;
+    final picked = pickedColorEverywhere();
+    final key = '$picked|$coverUrl';
     if (key == _derivedCoverKey) return;
     _derivedCoverKey = key;
-    if (coverUrl == null) {
+    // A color picked for everywhere is this card's color too.
+    if (coverUrl == null || picked) {
       if (_accent != null) setState(() => _accent = null);
       return;
     }

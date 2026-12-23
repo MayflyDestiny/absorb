@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker, TickerCallback;
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../providers/auth_provider.dart';
@@ -25,6 +24,9 @@ import '../widgets/book_details_card.dart';
 import '../utils/phone_sideways.dart';
 import '../widgets/expressive.dart';
 import '../widgets/glass_look.dart';
+import '../widgets/refresh_spin_icon.dart';
+import '../services/full_screen.dart';
+import '../services/mini_window.dart';
 import '../widgets/offline_status_icon.dart';
 import '../widgets/overlay_toast.dart';
 import '../widgets/series_books_sheet.dart';
@@ -35,6 +37,12 @@ import '../widgets/stable_cached_network_image.dart'
     show coverCacheIdentity;
 import '../l10n/app_localizations.dart';
 import '../services/wording.dart';
+import '../utils/absorbing_list.dart';
+import '../utils/desktop_workspace.dart';
+import '../utils/phone_sideways.dart';
+import '../widgets/cover_glow.dart';
+import '../widgets/adaptive_modal.dart';
+import '../utils/haptics.dart';
 
 const double _kAbsorbingDesktopPanelRailWidth = 48;
 const double _kAbsorbingDesktopPanelDividerWidth = 1;
@@ -305,6 +313,7 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     // still alive in the tab stack.
     expressiveNotifier.addListener(_onExpressiveChanged);
     _restoreLastFinished();
+    _prefsReloaded = context.read<LibraryProvider>().prefsReloaded..addListener(_restoreLastFinished);
     _loadMergeLibraries();
     _loadQueueMode();
     _loadSwipeStyle();
@@ -318,11 +327,14 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     });
   }
 
+  Listenable? _prefsReloaded;
+
+  /// Also run after a sync or a restore, which can take the saved card away.
   Future<void> _restoreLastFinished() async {
     final saved = await ScopedPrefs.getString('absorbing_last_finished');
-    if (saved != null && saved.isNotEmpty && mounted) {
-      setState(() => _lastFinishedId = saved);
-    }
+    final id = saved != null && saved.isNotEmpty ? saved : null;
+    if (!mounted || id == _lastFinishedId) return;
+    setState(() => _lastFinishedId = id);
   }
 
   Future<void> _loadMergeLibraries() async {
@@ -698,6 +710,7 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     PlayerSettings.settingsChanged.removeListener(_loadSwipeStyle);
     PlayerSettings.settingsChanged.removeListener(_loadDismissStyle);
     expressiveNotifier.removeListener(_onExpressiveChanged);
+    _prefsReloaded?.removeListener(_restoreLastFinished);
     _frontMove.dispose();
     _pageController.dispose();
     super.dispose();
@@ -1297,90 +1310,184 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
             },
           );
 
-          final headerActions = <Widget>[
-            if (_player.hasBook)
-              GestureDetector(
-                onTap: _isSyncing ? null : () => _stopAndRefresh(lib),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: subtleBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: subtleBorder),
-                  ),
-                  child: SizedBox(
-                    height: 20,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_isSyncing)
-                          SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.5, color: muted))
-                        else
-                          Icon(Icons.stop_rounded, size: 18, color: muted),
-                        const SizedBox(width: 4),
-                        Text(l.absorbingStop, style: TextStyle(color: muted, fontSize: 13, fontWeight: FontWeight.w500)),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else if (!effectiveOffline)
-              GestureDetector(
-                onTap: _isSyncing ? null : () async {
-                  setState(() => _isSyncing = true);
-                  await _pullRefresh();
-                  if (mounted) setState(() => _isSyncing = false);
-                },
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: subtleBg,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: subtleBorder),
-                  ),
-                  child: _isSyncing
-                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 1.5, color: muted))
-                      : Icon(Icons.refresh_rounded, size: 18, color: muted),
-                ),
-              ),
-            if (books.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: () => _showReorderSheet(context, lib, books),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: subtleBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: subtleBorder),
-                  ),
-                  child: SizedBox(
-                    height: 20,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.reorder_rounded, size: 18, color: muted),
-                      if (_queueMode != 'off') ...[
-                        const SizedBox(width: 4),
-                        Text(
-                          _queueMode == 'playlist'
-                              ? _activePlaylistChipLabel(lib, l)
-                              : _queueMode == 'collection'
-                                  ? _activeCollectionChipLabel(l)
-                                  : _queueMode == 'auto_next'
-                                      ? (_mergeLibraries ? l.queueModeAuto : lib.isPodcastLibrary ? l.queueModeShowLabel : l.queueModeSeriesLabel)
-                                      : l.queueModeManual,
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: cs.primary),
+                final headerActions = <Widget>[
+                  if (_player.hasBook)
+                    GestureDetector(
+                      onTap: _isSyncing ? null : () => _stopAndRefresh(lib),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
                         ),
-                      ],
-                    ]),
-                  ),
-                ),
-              ),
-            ],
-          ];
+                        decoration: BoxDecoration(
+                          color: subtleBg,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: subtleBorder),
+                        ),
+                        child: SizedBox(
+                          height: 20,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_isSyncing)
+                                SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: AdaptiveSpinner(
+                                    strokeWidth: 1.5,
+                                    color: muted,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  Icons.stop_rounded,
+                                  size: 18,
+                                  color: muted,
+                                ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                l.absorbingStop,
+                                style: TextStyle(
+                                  color: muted,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (!effectiveOffline)
+                    GestureDetector(
+                      onTap: _isSyncing
+                          ? null
+                          : () async {
+                              setState(() => _isSyncing = true);
+                              await _pullRefresh();
+                              if (mounted) setState(() => _isSyncing = false);
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: subtleBg,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: subtleBorder),
+                        ),
+                        child: RefreshSpinIcon(
+                          busy: _isSyncing,
+                          size: 18,
+                          color: muted,
+                        ),
+                      ),
+                    ),
+                  if (isDesktopWorkspace(context) && FullScreen.supported)
+                    ValueListenableBuilder<bool>(
+                      valueListenable: FullScreen.active,
+                      builder: (context, on, _) => Tooltip(
+                        message: on ? l.fullScreenLeave : l.fullScreenWindow,
+                        child: GestureDetector(
+                          key: const ValueKey('desktop-full-screen-button'),
+                          onTap: FullScreen.toggle,
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: subtleBg,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: subtleBorder),
+                            ),
+                            child: Icon(
+                              on ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+                              size: 18,
+                              color: muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (isDesktopWorkspace(context) && MiniWindow.supported)
+                    Tooltip(
+                      message: l.miniPlayer,
+                      child: GestureDetector(
+                        key: const ValueKey('desktop-mini-player-button'),
+                        onTap: MiniWindow.enter,
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: subtleBg,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: subtleBorder),
+                          ),
+                          child: Icon(
+                            Icons.picture_in_picture_alt_rounded,
+                            size: 18,
+                            color: muted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (!isDesktopWorkspace(context) && books.isNotEmpty)
+                    GestureDetector(
+                      onTap: () => _showReorderSheet(context, lib, books),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: subtleBg,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: subtleBorder),
+                        ),
+                        child: SizedBox(
+                          height: 20,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.reorder_rounded,
+                                size: 18,
+                                color: muted,
+                              ),
+                              if (_queueMode != 'off') ...[
+                                const SizedBox(width: 4),
+                                Text(
+                                  _queueMode == 'playlist'
+                                      ? _activePlaylistChipLabel(lib, l)
+                                      : _queueMode == 'collection'
+                                      ? _activeCollectionChipLabel(l)
+                                      : _queueMode == 'auto_next'
+                                      ? (_mergeLibraries
+                                            ? l.queueModeAuto
+                                            : lib.isPodcastLibrary
+                                            ? l.queueModeShowLabel
+                                            : l.queueModeSeriesLabel)
+                                      : l.queueModeManual,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.primary,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ];
 
-          final pageDots = books.length > 1
-              ? _PageDots(count: books.length, controller: _pageController)
-              : null;
+                final pageDots = books.length > 1
+                    ? _PageDots(
+                        count: books.length,
+                        controller: _pageController,
+                      )
+                    : null;
 
           // Compact phone header: one row containing the ABSORB branding,
           // offline icon, page dots, and actions. Skips the large "Absorbing"
@@ -2903,34 +3010,34 @@ class _ReorderAbsorbingSheetState extends State<_ReorderAbsorbingSheet> {
 
   Widget _buildManualList(ColorScheme cs, TextTheme tt, AppLocalizations l, double bottomInset) {
     return ReorderableListView.builder(
-            scrollController: widget.scrollController,
-            buildDefaultDragHandles: false,
-            onReorderStart: (_) => HapticFeedback.mediumImpact(),
-            padding: EdgeInsets.only(bottom: bottomInset + 16),
-            proxyDecorator: (child, index, animation) {
-              return AnimatedBuilder(
-                animation: animation,
-                builder: (context, child) => Material(
-                  elevation: 4,
-                  borderRadius: BorderRadius.circular(12),
-                  color: cs.surfaceContainer,
-                  child: child,
-                ),
-                child: child,
-              );
-            },
-            itemCount: _order.length,
-            onReorder: (oldIdx, newIdx) {
-              setState(() {
-                if (newIdx > oldIdx) newIdx--;
-                final item = _order.removeAt(oldIdx);
-                _order.insert(newIdx, item);
-              });
-            },
-            itemBuilder: (context, i) {
-              final key = _order[i];
-              final book = _booksByKey[key];
-              if (book == null) return SizedBox.shrink(key: ValueKey(key));
+      scrollController: widget.scrollController,
+      buildDefaultDragHandles: false,
+      onReorderStart: (_) => Haptics.medium(),
+      padding: EdgeInsets.only(bottom: bottomInset + 16),
+      proxyDecorator: (child, index, animation) {
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, child) => Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(12),
+            color: cs.surfaceContainer,
+            child: child,
+          ),
+          child: child,
+        );
+      },
+      itemCount: _order.length,
+      onReorder: (oldIdx, newIdx) {
+        setState(() {
+          if (newIdx > oldIdx) newIdx--;
+          final item = _order.removeAt(oldIdx);
+          _order.insert(newIdx, item);
+        });
+      },
+      itemBuilder: (context, i) {
+        final key = _order[i];
+        final book = _booksByKey[key];
+        if (book == null) return SizedBox.shrink(key: ValueKey(key));
 
               final media = book['media'] as Map<String, dynamic>? ?? {};
               final metadata = media['metadata'] as Map<String, dynamic>? ?? {};
@@ -3044,7 +3151,7 @@ class _DragHandleState extends State<_DragHandle> with SingleTickerProviderState
     _controller = AnimationController(vsync: this, duration: _holdDuration);
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted) {
-        HapticFeedback.mediumImpact();
+        Haptics.medium();
       }
     });
   }

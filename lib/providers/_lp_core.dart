@@ -555,6 +555,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       double duration = 0;
       List<dynamic> chapters = [];
       String? episodeTitle;
+      String? showTitle;
+      String? showAuthor;
       Map<String, dynamic>? ebookFile;
       if (dl.sessionData != null) {
         try {
@@ -563,6 +565,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           chapters = session['chapters'] as List<dynamic>? ?? [];
           episodeTitle = session['episodeTitle'] as String? ??
               session['displayTitle'] as String?;
+          final meta = session['mediaMetadata'];
+          if (meta is Map) {
+            showTitle = meta['title'] as String?;
+            showAuthor = meta['author'] as String? ?? meta['authorName'] as String?;
+          }
           ebookFile = resolveEbookFile(
               session['libraryItem'] as Map<String, dynamic>?);
         } catch (_) {}
@@ -583,9 +590,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             'chapters': chapters,
           },
           'media': {
+            // An episode's download keeps the episode as its title and the
+            // show as its author; the card wants the show's own name here.
             'metadata': {
-              'title': dl.title ?? 'Unknown Title',
-              'authorName': dl.author ?? '',
+              'title': showTitle ?? dl.author ?? dl.title ?? 'Unknown Title',
+              'authorName': showAuthor ?? '',
             },
             'duration': duration,
             'chapters': chapters,
@@ -695,6 +704,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       double duration = 0;
       List<dynamic> chapters = [];
       String? episodeTitle;
+      String? showTitle;
+      String? showAuthor;
       Map<String, dynamic>? ebookFile;
       if (dl.sessionData != null) {
         try {
@@ -703,6 +714,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           chapters = session['chapters'] as List<dynamic>? ?? [];
           episodeTitle = session['episodeTitle'] as String? ??
               session['displayTitle'] as String?;
+          final meta = session['mediaMetadata'];
+          if (meta is Map) {
+            showTitle = meta['title'] as String?;
+            showAuthor = meta['author'] as String? ?? meta['authorName'] as String?;
+          }
           ebookFile = resolveEbookFile(
               session['libraryItem'] as Map<String, dynamic>?);
         } catch (_) {}
@@ -722,9 +738,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             'chapters': chapters,
           },
           'media': {
+            // An episode's download keeps the episode as its title and the
+            // show as its author; the card wants the show's own name here.
             'metadata': {
-              'title': dl.title ?? 'Unknown Title',
-              'authorName': dl.author ?? '',
+              'title': showTitle ?? dl.author ?? dl.title ?? 'Unknown Title',
+              'authorName': showAuthor ?? '',
             },
             'duration': duration,
             'chapters': chapters,
@@ -1208,6 +1226,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _progressMap = {};
     final progressList = auth.userJson?['mediaProgress'] as List<dynamic>?;
     if (progressList != null) {
+      unawaited(ProgressSyncService()
+          .rememberServerProgress(progressList.whereType<Map<String, dynamic>>()));
       for (final mp in progressList) {
         if (mp is Map<String, dynamic>) {
           final itemId = mp['libraryItemId'] as String?;
@@ -1316,6 +1336,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         return;
       }
       if (progressList != null) {
+          unawaited(ProgressSyncService().rememberServerProgress(progressList));
           final localFinished = <String, Map<String, dynamic>>{};
           if (_lastFinishedItemId != null &&
               _progressMap.containsKey(_lastFinishedItemId!)) {
@@ -1416,7 +1437,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           }
           (this as _AbsorbingMixin)
               ._pruneRemotelyFinishedBooks(_progressMap.keys);
-          unawaited((this as _AbsorbingMixin)._deleteDownloadsFinishedElsewhere());
+          // The loaded book is never deleted, so it is let go first.
+          unawaited(() async {
+            final absorbing = this as _AbsorbingMixin;
+            await absorbing._letGoOfBookFinishedElsewhere();
+            await absorbing._deleteDownloadsFinishedElsewhere();
+          }());
           _scheduleEbookSpotsSave();
           final now = DateTime.now();
           final lastWrite = _lastProgressCacheWriteAt;
@@ -1876,7 +1902,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final player = AudioPlayerService();
     final itemId = player.currentItemId;
     if (!player.hasBook || player.isPlaying || itemId == null) return;
-    if (player.currentEpisodeId != null) return;
+    final episodeId = player.currentEpisodeId;
+    final key = episodeId != null ? '$itemId-$episodeId' : itemId;
     try {
       final mp = await api.getItemProgress(itemId);
       if (mp == null || player.isPlaying || player.currentItemId != itemId) return;
@@ -1885,6 +1912,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       // A chapter picked or a start still loading moved the player after the
       // server's save, without saving yet.
       if (serverUpd <= (player.lastSeekAt?.millisecondsSinceEpoch ?? 0)) return;
+      // The same server save, already handled on an earlier check.
+      final seen = '$key:$serverUpd';
+      if (seen == _bookOrbitPollSeen) return;
+      _bookOrbitPollSeen = seen;
       debugPrint('[Sync] BookOrbit has a newer position for the paused book');
       _onRemoteProgressUpdated(mp);
     } catch (e) {
@@ -2277,6 +2308,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final episodeId = mp['episodeId'] as String?;
     if (itemId == null) return;
     final key = episodeId != null ? '$itemId-$episodeId' : itemId;
+    unawaited(ProgressSyncService().rememberServerProgress([mp]));
     if (_locallyFinishedItems.contains(key) && mp['isFinished'] != true) return;
     final player = AudioPlayerService();
     final playingKey = player.currentEpisodeId != null
@@ -2296,8 +2328,16 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         final durS = player.totalDuration;
         final nearEnd = durS <= 0 || posS >= durS - 60;
         if (!player.isPlaying || nearEnd) {
-          (this as _AbsorbingMixin)
-              .markFinishedLocally(key, skipAutoAdvance: true, fromRemote: true);
+          (this as _AbsorbingMixin).markFinishedLocally(
+            key,
+            skipAutoAdvance: true,
+            fromRemote: true,
+          );
+          unawaited(() async {
+            final absorbing = this as _AbsorbingMixin;
+            await absorbing._letGoOfBookFinishedElsewhere(progress: mp);
+            await absorbing._deleteDownloadsFinishedElsewhere();
+          }());
         }
       } else if (mp['isFinished'] != true) {
         final prevUpd = ((_progressMap[key]?['lastUpdate']) as num?)?.toInt() ?? 0;
@@ -4565,9 +4605,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final api = _api;
     if (api == null || isOffline) return;
     // With the "auto series download" default on, a book in a series enables
-    // rolling download for that series on first play (books only).
+    // rolling download for that series on first play. Podcasts have their own
+    // switch that does the same for a show.
     final autoSeriesDefault =
         await PlayerSettings.getAutoSeriesDownloadDefault();
+    final autoShowDefault = await PlayerSettings.getAutoShowDownloadDefault();
     final player = AudioPlayerService();
     final activeKey = player.currentEpisodeId == null
         ? player.currentItemId
@@ -4585,6 +4627,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
     if (playingKey.length > 36) {
       final showId = playingKey.substring(0, 36);
+      var switchedOn = false;
+      if (autoShowDefault && _rollingDownloadSeries.add(showId)) {
+        _rememberRollingDownloadSource(showId, kind: 'podcast');
+        await _saveRollingDownloadSeries();
+        notifyListeners();
+        switchedOn = true;
+      }
       final activeShowId = activeKey != null && activeKey.length > 36
           ? activeKey.substring(0, 36)
           : null;
@@ -4599,7 +4648,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             activeSourceEnabled: activeShowId != null &&
                 _rollingDownloadSeries.contains(activeShowId),
           );
-      if (activeQueueOwnsWindow && activeShowId == showId) return;
+      if (activeQueueOwnsWindow && activeShowId == showId) {
+        if (switchedOn) unawaited(_checkQueueAutoDownloads(playingKey));
+        return;
+      }
       if (_rollingDownloadSeries.contains(showId)) {
         _rollingDownloadPodcast(playingKey, count);
       }
@@ -4614,10 +4666,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         }
       }
       if (seriesId == null) return;
+      var switchedOn = false;
       if (autoSeriesDefault && !_rollingDownloadSeries.contains(seriesId)) {
         _rollingDownloadSeries.add(seriesId);
         await _saveRollingDownloadSeries();
         notifyListeners();
+        switchedOn = true;
       }
       String? activeSeriesId;
       if (activeKey != null && activeKey.length <= 36) {
@@ -4644,11 +4698,49 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             activeSourceEnabled: activeSeriesId != null &&
                 _rollingDownloadSeries.contains(activeSeriesId),
           );
-      if (activeQueueOwnsWindow && activeSeriesId == seriesId) return;
+      if (activeQueueOwnsWindow && activeSeriesId == seriesId) {
+        // The queue's own check may have looked before the series was on.
+        if (switchedOn) unawaited(_checkQueueAutoDownloads(playingKey));
+        return;
+      }
       if (_rollingDownloadSeries.contains(seriesId)) {
         _rollingDownloadBook(playingKey, count);
       }
     }
+  }
+
+  /// With "Auto-download series" on, starting a book switches its series on
+  /// and the next books start downloading, without waiting for the later
+  /// look-ahead check that a short listen never reaches. "Auto-download
+  /// podcasts" does the same for an episode's show.
+  Future<void> _seriesDownloadsOnFirstPlay(String playingKey) async {
+    if (AppPlatform.lacksDownloads) return;
+    final api = _api;
+    if (api == null || isOffline) return;
+    if (playingKey.length > 36) {
+      if (!await PlayerSettings.getAutoShowDownloadDefault()) return;
+      if (!identical(_api, api)) return;
+      // The check switches the show on itself, and runs the queue's check
+      // again when it did.
+      if (!_rollingDownloadSeries.contains(playingKey.substring(0, 36))) {
+        _checkRollingDownloads(playingKey);
+      }
+      return;
+    }
+    if (!await PlayerSettings.getAutoSeriesDownloadDefault()) return;
+    final known = _itemDataWithSeries(playingKey);
+    var (seriesId, _) =
+        known != null ? _StateMixin._extractSeries(known) : (null, null);
+    if (seriesId == null) {
+      final fullItem = await api.getLibraryItem(playingKey);
+      if (fullItem != null) (seriesId, _) = _StateMixin._extractSeries(fullItem);
+    }
+    if (!identical(_api, api)) return;
+    if (seriesId == null || !_rollingDownloadSeries.add(seriesId)) return;
+    await _saveRollingDownloadSeries();
+    notifyListeners();
+    _checkRollingDownloads(playingKey);
+    unawaited(_checkQueueAutoDownloads(playingKey));
   }
 
   /// Per-playlist and per-collection auto-download. Mirrors how series behave:
@@ -5261,7 +5353,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         coverUrl: getCoverUrl(bookId),
         libraryId: libraryId,
       );
-      newDownloads++;
+      if (!dl.isAutoDownloadBlocked(bookId)) newDownloads++;
     }
     if (!anchorFinished) queued++;
 
@@ -5303,10 +5395,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         libraryId: bookMap['libraryId'] as String? ?? libraryId,
       );
       queued++;
-      newDownloads++;
+      if (!dl.isAutoDownloadBlocked(id)) newDownloads++;
     }
 
-    if (newDownloads > 0) {
+    // Only what will really start is announced: not a book that was deleted
+    // by hand, and nothing while downloads wait for Wi-Fi.
+    if (newDownloads > 0 && await dl.autoDownloadsCanStart()) {
       final l = _l();
       _showRollingToast(
           l?.lpDownloadingBooks(newDownloads)
@@ -5362,7 +5456,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         episodeId: episodeId,
         libraryId: libraryId,
       );
-      newDownloads++;
+      if (!dl.isAutoDownloadBlocked(compoundKey)) newDownloads++;
     }
     if (!anchorFinished) queued++;
 
@@ -5393,10 +5487,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         libraryId: libraryId,
       );
       queued++;
-      newDownloads++;
+      if (!dl.isAutoDownloadBlocked(key)) newDownloads++;
     }
 
-    if (newDownloads > 0) {
+    // Only what will really start is announced: not a book that was deleted
+    // by hand, and nothing while downloads wait for Wi-Fi.
+    if (newDownloads > 0 && await dl.autoDownloadsCanStart()) {
       final l = _l();
       _showRollingToast(
           l?.lpDownloadingEpisodes(newDownloads)
