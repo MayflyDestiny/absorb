@@ -37,11 +37,7 @@ import '../widgets/stable_cached_network_image.dart'
     show coverCacheIdentity;
 import '../l10n/app_localizations.dart';
 import '../services/wording.dart';
-import '../utils/absorbing_list.dart';
 import '../utils/desktop_workspace.dart';
-import '../utils/phone_sideways.dart';
-import '../widgets/cover_glow.dart';
-import '../widgets/adaptive_modal.dart';
 import '../utils/haptics.dart';
 
 const double _kAbsorbingDesktopPanelRailWidth = 48;
@@ -663,7 +659,18 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     final qpId = await PlayerSettings.getQueuePlaylistId();
     final qcName = await PlayerSettings.getQueueCollectionName();
     final showUpNext = await PlayerSettings.getShowUpNextLabel();
-    if (mounted) {
+    if (!mounted) return;
+    // build() calls this on every pass, so a setState with nothing new would
+    // schedule the next build and keep the screen rebuilding without end
+    // (the merge dropped this guard from upstream and the page rebuilt every
+    // frame even while another tab was showing).
+    final changed = mode != _queueMode ||
+        bm != _bookQueueMode ||
+        pm != _podcastQueueMode ||
+        qpId != _queuePlaylistId ||
+        qcName != _queueCollectionName ||
+        showUpNext != _showUpNextLabel;
+    if (changed) {
       setState(() {
         _queueMode = mode;
         _bookQueueMode = bm;
@@ -672,8 +679,8 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
         _queueCollectionName = qcName;
         _showUpNextLabel = showUpNext;
       });
-      _refreshUpNext();
     }
+    _refreshUpNext();
   }
 
   bool _showUpNextLabel = true;
@@ -1489,41 +1496,6 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
                       )
                     : null;
 
-          // Compact phone header: one row containing the ABSORB branding,
-          // offline icon, page dots, and actions. Skips the large "Absorbing"
-          // title row to give the card more vertical breathing room.
-          final compactHeader = Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
-            child: Row(
-              children: [
-                Text(
-                  l.appTitle,
-                  style: tt.labelSmall?.copyWith(
-                    color: cs.onSurfaceVariant,
-                    letterSpacing: 4,
-                    fontWeight: FontWeight.w300,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                offlineIcon,
-                if (pageDots != null) ...[
-                  const SizedBox(width: 12),
-                  Expanded(child: pageDots),
-                  const SizedBox(width: 12),
-                ] else
-                  const Spacer(),
-                ...headerActions,
-              ],
-            ),
-          );
-
-          final fullHeader = AbsorbPageHeader(
-            title: Wording.of(context).absorbingTitle,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-            trailing: offlineIcon,
-            actions: headerActions,
-          );
-
           // What plays next, shown inside the header's own lines so the
           // cards below don't move when it appears. Hidden when the
           // session is stopped (not merely paused): hasActiveSession
@@ -1549,6 +1521,56 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
                       overflow: TextOverflow.ellipsis,
                     )
                   : null;
+          final holdUpNextLine = _showUpNextLabel && _queueMode != 'off';
+
+          // Compact landscape header: one row containing the page name in
+          // small type, offline icon, page dots, and actions, to give the
+          // card more vertical breathing room.
+          final landscapeHeader = Padding(
+            padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
+            child: Row(
+              children: [
+                Text(
+                  Wording.of(context).absorbingTitle,
+                  style: tt.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                offlineIcon,
+                const SizedBox(width: 4),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, middle) => Row(
+                      children: [
+                        Expanded(child: pageDots ?? const SizedBox.shrink()),
+                        if (upNextLine != null)
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: middle.maxWidth / 2),
+                            child: upNextLine,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Row(mainAxisSize: MainAxisSize.min, spacing: 12, children: headerActions),
+              ],
+            ),
+          );
+
+          final portraitHeader = AbsorbPageHeader(
+            title: Wording.of(context).absorbingTitle,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+            trailing: offlineIcon,
+            actions: headerActions,
+            actionsCaption: isDesktopWorkspace(context)
+                ? null
+                : upNextLine ??
+                    (holdUpNextLine
+                        ? Text(' ', style: upNextStyle)
+                        : null),
+          );
 
           final cardsContent = showBlockingLoader
                   ? Center(child: CircularProgressIndicator(strokeWidth: 2, color: cs.onSurface.withValues(alpha: 0.24)))
@@ -1714,15 +1736,7 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
             // ── Header ──
             // Phone landscape uses the compact single-row header; everything
             // else (portrait, tablets in any orientation) keeps the full header.
-            if (isPhoneLandscape) compactHeader else fullHeader,
-            if (upNextLine != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 2),
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: upNextLine,
-                ),
-              ),
+            if (isPhoneLandscape) landscapeHeader else portraitHeader,
             // ── Page Dots (the compact landscape header inlines them) ──
             if (!isPhoneLandscape && pageDots != null)
               Padding(

@@ -1074,7 +1074,7 @@ class _UserEditorSheetState extends State<_UserEditorSheet> {
               )),
             ],
           ]))),
-        Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(context).padding.bottom + 12),
+        Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.paddingOf(context).bottom + 12),
           child: SizedBox(width: double.infinity, height: 48, child: FilledButton(
             onPressed: _saving ? null : _save,
             style: FilledButton.styleFrom(backgroundColor: cs.primary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),

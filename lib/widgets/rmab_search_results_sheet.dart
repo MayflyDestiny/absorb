@@ -310,7 +310,7 @@ class _RmabSearchSheetContentState extends State<_RmabSearchSheetContent> {
     return ListView.builder(
       controller: widget.scrollController,
       padding: EdgeInsets.fromLTRB(
-          16, 8, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
+          16, 8, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       itemCount: _results.length,
       itemBuilder: (_, i) => _RmabResultRow(
         book: _results[i],

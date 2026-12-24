@@ -265,6 +265,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        HcppEndFrameGuard.install(flutterEngine)
 
         watchTurns(flutterEngine)
 
@@ -304,6 +305,32 @@ class MainActivity : AudioServiceActivity() {
                         val id = call.argument<String>("icon") ?: "classic"
                         if (AppIcons.set(this, id)) result.success(id)
                         else result.error("ICON", "Could not switch to $id", null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.barnabas.absorb/session")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "storedSession" -> {
+                        // Read only the few session keys so a foreground resume
+                        // can tell whether another isolate/native writer rotated
+                        // the token pair without reloading (and decoding) the
+                        // whole SharedPreferences map on the UI isolate.
+                        val prefs = getSharedPreferences(
+                            "FlutterSharedPreferences",
+                            Context.MODE_PRIVATE,
+                        )
+                        result.success(
+                            arrayListOf<Any?>(
+                                prefs.getString("flutter.server_url", null),
+                                prefs.getString("flutter.username", null),
+                                prefs.getString("flutter.token", null),
+                                prefs.getString("flutter.refresh_token", null),
+                                prefs.getBoolean("flutter.wear_token_pair_pending", false),
+                            )
+                        )
                     }
                     else -> result.notImplemented()
                 }

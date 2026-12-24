@@ -1077,7 +1077,7 @@ class _MyRequestsTabState extends State<_MyRequestsTab>
       controller: widget.scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
-          16, 4, 16, 16 + MediaQuery.of(context).viewPadding.bottom),
+          16, 4, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
       itemCount: requests.length,
       itemBuilder: (_, i) => _RequestRow(
         request: requests[i],

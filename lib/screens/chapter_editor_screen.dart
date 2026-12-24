@@ -1965,9 +1965,9 @@ class _ChapterLookupSheetState extends State<_ChapterLookupSheet> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
         child: _data == null ? _inputView(cs) : _resultsView(cs, _data!),
       ),
     );
@@ -2329,7 +2329,7 @@ class _FindStartSheetState extends State<_FindStartSheet> {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final maxH = MediaQuery.of(context).size.height * 0.75;
+    final maxH = MediaQuery.sizeOf(context).height * 0.75;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxH),
       child: Column(mainAxisSize: MainAxisSize.min, children: [

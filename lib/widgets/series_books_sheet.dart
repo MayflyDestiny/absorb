@@ -706,7 +706,7 @@ class _SeriesBooksSheetState extends State<SeriesBooksSheet> {
     final owner = _jumpOwnerGroup(parsed.subSeries);
 
     return SliverPadding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       sliver: SliverGrid.builder(
         gridDelegate: sheetBookGridDelegate(context, childAspectRatio: 0.65),
         itemCount: parsed.subSeries.length + parsed.standalone.length,
@@ -734,7 +734,7 @@ class _SeriesBooksSheetState extends State<SeriesBooksSheet> {
     final l = AppLocalizations.of(context)!;
 
     return SliverPadding(
-      padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
       sliver: SliverList(delegate: SliverChildListDelegate([
         // Sub-series headers
         for (final series in parsed.subSeries) ...[
@@ -1491,7 +1491,7 @@ class _SeriesBooksSheetState extends State<SeriesBooksSheet> {
         : (coverScheme?.primaryContainer ?? cs.primaryContainer).withValues(alpha: 0.35);
 
     final bg = Theme.of(context).bottomSheetTheme.backgroundColor ?? cs.surface;
-    final listPad = EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.of(context).viewPadding.bottom);
+    final listPad = EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.viewPaddingOf(context).bottom);
     Widget fill(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: Center(child: child));
 

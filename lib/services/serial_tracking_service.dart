@@ -481,6 +481,7 @@ class SerialTrackingService extends ChangeNotifier {
         var autoFollowed = false;
         if (!existing.followed &&
             !existing.autoFollowDisabled &&
+            PlayerSettings.serialFollowMode != 'manual' &&
             (hasProgress || existing.growthEvents >= 2)) {
           existing.followed = true;
           autoFollowed = true;

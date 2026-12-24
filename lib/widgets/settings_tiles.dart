@@ -1,9 +1,5 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../services/frame_watch.dart';
-import '../utils/after_slide_in.dart';
 import 'expressive.dart';
 import '../utils/icon_colors.dart';
 import 'grow_in.dart';
@@ -394,71 +390,4 @@ class SettingsSliderTile extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A settings page's groups in a column, only the first few while the page
-/// slides in. The rest are below the edge of the screen until then, and
-/// building a long page all at once held up the slide.
-class RestOnceOpen extends StatefulWidget {
-  const RestOnceOpen({super.key, required this.children});
-
-  final List<Widget> children;
-
-  /// Done once every group of the page at [context] is built, for whatever
-  /// has to find a row on it. [context] is the [RestOnceOpen]'s own.
-  static Future<void> allIn(BuildContext context) {
-    final state = context is StatefulElement ? context.state : null;
-    return state is _RestOnceOpenState ? state._allIn.future : Future.value();
-  }
-
-  @override
-  State<RestOnceOpen> createState() => _RestOnceOpenState();
-}
-
-class _RestOnceOpenState extends State<RestOnceOpen> {
-  static const _first = 2;
-  AfterSlideIn? _wait;
-  bool _open = false;
-  // How many groups are in, once the page is in place: one more each frame
-  // so no single frame has to build the lot.
-  int _shown = _first;
-  final _allIn = Completer<void>();
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _wait ??= AfterSlideIn(context, () {
-      if (!mounted) return;
-      _open = true;
-      FrameWatch.mark('|in|');
-      _addOne();
-    });
-  }
-
-  Future<void> _addOne() async {
-    await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
-    if (_shown >= widget.children.length) {
-      // A page can gain a group later, as Appearance does when the look
-      // changes, so from here on every group is shown.
-      setState(() => _allIn.complete());
-      return;
-    }
-    setState(() => _shown++);
-    unawaited(_addOne());
-  }
-
-  @override
-  void dispose() {
-    _wait?.cancel();
-    if (!_allIn.isCompleted) _allIn.complete();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Column(
-        children: _allIn.isCompleted
-            ? widget.children
-            : widget.children.take(_open ? _shown : _first).toList(),
-      );
 }

@@ -264,7 +264,7 @@ class _HomeCustomizeSheetState extends State<HomeCustomizeSheet> {
         child: ReorderableListView.builder(
           buildDefaultDragHandles: AppPlatform.reorderByHold,
           scrollController: widget.scrollController,
-          padding: EdgeInsets.only(top: 8, bottom: MediaQuery.of(context).padding.bottom + 8),
+          padding: EdgeInsets.only(top: 8, bottom: MediaQuery.paddingOf(context).bottom + 8),
           itemCount: _sections.length,
           onReorderStart: (_) => Haptics.medium(),
           onReorder: (oldIndex, newIndex) {

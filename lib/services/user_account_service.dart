@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/server_url.dart';
@@ -115,6 +116,44 @@ class UserAccountService {
   static const _accountsKey = 'saved_accounts';
   static const _activeKey = 'active_account_scope';
   static const _scopeHintsKey = 'account_scope_hints';
+  static const _sessionChannel = MethodChannel('com.barnabas.absorb/session');
+
+  /// Reads only the session keys from Android's FlutterSharedPreferences.
+  /// Returns null off Android or when the channel is unavailable, so callers
+  /// can fall back to the old reload() path.
+  static Future<({
+    String? serverUrl,
+    String? username,
+    String? token,
+    String? refreshToken,
+    bool pending,
+  })?> readNativeSession() async {
+    try {
+      final raw = await _sessionChannel.invokeMethod<List<Object?>>(
+        'storedSession',
+      );
+      if (raw == null || raw.length < 5) return null;
+      String? str(int i) => raw[i] is String ? raw[i] as String : null;
+      return (
+        serverUrl: str(0),
+        username: str(1),
+        token: str(2),
+        refreshToken: str(3),
+        pending: raw[4] == true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Clears the marker Android Auto / the Wear app sets after rotating the
+  /// token pair, once the app has adopted it (or found it stale).
+  static Future<void> clearCompanionTokenPending() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('wear_token_pair_pending');
+    } catch (_) {}
+  }
 
   /// Runs before a sign-in changes the active account, so anything still
   /// being recorded for the old one is saved under it first.
@@ -313,9 +352,20 @@ class UserAccountService {
     required String? username,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
-    final activeServer = prefs.getString('server_url');
-    final activeUsername = prefs.getString('username');
+    final native = await readNativeSession();
+    final String? activeServer;
+    final String? activeUsername;
+    final String? storedRefresh;
+    if (native != null) {
+      activeServer = native.serverUrl;
+      activeUsername = native.username;
+      storedRefresh = native.refreshToken;
+    } else {
+      await prefs.reload();
+      activeServer = prefs.getString('server_url');
+      activeUsername = prefs.getString('username');
+      storedRefresh = prefs.getString('refresh_token');
+    }
     if (activeServer == null ||
         normalizeServerUrl(activeServer) != normalizeServerUrl(serverUrl) ||
         activeUsername != username) {
@@ -328,7 +378,7 @@ class UserAccountService {
     }
     // Half a pair is worse than none: keep the old, still-valid pair rather
     // than pairing a fresh access token with a spent refresh token.
-    if (refreshToken == null && prefs.getString('refresh_token') != null) {
+    if (refreshToken == null && storedRefresh != null) {
       debugPrint(
         '[Accounts] Not persisting rotated tokens: response carried no refresh '
         'token and storage already holds one - refusing to store half a pair',
@@ -341,20 +391,26 @@ class UserAccountService {
       if (_accounts.isEmpty) await init();
       await updateTokens(serverUrl, username, accessToken, refreshToken: refreshToken);
     }
-    // Read back: another isolate holding stale state can clobber these keys
-    // between the write and the next launch, and the failure is silent until
-    // the session is already dead.
-    await prefs.reload();
-    final storedAccess = prefs.getString('token');
-    final storedRefresh = prefs.getString('refresh_token');
+    // Read back through the native keys; same check without reloading all.
+    final verified = await readNativeSession();
+    final String? storedAccess;
+    final String? storedAfterWrite;
+    if (verified != null) {
+      storedAccess = verified.token;
+      storedAfterWrite = verified.refreshToken;
+    } else {
+      await prefs.reload();
+      storedAccess = prefs.getString('token');
+      storedAfterWrite = prefs.getString('refresh_token');
+    }
     if (storedAccess != accessToken ||
-        (refreshToken != null && storedRefresh != refreshToken)) {
+        (refreshToken != null && storedAfterWrite != refreshToken)) {
       debugPrint(
         '[Accounts] Rotated tokens did NOT survive the write: '
         'wrote access=${ApiService.tokenFp(accessToken)} '
         'refresh=${ApiService.tokenFp(refreshToken)}, '
         'read back access=${ApiService.tokenFp(storedAccess)} '
-        'refresh=${ApiService.tokenFp(storedRefresh)}',
+        'refresh=${ApiService.tokenFp(storedAfterWrite)}',
       );
       return false;
     }
@@ -366,20 +422,35 @@ class UserAccountService {
   /// see a token rotation performed by background work.
   Future<AuthTokens?> loadPersistedTokens(
       String serverUrl, String? username) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
-    final activeServer = prefs.getString('server_url');
-    final activeUsername = prefs.getString('username');
+    final native = await readNativeSession();
+    final String? activeServer;
+    final String? activeUsername;
+    final String? accessToken;
+    final String? refreshToken;
+    if (native != null) {
+      // Read the session keys natively: prefs.reload() decodes the entire
+      // preference map on the UI isolate, which stalled resumes for ~200ms.
+      activeServer = native.serverUrl;
+      activeUsername = native.username;
+      accessToken = native.token;
+      refreshToken = native.refreshToken;
+    } else {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      activeServer = prefs.getString('server_url');
+      activeUsername = prefs.getString('username');
+      accessToken = prefs.getString('token');
+      refreshToken = prefs.getString('refresh_token');
+    }
     if (activeServer == null ||
         normalizeServerUrl(activeServer) != normalizeServerUrl(serverUrl) ||
         activeUsername != username) {
       return null;
     }
-    final accessToken = prefs.getString('token');
     if (accessToken == null || accessToken.isEmpty) return null;
     return AuthTokens(
       accessToken: accessToken,
-      refreshToken: prefs.getString('refresh_token'),
+      refreshToken: refreshToken,
     );
   }
 

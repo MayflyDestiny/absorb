@@ -1067,6 +1067,21 @@ class PlayerSettings {
     await _set('finishedBadgeMode', value, notify: true);
   }
 
+  /// How a serial book enters follow mode: 'auto' (default) follows a book
+  /// once it has progress / repeated updates; 'manual' only follows when the
+  /// user taps Follow.
+  static String serialFollowMode = 'auto';
+  static Future<String> getSerialFollowMode() async {
+    final value = await _get('serialFollowMode', 'auto');
+    serialFollowMode = value;
+    return value;
+  }
+
+  static Future<void> setSerialFollowMode(String value) async {
+    serialFollowMode = value;
+    await _set('serialFollowMode', value, notify: true);
+  }
+
   /// Where a followed serial book starts after new chapters arrive:
   /// 'firstNewChapter' (default) jumps to the start of the appended content,
   /// 'lastOldChapter' replays the last chapter heard before the update.
@@ -1318,6 +1333,10 @@ class PlayerSettings {
   /// followed there.
   static Future<bool> getHomeCardsOpenDetails() => _get('homeCardsOpenDetails', AppPlatform.lacksPhonePlugins);
   static Future<void> setHomeCardsOpenDetails(bool value) => _set('homeCardsOpenDetails', value, notify: true);
+
+  /// Exit the library search after opening a book from its results.
+  static Future<bool> getSearchExitOnOpen() => _get('searchExitOnOpen', true);
+  static Future<void> setSearchExitOnOpen(bool value) => _set('searchExitOnOpen', value);
 
   static Future<bool> getCollapseSeries() => _get('collapseSeries', false);
   static Future<void> setCollapseSeries(bool value) => _set('collapseSeries', value, notify: true);
@@ -1673,6 +1692,17 @@ class PlayerSettings {
   static Future<void> setCardDismissStyle(String value) =>
       _set('cardDismissStyle', value, notify: true);
 
+  /// Tapping a card style in Settings, including a re-tap of the style that
+  /// is already picked. Carries the demo to replay ('swipe' or 'dismiss') and
+  /// a sequence number, so every tap replays the preview even when the style
+  /// did not change and [settingsChanged] carries nothing new.
+  static final ValueNotifier<(String, int)> cardStyleDemoRequest =
+      ValueNotifier(('swipe', 0));
+  static void requestCardStyleDemo(String mode) {
+    final (_, run) = cardStyleDemoRequest.value;
+    cardStyleDemoRequest.value = (mode, run + 1);
+  }
+
   // ── Self-signed certificates (global, not per-user) ──
 
   static Future<bool> getTrustAllCerts() async {
@@ -1730,7 +1760,6 @@ class PlayerSettings {
     'General',
     'Playback',
     'Appearance',
-    'Absorbing Cards',
     'Media Controls',
     'Car',
     'Customize Stats',

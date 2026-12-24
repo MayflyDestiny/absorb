@@ -225,41 +225,51 @@ class _DesktopCollapsibleSidebarState extends State<DesktopCollapsibleSidebar> {
                   ]
                 : null,
           ),
-          child: BackdropFilter(
-            enabled: frosted,
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: OverflowBox(
-              alignment: Alignment.topLeft,
-              minWidth: width,
-              maxWidth: width,
-              child: SizedBox(
-                width: width,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    widget.builder(context, extended),
-                    if (extended && widget.canPin)
-                      Positioned(
-                        top: 14,
-                        right: 8,
-                        child: Tooltip(
-                          message: widget.pinned
-                              ? widget.unpinTooltip ?? AppLocalizations.of(context)!.workspaceUnpinSidebar
-                              : widget.pinTooltip ?? AppLocalizations.of(context)!.workspaceKeepSidebarOpen,
-                          child: IconButton(
-                            key: DesktopCollapsibleSidebar.pinButtonKey,
-                            onPressed: () =>
-                                widget.onPinnedChanged(!widget.pinned),
-                            icon: Icon(
-                              widget.pinned
-                                  ? Icons.keyboard_double_arrow_left_rounded
-                                  : Icons.push_pin_outlined,
-                              size: 20,
+          // Clip the blur to the sidebar's own rect; unclipped BackdropFilters
+          // sample the whole layer behind them.
+          child: ClipRect(
+            child: BackdropFilter(
+              enabled: frosted,
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: width,
+                maxWidth: width,
+                child: SizedBox(
+                  width: width,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      widget.builder(context, extended),
+                      if (extended && widget.canPin)
+                        Positioned(
+                          top: 14,
+                          right: 8,
+                          child: Tooltip(
+                            message: widget.pinned
+                                ? widget.unpinTooltip ??
+                                      AppLocalizations.of(
+                                        context,
+                                      )!.workspaceUnpinSidebar
+                                : widget.pinTooltip ??
+                                      AppLocalizations.of(
+                                        context,
+                                      )!.workspaceKeepSidebarOpen,
+                            child: IconButton(
+                              key: DesktopCollapsibleSidebar.pinButtonKey,
+                              onPressed: () =>
+                                  widget.onPinnedChanged(!widget.pinned),
+                              icon: Icon(
+                                widget.pinned
+                                    ? Icons.keyboard_double_arrow_left_rounded
+                                    : Icons.push_pin_outlined,
+                                size: 20,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

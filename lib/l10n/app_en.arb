@@ -379,6 +379,9 @@
   "serialUpdateNoticeEveryStartOffSubtitle": "Off - show it once per batch of new chapters; later cold starts stay quiet",
   "serialSettingsTitle": "Serial updates",
   "serialSettingsSubtitle": "Resume, completion and notice behavior for serial updates",
+  "serialFollowModeTitle": "Follow mode",
+  "serialFollowModeAuto": "Auto follow",
+  "serialFollowModeManual": "Manual follow",
   "serialResumePositionTitle": "Resume after updates",
   "serialResumeFirstNewChapter": "First new chapter",
   "serialResumeLastOldChapter": "Last old chapter",
@@ -10497,6 +10500,9 @@
       }
     }
   },
+  "searchExitOnOpen": "Exit search on open",
+  "searchExitOnOpenOnSubtitle": "Opening a book from the library search returns to the book grid",
+  "searchExitOnOpenOffSubtitle": "Keep the search results open behind the book",
   "appShellDockTab": "Dock",
   "lpFinishedOnAnotherDevice": "Finished on another device",
   "bookDockBulkFiled": "{count, plural, =1{Added 1 file to {library}} other{Added {count} files to {library}}}",

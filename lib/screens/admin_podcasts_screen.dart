@@ -942,7 +942,7 @@ class _PodcastPreviewScreenState extends State<_PodcastPreviewScreen> {
 
             // Add button
             Padding(
-              padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(context).padding.bottom + 12),
+              padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.paddingOf(context).bottom + 12),
               child: SizedBox(
                 width: double.infinity,
                 height: 48,
@@ -2377,7 +2377,7 @@ class _EpisodeDetailSheet extends StatelessWidget {
     if (episodeType.isNotEmpty && episodeType != 'full') chips.add(episodeType);
 
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
       decoration: BoxDecoration(color: Theme.of(context).bottomSheetTheme.backgroundColor, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         // Handle
@@ -2422,7 +2422,7 @@ class _EpisodeDetailSheet extends StatelessWidget {
           ),
 
         // Buttons
-        Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(context).padding.bottom + 16),
+        Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.paddingOf(context).bottom + 16),
           child: Row(children: [
             Expanded(
               child: OutlinedButton(
@@ -2519,7 +2519,7 @@ class _DownloadedEpisodeDetailSheet extends StatelessWidget {
     if (episodeNum.isNotEmpty) chips.add(l.adminPodcastsEpChip(episodeNum));
 
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
       decoration: BoxDecoration(color: Theme.of(context).bottomSheetTheme.backgroundColor, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Center(child: Container(margin: const EdgeInsets.only(top: 12), width: 36, height: 4,
@@ -2553,7 +2553,7 @@ class _DownloadedEpisodeDetailSheet extends StatelessWidget {
               )),
           ),
 
-        Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(context).padding.bottom + 16),
+        Padding(padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.paddingOf(context).bottom + 16),
           child: Row(children: [
             Expanded(
               child: OutlinedButton(
@@ -2757,7 +2757,7 @@ class _PodcastMatchSheetState extends State<_PodcastMatchSheet> {
                         ? Center(child: Text(l.adminPodcastsNoResults, style: tt.bodySmall?.copyWith(color: cs.onSurface.withValues(alpha: 0.24))))
                         : ListView.builder(
                             controller: sc,
-                            padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + MediaQuery.of(context).viewPadding.bottom),
+                            padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + MediaQuery.viewPaddingOf(context).bottom),
                             itemCount: _results.length,
                             itemBuilder: (_, i) {
                               final pod = _extractPod(_results[i]);

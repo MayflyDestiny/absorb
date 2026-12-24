@@ -1089,7 +1089,7 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
                             : _episodes;
                         return ListView.builder(
                           controller: widget.scrollController,
-                          padding: EdgeInsets.only(right: clear.right, bottom: (_selectMode && _selectedEpisodeIds.isNotEmpty ? 64.0 : 32.0) + MediaQuery.of(context).viewPadding.bottom),
+                          padding: EdgeInsets.only(right: clear.right, bottom: (_selectMode && _selectedEpisodeIds.isNotEmpty ? 64.0 : 32.0) + MediaQuery.viewPaddingOf(context).bottom),
                           itemCount: visibleEpisodes.length,
                           itemBuilder: (context, index) {
                             final ep = visibleEpisodes[index] as Map<String, dynamic>;
@@ -1168,7 +1168,7 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
           GrowIn(
             show: _selectMode && _selectedEpisodeIds.isNotEmpty,
             child: Container(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + MediaQuery.of(context).viewPadding.bottom),
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + MediaQuery.viewPaddingOf(context).bottom),
               decoration: BoxDecoration(
                 color: cs.surfaceContainer,
                 border: Border(top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.3))),

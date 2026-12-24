@@ -148,17 +148,19 @@ class LibraryListsTab extends StatelessWidget {
                     : ((entry['bookOrbit'] as Map?)?['total'] as num?)?.toInt() ??
                         (entry['books'] as List<dynamic>?)?.length ??
                         ids.length;
-                return GridListTile(
-                  row: listView,
-                  name: name,
-                  bookIds: ids,
-                  count: count,
-                  isPlaylist: isPlaylist,
-                  isSmartScope: (entry['bookOrbit'] as Map?)?['smartScope'] == true,
-                  coverAspectRatio: coverAspectRatio,
-                  onTap: () => isPlaylist
-                      ? onOpenPlaylist(entry)
-                      : onOpenCollection(entry),
+                return RepaintBoundary(
+                  child: GridListTile(
+                    row: listView,
+                    name: name,
+                    bookIds: ids,
+                    count: count,
+                    isPlaylist: isPlaylist,
+                    isSmartScope: (entry['bookOrbit'] as Map?)?['smartScope'] == true,
+                    coverAspectRatio: coverAspectRatio,
+                    onTap: () => isPlaylist
+                        ? onOpenPlaylist(entry)
+                        : onOpenCollection(entry),
+                  ),
                 );
               }
 

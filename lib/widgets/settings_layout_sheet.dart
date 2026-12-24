@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../l10n/app_localizations.dart';
 import '../services/player_settings.dart';
-import '../services/wording.dart';
 
 class SettingsLayoutSheet extends StatefulWidget {
   final List<String> initialOrder;
@@ -69,8 +68,6 @@ IconData settingsSectionIcon(String id) {
       return Icons.palette_outlined;
     case 'Customize Stats':
       return Icons.bar_chart_rounded;
-    case 'Absorbing Cards':
-      return Icons.style_rounded;
     case 'Media Controls':
       return Icons.dvr_rounded;
     case 'Car':
@@ -108,10 +105,6 @@ String settingsSectionTitle(String id, AppLocalizations l) {
       return l.sectionAppearance;
     case 'Customize Stats':
       return l.settingsCustomizeStats;
-    case 'Absorbing Cards':
-      // Follows the classic-wording setting, so the section does not keep the
-      // Absorb name while everything inside it says "Player".
-      return Wording.from(l).sectionAbsorbingCards;
     case 'Media Controls':
       return l.sectionMediaControls;
     case 'Car':
@@ -221,7 +214,7 @@ class _SettingsLayoutSheetState extends State<SettingsLayoutSheet> {
       Expanded(
         child: ReorderableListView.builder(
           scrollController: widget.scrollController,
-          padding: EdgeInsets.only(top: 8, bottom: MediaQuery.of(context).padding.bottom + 8),
+          padding: EdgeInsets.only(top: 8, bottom: MediaQuery.paddingOf(context).bottom + 8),
           itemCount: _order.length,
           onReorderStart: (_) => HapticFeedback.mediumImpact(),
           onReorder: (oldIndex, newIndex) {

@@ -803,7 +803,7 @@ class _CarModeScreenState extends State<CarModeScreen> {
             ),
           );
 
-          final bottomPad = SizedBox(height: (compact ? 6 : 12) + MediaQuery.of(context).viewPadding.bottom);
+          final bottomPad = SizedBox(height: (compact ? 6 : 12) + MediaQuery.viewPaddingOf(context).bottom);
 
           if (wide) {
             return Row(

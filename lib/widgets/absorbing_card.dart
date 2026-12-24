@@ -1915,7 +1915,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l = AppLocalizations.of(context)!;
 
-    final lib = context.watch<LibraryProvider>();
+    final lib = widget.preview ? context.read<LibraryProvider>() : context.watch<LibraryProvider>();
     // ts must be stable from the first frame: without it the URL gains its ts
     // only when the library's map registers the shelf (a beat later), and that
     // flip re-resolves the cover - the 1-2s title placeholder on cold start.
@@ -1972,6 +1972,23 @@ class AbsorbingCardState extends State<AbsorbingCard>
       _lastRenderLogSig = sig;
       debugPrint('[Card] $sig');
     }
+
+  /// Cover-tinted gradient shown while a blurred background is still
+  /// decoding, so the card never flashes black.
+  Widget backdropPlaceholder(ColorScheme cs) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              _backgroundCoverColor == null
+                  ? cs.primaryContainer
+                  : gradientCoverStart(_backgroundCoverColor!, dark: Theme.of(context).brightness == Brightness.dark),
+              cs.surface,
+            ],
+          ),
+        ),
+      );
 
     // In gradient/off mode the cover image isn't painted, so derive its scheme separately.
     if (_cardBackground != 'blurred') {
@@ -2072,7 +2089,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
                         opacity: 0.3,
                         child: Image.file(File(coverUrl), fit: BoxFit.cover,
                           gaplessPlayback: true,
-                          errorBuilder: (_, __, ___) => Container(color: isDark ? Colors.black : Colors.white)),
+                          errorBuilder: (_, __, ___) => backdropPlaceholder(cs)),
                       );
                     })
                   : StableCachedNetworkImage(
@@ -2087,10 +2104,12 @@ class AbsorbingCardState extends State<AbsorbingCard>
                           child: Image(image: provider, fit: BoxFit.cover),
                         );
                       },
-                      placeholder: (_, __) => Container(color: isDark ? Colors.black : Colors.white),
-                      errorWidget: (_, __, ___) => Container(color: isDark ? Colors.black : Colors.white),
+                      placeholder: (_, __) => backdropPlaceholder(cs),
+                      errorWidget: (_, __, ___) => backdropPlaceholder(cs),
                     ),
-            ),
+            )
+          else if (!desktopPresentation)
+            backdropPlaceholder(cs),
           // Layer 2: Scrim
           if (!desktopPresentation)
           Positioned.fill(
@@ -2337,7 +2356,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
                                         ? BlurPaddedCover(blurChild: softCover(coverUrl),
                                             enabled: !_rectangleCovers, child: Image.file(File(coverUrl), fit: _rectangleCovers ? BoxFit.cover : BoxFit.contain,
                                             gaplessPlayback: true,
-                                            errorBuilder: (_, __, ___) => CoverPlaceholder(title: _title, author: _author)))
+                                            errorBuilder: (_, __, ___) => _coverMissingPlaceholder(cs)))
                                         : BlurPaddedCover(blurChild: softCover(coverUrl, headers: mediaHeaders, cacheKey: coverIdentity),
                                             enabled: !_rectangleCovers, child: StableCachedNetworkImage(imageUrl: coverUrl, cacheKey: coverIdentity,
                                               fit: _rectangleCovers ? BoxFit.cover : BoxFit.contain,
@@ -2346,9 +2365,9 @@ class AbsorbingCardState extends State<AbsorbingCard>
                                                 _onCoverLoaded(provider, coverIdentity);
                                                 return Image(image: provider, fit: _rectangleCovers ? BoxFit.cover : BoxFit.contain);
                                               },
-                                              placeholder: (_, __) => CoverPlaceholder(title: _title, author: _author),
-                                              errorWidget: (_, __, ___) => CoverPlaceholder(title: _title, author: _author)))
-                                    : CoverPlaceholder(title: _title, author: _author)),
+                                              placeholder: (_, __) => _coverMissingPlaceholder(cs),
+                                              errorWidget: (_, __, ___) => _coverMissingPlaceholder(cs)))
+                                    : _coverMissingPlaceholder(cs)),
                                                 // Casting overlay
                                 if (isCastingThis) ...[
                                   Positioned.fill(
@@ -2492,8 +2511,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
                         SizedBox(
                           width: coverW,
                           height: titleBlock,
-                          child: MediaQuery(
-                            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
+                          child: MediaQuery.withNoTextScaling(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
@@ -2593,10 +2611,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
                   ),
                 );
 
-          final buttonGrid = MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.noScaling,
-                  ),
+          final buttonGrid = MediaQuery.withNoTextScaling(
                   child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: LayoutBuilder(
@@ -2737,8 +2752,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
                 // As far under the play button as the chapter bar is over it.
                 // The times under the bar sit inside that upper gap.
                 SizedBox(height: (compact ? 8 : 12) + (compact ? 17 : 19) * textScale),
-                MediaQuery(
-                  data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
+                MediaQuery.withNoTextScaling(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Center(

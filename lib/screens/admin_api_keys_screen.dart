@@ -291,7 +291,7 @@ class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
               subtitle: Text(l.adminApiKeysActiveSub, style: TextStyle(color: cs.onSurface.withValues(alpha: 0.3), fontSize: 11)),
               value: _isActive, onChanged: (v) => setState(() => _isActive = v)),
           ]))),
-        Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.of(context).padding.bottom + 12),
+        Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.paddingOf(context).bottom + 12),
           child: SizedBox(width: double.infinity, height: 48, child: FilledButton(
             onPressed: _saving ? null : _create,
             style: FilledButton.styleFrom(backgroundColor: cs.primary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
@@ -357,7 +357,7 @@ class _ApiKeyCreatedSheet extends StatelessWidget {
         Center(child: Container(margin: const EdgeInsets.only(top: 12), width: 36, height: 4,
           decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(2)))),
         Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).padding.bottom + 16),
+          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.paddingOf(context).bottom + 16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
               Container(width: 38, height: 38,

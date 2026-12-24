@@ -85,7 +85,7 @@ class _LibraryPickerState extends State<_LibraryPicker> {
     final headers = widget.api.mediaHeaders;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(l.breqInLibraryTitle, style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),

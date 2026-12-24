@@ -444,7 +444,7 @@ class _CollectionDetailSheetState extends State<CollectionDetailSheet> {
         Container(
           width: double.infinity,
           padding: EdgeInsets.fromLTRB(16, 8, 16,
-            8 + MediaQuery.of(context).viewPadding.bottom),
+            8 + MediaQuery.viewPaddingOf(context).bottom),
           decoration: BoxDecoration(
             color: cs.surfaceContainer,
             border: Border(top: BorderSide(

@@ -58,7 +58,7 @@ mixin _StateMixin on ChangeNotifier {
   bool _personalizedReloadQueued = false;
   Future<void>? _librariesInFlight;
   Future<void>? _progressShelvesInFlight;
-  Future<void>? _refreshProgressInFlight;
+  Future<bool>? _refreshProgressInFlight;
   DateTime? _lastProgressShelvesFetchAt;
   String? _lastProgressShelvesLibraryId;
   bool _rssHydrationInFlight = false;
@@ -84,11 +84,13 @@ mixin _StateMixin on ChangeNotifier {
   /// a cold start paints progress (bars, shelf membership) immediately and only
   /// reads the file once.
   bool _progressCacheRestored = false;
+
   /// Throttles progress cache writes — the map covers every book in the
   /// account and _refreshProgress runs on each tab switch, so rewriting the
   /// file every call would undo the point of caching.
   DateTime? _lastProgressCacheWriteAt;
   static const _progressCacheWriteCooldown = Duration(seconds: 60);
+
   /// Cooldown for the tab-switch path (refreshProgressOnly) so flipping between
   /// Library/Absorbing/Stats doesn't fire getAllProgress on every tap — the
   /// socket already pushes live progress deltas, and cold-start/foreground
@@ -111,6 +113,7 @@ mixin _StateMixin on ChangeNotifier {
 
   /// Genre sections added by the user (genre name -> cached items).
   Map<String, List<dynamic>> _genreSections = {};
+
   /// Persisted set of genre names the user has added as home sections.
   Set<String> _addedGenres = {};
 
@@ -215,7 +218,8 @@ mixin _StateMixin on ChangeNotifier {
   /// cache, then download metadata, then whatever is playing.
   String? libraryIdOf(String itemId, {String? episodeId}) {
     final key = episodeId != null ? '$itemId-$episodeId' : itemId;
-    final cached = _absorbingItemCache[key]?['libraryId'] as String? ??
+    final cached =
+        _absorbingItemCache[key]?['libraryId'] as String? ??
         _absorbingItemCache[itemId]?['libraryId'] as String?;
     if (cached != null && cached.isNotEmpty) return cached;
     final downloaded = DownloadService().getInfo(key).libraryId;
@@ -224,14 +228,14 @@ mixin _StateMixin on ChangeNotifier {
     if (player.currentItemId == itemId) return player.currentLibraryId;
     return null;
   }
+
   String? get freshQueuedFrontKey => _freshQueuedFrontKey;
 
   Map<String, dynamic>? get selectedLibrary {
     if (_selectedLibraryId == null) return null;
     try {
-      return _libraries.firstWhere(
-        (l) => l['id'] == _selectedLibraryId,
-      ) as Map<String, dynamic>;
+      return _libraries.firstWhere((l) => l['id'] == _selectedLibraryId)
+          as Map<String, dynamic>;
     } catch (_) {
       return null;
     }
@@ -274,16 +278,16 @@ mixin _StateMixin on ChangeNotifier {
       _progressMap.values.where((p) => p['isFinished'] == true).length;
 
   int get finishedBooksCount => _progressMap.values.where((p) {
-        if (p['isFinished'] != true) return false;
-        final ep = p['episodeId'];
-        return ep == null || (ep is String && ep.isEmpty);
-      }).length;
+    if (p['isFinished'] != true) return false;
+    final ep = p['episodeId'];
+    return ep == null || (ep is String && ep.isEmpty);
+  }).length;
 
   int get finishedEpisodesCount => _progressMap.values.where((p) {
-        if (p['isFinished'] != true) return false;
-        final ep = p['episodeId'];
-        return ep is String && ep.isNotEmpty;
-      }).length;
+    if (p['isFinished'] != true) return false;
+    final ep = p['episodeId'];
+    return ep is String && ep.isNotEmpty;
+  }).length;
 
   int get finishedBooksThisYearCount {
     final year = DateTime.now().year;
@@ -356,15 +360,24 @@ mixin _StateMixin on ChangeNotifier {
   Map<String, dynamic>? getSubSeriesCache(String seriesId) =>
       _subSeriesCache[seriesId];
 
-  void setSubSeriesCache(String seriesId, List<Map<String, dynamic>> subSeries, Set<String> assignedIds) {
-    _subSeriesCache[seriesId] = {'subSeries': subSeries, 'assignedIds': assignedIds};
+  void setSubSeriesCache(
+    String seriesId,
+    List<Map<String, dynamic>> subSeries,
+    Set<String> assignedIds,
+  ) {
+    _subSeriesCache[seriesId] = {
+      'subSeries': subSeries,
+      'assignedIds': assignedIds,
+    };
   }
 
-  Map<String, dynamic>? getSeriesTabCache(String key) =>
-      _seriesTabCache[key];
+  Map<String, dynamic>? getSeriesTabCache(String key) => _seriesTabCache[key];
 
   void setSeriesTabCache(
-      String key, List<Map<String, dynamic>> items, int total) {
+    String key,
+    List<Map<String, dynamic>> items,
+    int total,
+  ) {
     _seriesTabCache[key] = {'items': items, 'total': total};
   }
 
@@ -379,9 +392,11 @@ mixin _StateMixin on ChangeNotifier {
     if (media is! Map) return null;
     final chapters = media['chapters'];
     final audioFiles = media['audioFiles'];
-    final numChapters = (media['numChapters'] as num?)?.toInt() ??
+    final numChapters =
+        (media['numChapters'] as num?)?.toInt() ??
         (chapters is List ? chapters.length : null);
-    final numTracks = (media['numTracks'] as num?)?.toInt() ??
+    final numTracks =
+        (media['numTracks'] as num?)?.toInt() ??
         (media['numAudioFiles'] as num?)?.toInt() ??
         (audioFiles is List ? audioFiles.length : null);
     final duration = (media['duration'] as num?)?.toDouble();
@@ -444,6 +459,7 @@ mixin _StateMixin on ChangeNotifier {
     String id,
     int ts, {
     bool invalidateCaches = true,
+    bool notify = true,
     Map<String, dynamic>? item,
   }) {
     final summary = _summaryOfItem(item);
@@ -464,7 +480,7 @@ mixin _StateMixin on ChangeNotifier {
       // NO rebuild - the absorbing card keeps painting the stale server-nots
       // (no ts) URL, which many servers answer with a default/blank cover.
       // Notify here so any watcher picks up the ts flip and re-resolves.
-      notifyListeners();
+      if (notify) notifyListeners();
     }
     if (DownloadService().isDownloaded(id)) {
       unawaited(_refreshSavedCover(id, ts));
@@ -476,21 +492,26 @@ mixin _StateMixin on ChangeNotifier {
   /// fresh item fetch can compare the file list; let the player refresh its
   /// live chapter list, and re-check a finished book whose media grew.
   void _handleItemRevisionAdvanced(String id) {
-    final finished = _locallyFinishedItems.contains(id) ||
+    final finished =
+        _locallyFinishedItems.contains(id) ||
         _progressMap[id]?['isFinished'] == true ||
         ((_localProgressOverrides[id] ?? 0) >= 0.999);
     final oldItem = finished ? JsonFileCache.readMap('library_item|$id') : null;
     final oldChapters = finished ? ChapterCache.read(id) : null;
-    unawaited(_reconcileItemRevisionCaches(
-      id,
-      listSummary: _itemListSummaries[id],
-    ));
+    unawaited(
+      _reconcileItemRevisionCaches(id, listSummary: _itemListSummaries[id]),
+    );
     unawaited(AudioPlayerService().refreshChaptersFromServerIfCurrent(id));
     if (finished &&
         (oldItem != null ||
             SerialTrackingService.instance.infoFor(id) != null)) {
-      unawaited((this as LibraryProvider)
-          ._reevaluateFinishedAfterItemUpdate(id, oldItem, oldChapters));
+      unawaited(
+        (this as LibraryProvider)._reevaluateFinishedAfterItemUpdate(
+          id,
+          oldItem,
+          oldChapters,
+        ),
+      );
     } else if (!finished) {
       (this as LibraryProvider)._scheduleSerialStructureCheck(id);
     }
@@ -551,11 +572,13 @@ mixin _StateMixin on ChangeNotifier {
       }
       ProgressSyncService().updateServerDurationFromItem(id, item);
       await SessionCache.reconcileWithItem(id, item);
-      final finished = _locallyFinishedItems.contains(id) ||
+      final finished =
+          _locallyFinishedItems.contains(id) ||
           _progressMap[id]?['isFinished'] == true ||
           ((_localProgressOverrides[id] ?? 0) >= 0.999);
       final serial = SerialTrackingService.instance;
-      final eligible = serial.isFollowed(id) ||
+      final eligible =
+          serial.isFollowed(id) ||
           (this as LibraryProvider)._absorbingBookIds.contains(id);
       if (!finished && eligible) {
         // The serial structure check has its own queue/cooldown and can yield
@@ -563,8 +586,11 @@ mixin _StateMixin on ChangeNotifier {
         // Always feed the fresh payload into tracking here so an appended
         // chapter cannot be missed just because the slow fetch outlived that
         // check's timeout.
-        (this as LibraryProvider)
-            ._applySerialObservedItem(id, item, source: 'revision');
+        (this as LibraryProvider)._applySerialObservedItem(
+          id,
+          item,
+          source: 'revision',
+        );
       }
     } catch (e) {
       debugPrint('[CacheTrace] revision reconcile $id failed: $e');
@@ -604,23 +630,29 @@ mixin _StateMixin on ChangeNotifier {
   /// why no payload can assert the negative. The false branch stays so a caller
   /// that one day holds real evidence (a dedicated "no cover" field, a 404 the
   /// client is willing to cache) has somewhere to go.
-  void registerHasCover(String id, bool hasCover) {
+  bool registerHasCover(String id, bool hasCover, {bool notify = true}) {
     // Set.add/remove report whether the set actually changed, so this notifies
     // only on a real transition. Registering is done in loops over whole pages
     // of library items, where an unconditional notify would rebuild the grid
     // once per row.
-    final changed =
-        hasCover ? _itemsWithoutCover.remove(id) : _itemsWithoutCover.add(id);
-    if (changed) notifyListeners();
+    final changed = hasCover
+        ? _itemsWithoutCover.remove(id)
+        : _itemsWithoutCover.add(id);
+    if (changed && notify) notifyListeners();
+    return changed;
   }
 
   /// [registerHasCover] fed straight from a library-item payload. Asserts
   /// nothing for partial payloads - see [coverPresenceFromItem].
-  void registerHasCoverFromItem(String? id, Map<String, dynamic>? item) {
-    if (id == null) return;
+  bool registerHasCoverFromItem(
+    String? id,
+    Map<String, dynamic>? item, {
+    bool notify = true,
+  }) {
+    if (id == null) return false;
     final hasCover = coverPresenceFromItem(item);
-    if (hasCover == null) return;
-    registerHasCover(id, hasCover);
+    if (hasCover == null) return false;
+    return registerHasCover(id, hasCover, notify: notify);
   }
 
   bool _isLikelyNetworkError(Object error) {
@@ -718,8 +750,9 @@ mixin _StateMixin on ChangeNotifier {
     // book sheet. Asked first: a book with no cover of its own is the one
     // most likely to have been given one here.
     final overrides = MetadataOverrideService();
-    final overrideCover =
-        online ? overrides.coverUrlFor(itemId) : overrides.coverFileFor(itemId);
+    final overrideCover = online
+        ? overrides.coverUrlFor(itemId)
+        : overrides.coverFileFor(itemId);
     if (overrideCover != null) return overrideCover;
 
     if (_itemsWithoutCover.contains(apiItemId)) return null;
@@ -730,23 +763,27 @@ mixin _StateMixin on ChangeNotifier {
       return _api!.getCoverUrl(apiItemId, width: width, updatedAt: ts);
     }
 
-    final local = _usableLocalCover(dl.localCoverPath) ??
+    final local =
+        _usableLocalCover(dl.localCoverPath) ??
         DownloadService().syncLocalCoverProbe(apiItemId);
     if (local != null) return local;
     final keptCover = _usableLocalCover(
-        DownloadService().keptEbook(itemId)?.localCoverPath);
+      DownloadService().keptEbook(itemId)?.localCoverPath,
+    );
     if (keptCover != null) return keptCover;
 
     if (dl.status == DownloadStatus.none) {
-      final match = DownloadService()
-          .downloadedItems
-          .where((d) =>
-              d.itemId.startsWith('$itemId-') &&
-              (_usableLocalCover(d.localCoverPath) != null ||
-                  DownloadService().syncLocalCoverProbe(d.itemId) != null))
+      final match = DownloadService().downloadedItems
+          .where(
+            (d) =>
+                d.itemId.startsWith('$itemId-') &&
+                (_usableLocalCover(d.localCoverPath) != null ||
+                    DownloadService().syncLocalCoverProbe(d.itemId) != null),
+          )
           .firstOrNull;
       if (match != null) {
-        final cover = _usableLocalCover(match.localCoverPath) ??
+        final cover =
+            _usableLocalCover(match.localCoverPath) ??
             DownloadService().syncLocalCoverProbe(match.itemId);
         if (cover != null) return cover;
       }

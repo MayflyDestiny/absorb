@@ -103,6 +103,37 @@ class ScopedPrefs {
     await prefs.setString(_scope(key), value);
   }
 
+  /// Read several keys under one SharedPreferences lookup, for progress and
+  /// similar bulk paths that would otherwise await getInstance() per key.
+  static Future<Map<String, String?>> getStrings(Iterable<String> keys) async {
+    final prefs = await SharedPreferences.getInstance();
+    final fallback = _shouldFallback;
+    final out = <String, String?>{};
+    for (final key in keys) {
+      final scopedKey = _scope(key);
+      if (prefs.containsKey(scopedKey)) {
+        out[key] = prefs.getString(scopedKey);
+      } else if (fallback) {
+        out[key] = prefs.getString(key);
+      } else {
+        out[key] = null;
+      }
+    }
+    return out;
+  }
+
+  /// Write several keys together; callers batch progress cache writes so a
+  /// foreground refresh doesn't issue hundreds of separate round trips.
+  static Future<void> setStrings(Map<String, String> values) async {
+    if (values.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final pending = <Future<bool>>[];
+    values.forEach((key, value) {
+      pending.add(prefs.setString(_scope(key), value));
+    });
+    await Future.wait(pending);
+  }
+
   static Future<void> remove(String key) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_scope(key));

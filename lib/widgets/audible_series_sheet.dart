@@ -339,7 +339,7 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
         color: cs.surfaceContainerHigh,
         border: Border(top: BorderSide(color: cs.onSurface.withValues(alpha: 0.08))),
       ),
-      padding: EdgeInsets.fromLTRB(16, 6, 4, 6 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(16, 6, 4, 6 + MediaQuery.viewPaddingOf(context).bottom),
       child: Row(children: [
         Text(l.upcomingReleasesSelectedCount(_selected.length),
             style: tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
@@ -511,7 +511,7 @@ class _AudibleSeriesSheetState extends State<AudibleSeriesSheet> {
             child: ListView.builder(
               controller: widget.scrollController,
               padding: EdgeInsets.fromLTRB(
-                  16, 0, 16, _selecting ? 12 : 24 + MediaQuery.of(context).viewPadding.bottom),
+                  16, 0, 16, _selecting ? 12 : 24 + MediaQuery.viewPaddingOf(context).bottom),
               itemCount: displayBooks.length,
               itemBuilder: (context, index) => _buildBookCard(cs, tt, l, displayBooks[index]),
             ),
@@ -711,7 +711,7 @@ Future<String?> showAudibleRegionPicker(BuildContext context, {required String c
     ),
     isScrollControlled: true,
     desktopScrollWrap: false,
-    constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.6),
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.6),
     builder: (ctx) => SafeArea(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Padding(

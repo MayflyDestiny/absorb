@@ -56,6 +56,10 @@ class CardBackdrop extends StatefulWidget {
   final String? coverUrl;
   final Map<String, String>? headers;
 
+  /// Cache key matching the cover tiles, so the blurred copy hits the cache
+  /// the grid already filled instead of decoding it again on open.
+  final String? coverCacheKey;
+
   /// Which of a pattern's shapes it takes: the same as the player card's.
   final String patternKey;
 
@@ -68,6 +72,7 @@ class CardBackdrop extends StatefulWidget {
     required this.color,
     required this.coverUrl,
     this.headers,
+    this.coverCacheKey,
     required this.patternKey,
     this.progress = 0,
   });
@@ -79,7 +84,7 @@ class CardBackdrop extends StatefulWidget {
 /// The cover a handful of pixels across, stretched over the whole card: a
 /// page this tall shows the steps of the player card's 32 pixels, and a real
 /// blur behind it would cost every frame that scrolls.
-Widget _blurOf(String url, Map<String, String>? headers) {
+Widget _blurOf(String url, Map<String, String>? headers, [String? cacheKey]) {
   const across = 10;
   if (isLocalFilePath(url)) {
     return Image.file(File(url),
@@ -92,11 +97,12 @@ Widget _blurOf(String url, Map<String, String>? headers) {
   return CachedNetworkImage(
     imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet,
     imageUrl: url,
+    cacheKey: cacheKey,
     httpHeaders: headers,
     fit: BoxFit.cover,
     memCacheWidth: across,
     filterQuality: FilterQuality.medium,
-    fadeInDuration: Duration.zero,
+    fadeInDuration: const Duration(milliseconds: 160),
     fadeOutDuration: Duration.zero,
     errorWidget: (_, __, ___) => const SizedBox.shrink(),
   );
@@ -175,9 +181,22 @@ class _CardBackdropState extends State<CardBackdrop> {
           ),
         );
       case 'blurred' when widget.coverUrl != null:
-        fill = ColoredBox(
-          color: dark ? Colors.black : Colors.white,
-          child: _blurOf(widget.coverUrl!, widget.headers),
+        fill = Stack(
+          fit: StackFit.expand,
+          children: [
+            // Show the cover-tinted gradient until the tiny blurred cover
+            // decodes, instead of a black frame.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [gradientCoverStart(color, dark: dark), theme.colorScheme.surface],
+                ),
+              ),
+            ),
+            _blurOf(widget.coverUrl!, widget.headers, widget.coverCacheKey),
+          ],
         );
       default:
         fill = _pattern != null && coverPatternKinds.contains(kind)

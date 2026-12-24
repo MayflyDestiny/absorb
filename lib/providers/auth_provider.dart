@@ -427,11 +427,40 @@ class AuthProvider extends ChangeNotifier {
     final server = _serverUrl;
     final username = _username;
     if (server == null || _accessToken == null) return;
+
+    // Almost every resume has nothing to adopt. prefs.reload() fetches and
+    // decodes the entire preference map on the UI isolate; doing that on every
+    // foreground cost ~200ms and dozens of GCs right after unlocking. Check
+    // just the session keys natively first and skip the reload unless a
+    // rotation is actually pending.
+    final disk = await UserAccountService.readNativeSession();
+    if (disk != null) {
+      final diskServer = disk.serverUrl ?? '';
+      if (diskServer.isNotEmpty) {
+        final diskUsername = disk.username ?? '';
+        final sameAccount =
+            normalizeServerUrl(diskServer) == normalizeServerUrl(server) &&
+            (diskUsername.isEmpty || diskUsername == username);
+        if (!sameAccount) return;
+        if (!disk.pending &&
+            (disk.token ?? '') == _accessToken &&
+            (disk.refreshToken ?? '') == (_refreshToken ?? '')) {
+          return;
+        }
+      }
+    }
+
     final tokens = await UserAccountService().loadPersistedTokens(
       server,
       username,
     );
-    if (tokens?.accessToken == null) return;
+    if (tokens?.accessToken == null) {
+      // A pending marker with no usable stored session is stale (corrupt
+      // prefs, cleared session). Consume it so the next resume doesn't hit
+      // this slow path again on every unlock.
+      await UserAccountService.clearCompanionTokenPending();
+      return;
+    }
     if (tokens!.accessToken == _accessToken) {
       // A launch that read a pair the watch path stored never passed it
       // through a rotation, so the saved account can still hold the spent
@@ -444,21 +473,22 @@ class AuthProvider extends ChangeNotifier {
           refreshToken: tokens.refreshToken,
         );
       }
-      return;
+    } else {
+      debugPrint(
+        '[Auth] Taking the token pair stored outside the app (watch or '
+        'background): access=${ApiService.tokenFp(tokens.accessToken)} '
+        'refresh=${ApiService.tokenFp(tokens.refreshToken)}',
+      );
+      await _onTokensRefreshed(
+        server,
+        username,
+        tokens.accessToken!,
+        tokens.refreshToken,
+      );
     }
-    debugPrint(
-      '[Auth] Taking the token pair stored outside the app (watch or '
-      'background): access=${ApiService.tokenFp(tokens.accessToken)} '
-      'refresh=${ApiService.tokenFp(tokens.refreshToken)}',
-    );
-    await _onTokensRefreshed(
-      server,
-      username,
-      tokens.accessToken!,
-      tokens.refreshToken,
-    );
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('wear_token_pair_pending');
+    // Consume the marker even when the pair matched: otherwise the next
+    // foreground would take the slow reload path again.
+    await UserAccountService.clearCompanionTokenPending();
   }
 
   void _onAuthExpired(String sessionServer, String? sessionUsername) {

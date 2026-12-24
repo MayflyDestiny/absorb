@@ -623,13 +623,21 @@ class HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateMi
         children: [
           if (!flatNotifier.value)
             Positioned.fill(
+              // Reuse one cached glow layer and translate it with the scroll,
+              // rather than rebuilding the full-screen gradient every tick.
               child: AnimatedBuilder(
                 animation: _scrollController,
-                builder: (context, _) => CoverGlow(
-                  scrolled: _scrollController.hasClients
+                child: const RepaintBoundary(child: CoverGlow()),
+                builder: (context, child) {
+                  final offset = _scrollController.hasClients
                       ? _scrollController.offset
-                      : 0,
-                ),
+                      : 0.0;
+                  final limit = MediaQuery.sizeOf(context).height * 0.6;
+                  return Transform.translate(
+                    offset: Offset(0, -offset.clamp(0.0, limit)),
+                    child: child,
+                  );
+                },
               ),
             ),
           SafeArea(

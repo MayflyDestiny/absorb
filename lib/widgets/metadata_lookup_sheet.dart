@@ -474,7 +474,7 @@ class _MetadataLookupSheetState extends State<MetadataLookupSheet>
                   ])
                 : ListView.separated(
                     controller: widget.scrollController,
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + MediaQuery.of(context).viewPadding.bottom),
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
                     itemCount: _results.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) => _buildResultCard(_results[i], cs, tt, l),
@@ -503,7 +503,7 @@ class _MetadataLookupSheetState extends State<MetadataLookupSheet>
       const SizedBox(height: 8),
       Expanded(
         child: ListView(
-          padding: EdgeInsets.fromLTRB(20, 0, 20, 32 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).viewPadding.bottom),
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 32 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.viewPaddingOf(context).bottom),
           children: [
             _customField(l.titleLabel, _cTitleCtrl, tt, cs),
             _customField(l.authorLabel, _cAuthorCtrl, tt, cs),

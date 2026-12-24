@@ -29,6 +29,7 @@ import 'metadata_override_service.dart';
 import 'notification_cover.dart';
 import 'chromecast_service.dart';
 import 'chapter_cache.dart';
+import 'cover_blur_cache.dart';
 import 'ebook_cache.dart';
 import 'serial_tracking_service.dart';
 import 'chapter_lookup.dart';
@@ -2305,7 +2306,16 @@ class AudioPlayerService extends ChangeNotifier {
   Timer? _bgSaveTimer;
   Timer? _advanceBufferingBackstop;
   Timer? _pauseStopTimer;
+  int _pauseStopGeneration = 0;
   static const _pauseStopTimeout = Duration(minutes: 10);
+
+  /// Cancel any armed pause timeout and invalidate pause() continuations that
+  /// are still awaiting their save/sync and about to schedule one.
+  void _cancelPauseStopTimer() {
+    _pauseStopGeneration++;
+    _pauseStopTimer?.cancel();
+    _pauseStopTimer = null;
+  }
   // A streamed book's cover isn't in the content-provider cache on first play,
   // so the notification's first art request races the on-demand fetch and the
   // OS caches the empty result against the fixed cover URI (loadThumbnail is a
@@ -5544,21 +5554,25 @@ class AudioPlayerService extends ChangeNotifier {
   static void onAppBackgrounded() {
     _instance._isBackgrounded = true;
     debugPrint('[ClickDebug] App backgrounded');
-    if (Platform.isIOS) _trimMemoryForBackground();
+    // iOS is killed from the background quickly when paused (jetsam). On
+    // Android the exposed case is playback continuing in the background:
+    // the process is a low-memory reclaim target while a game is running, so
+    // drop reloadable cover bitmaps before the system decides to kill it.
+    if (Platform.isIOS || _instance.isPlaying) {
+      _trimDecodedCovers(logIos: Platform.isIOS);
+    }
   }
 
-  /// iOS: a paused app in the background has no audio keeping it alive, is
-  /// suspended within seconds, and is a jetsam candidate whenever memory gets
-  /// tight. When iOS evicts it, the audio session goes with it, and any app
-  /// Absorb interrupted earlier is told to resume - it starts playing and owns
-  /// Now Playing from then on. Nothing keeps a paused app alive for hours, so
-  /// the lever is footprint: drop the decoded covers (up to 100MB) on the way
-  /// out. They reload lazily on return, and the screen is off meanwhile.
-  static void _trimMemoryForBackground() {
+  /// Drops decoded cover bitmaps that reload lazily from disk: Flutter's
+  /// image cache (up to 100MB) and the blurred-card cache. The process stays
+  /// small while backgrounded/under pressure; the screen is off meanwhile.
+  static void _trimDecodedCovers({required bool logIos}) {
     final cache = PaintingBinding.instance.imageCache;
     final beforeMb = cache.currentSizeBytes ~/ 1048576;
     cache.clear();
     cache.clearLiveImages();
+    CoverBlurCache.instance.clear();
+    if (!logIos) return;
     final rssMb = ProcessInfo.currentRss ~/ 1048576;
     unawaited(_logBackgroundMemory(rssMb, beforeMb));
   }
@@ -5641,10 +5655,11 @@ class AudioPlayerService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Flutter forwards iOS memory warnings here (and drops its image cache on
-  /// its own). Logging them with the numbers says how close to the edge the
-  /// app was, before jetsam makes the decision for it.
+  /// Android forwards TRIM_MEMORY warnings here via FlutterActivity, and iOS
+  /// forwards memory warnings too. Drop reloadable cover bitmaps first so the
+  /// system has less to reclaim; keep the iOS footprint log for diagnostics.
   static void onMemoryPressure() {
+    _trimDecodedCovers(logIos: false);
     if (!Platform.isIOS) return;
     unawaited(() async {
       final m = await iosMemoryInfo();
@@ -5705,7 +5720,9 @@ class AudioPlayerService extends ChangeNotifier {
       await service._iosReconcileEngineOnForeground();
     }
     if (service.showsPausedOnly) unawaited(_handler?._dropShownIfCarLeft());
-    if (!service.hasBook) return;
+    if (!service.hasBook) {
+      return;
+    }
     // A device-change handler interrupted while the route was muting (app is
     // suspended mid-settle) can strand the engine at volume 0. Back in the
     // foreground the short route-mute protection is no longer needed, so
@@ -6277,6 +6294,12 @@ class AudioPlayerService extends ChangeNotifier {
     // default true.
     bool clearPauseRequest = true,
   }) async {
+    // An explicit start supersedes a paused book's timeout; an automatic
+    // paused loadOnly prewarm keeps both (it is still the same pause).
+    if (clearPauseRequest && !loadOnly) {
+      _cancelPauseStopTimer();
+      _lastPauseTime = null;
+    }
     _cancelPendingSessionClients();
     _cancelStartClients();
     // Keep an in-flight item fetch for THIS item: the start can reuse it
@@ -10581,18 +10604,49 @@ class AudioPlayerService extends ChangeNotifier {
     return 0;
   }
 
-  /// Returns the chapter title (or null) so _pushMediaItem can show it.
-  String? _initChapterInfo(double posSeconds) {
+  /// Whether file-timeline chapter bounds are usable for chapter lookup.
+  /// Multi-chapter-per-file books collapse several chapters onto one file
+  /// start (zero-width windows); those keep metadata bounds.
+  bool get _fileChapterBoundsUsable {
+    if (!_useFileTimelineBounds) return false;
+    final bounds = _chapterBounds;
+    if (bounds.starts.isEmpty) return false;
+    var positive = 0;
+    for (var i = 0; i < bounds.starts.length; i++) {
+      if (bounds.ends[i] > bounds.starts[i]) positive++;
+    }
+    return positive * 4 >= bounds.starts.length * 3;
+  }
+
+  /// Chapter containing [posSeconds] on the timeline the player reports and
+  /// seeks in ([position]). Multi-file books resolve against file-timeline
+  /// bounds: metadata chapter starts can drift a hair past their file's start,
+  /// and resolving a chapter-start snap against metadata picks the PREVIOUS
+  /// chapter at the end of its range — the notification then shows near-full
+  /// progress until the next tick corrects it.
+  ({int index, double start, double end})? _chapterBoundsAt(double posSeconds) {
     if (_chapters.isEmpty) return null;
-    for (int i = 0; i < _chapters.length; i++) {
+    if (_fileChapterBoundsUsable) {
+      final bounds = _chapterBounds;
+      for (var i = 0; i < bounds.starts.length; i++) {
+        if (posSeconds >= bounds.starts[i] && posSeconds < bounds.ends[i]) {
+          return (index: i, start: bounds.starts[i], end: bounds.ends[i]);
+        }
+      }
+      final last = bounds.starts.length - 1;
+      final lastEnd = bounds.ends[last];
+      if (posSeconds >= lastEnd &&
+          posSeconds <= lastEnd + ChapterLookup.graceSeconds) {
+        return (index: last, start: bounds.starts[last], end: lastEnd);
+      }
+      return null;
+    }
+    for (var i = 0; i < _chapters.length; i++) {
       final ch = _chapters[i] as Map<String, dynamic>;
       final start = (ch['start'] as num?)?.toDouble() ?? 0;
       final end = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
       if (posSeconds >= start && posSeconds < end) {
-        _currentChapterStart = start;
-        _currentChapterEnd = end;
-        _lastNotifiedChapterIndex = i;
-        return ch['title'] as String?;
+        return (index: i, start: start, end: end);
       }
     }
     // Slightly past the last chapter still counts as the last chapter.
@@ -10606,10 +10660,25 @@ class AudioPlayerService extends ChangeNotifier {
     );
     if (graceIdx != null) {
       final ch = _chapters[graceIdx] as Map<String, dynamic>;
-      _currentChapterStart = (ch['start'] as num?)?.toDouble() ?? 0;
-      _currentChapterEnd = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
-      _lastNotifiedChapterIndex = graceIdx;
-      return ch['title'] as String?;
+      return (
+        index: graceIdx,
+        start: (ch['start'] as num?)?.toDouble() ?? 0,
+        end: (ch['end'] as num?)?.toDouble() ?? _totalDuration,
+      );
+    }
+    return null;
+  }
+
+  /// Returns the chapter title (or null) so _pushMediaItem can show it.
+  String? _initChapterInfo(double posSeconds) {
+    if (_chapters.isEmpty) return null;
+    final resolved = _chapterBoundsAt(posSeconds);
+    if (resolved != null) {
+      _currentChapterStart = resolved.start;
+      _currentChapterEnd = resolved.end;
+      _lastNotifiedChapterIndex = resolved.index;
+      return (_chapters[resolved.index] as Map<String, dynamic>)['title']
+          as String?;
     }
     _currentChapterStart = 0;
     _currentChapterEnd = _totalDuration;
@@ -12551,10 +12620,6 @@ class AudioPlayerService extends ChangeNotifier {
             _currentItemId != null &&
             sec != _lastChapterCheckSec) {
           _lastChapterCheckSec = sec;
-          int chapterIdx = -1;
-          String? chapterTitle;
-          double chapterStart = 0;
-          double chapterEnd = _totalDuration;
 
           // Resolve against the load-aware position, NOT the raw stream tick:
           // while a seek awaits its engine switch, [_currentTrackIndex] already
@@ -12565,72 +12630,39 @@ class AudioPlayerService extends ChangeNotifier {
           // lingering "last chapter" title (the UI card already avoids this via
           // chapterResolvePosSec; mirror it here).
           final resolveSec = chapterResolvePosSec;
-
-          // The title is resolved from [chapterResolvePosSec] above, which
-          // already returns the pending seek target while a chapter jump is
-          // still landing - a jump keeps its destination chapter without a
-          // second, latch-based source of truth.
-
-          // Fast path: check if still in the cached chapter
-          if (_lastNotifiedChapterIndex >= 0 &&
-              _lastNotifiedChapterIndex < _chapters.length) {
-            final ch =
-                _chapters[_lastNotifiedChapterIndex] as Map<String, dynamic>;
-            final s = (ch['start'] as num?)?.toDouble() ?? 0;
-            final e = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
-            if (resolveSec >= s && resolveSec < e) {
-              chapterIdx = _lastNotifiedChapterIndex;
-              chapterTitle = ch['title'] as String?;
-              chapterStart = s;
-              chapterEnd = e;
-            }
-          }
-
-          // Slow path: linear scan only if cached chapter didn't match
-          if (chapterIdx < 0) {
-            for (int i = 0; i < _chapters.length; i++) {
-              final ch = _chapters[i] as Map<String, dynamic>;
-              final start = (ch['start'] as num?)?.toDouble() ?? 0;
-              final end = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
-              if (resolveSec >= start && resolveSec < end) {
-                chapterIdx = i;
-                chapterTitle = ch['title'] as String?;
-                chapterStart = start;
-                chapterEnd = end;
-                break;
-              }
-            }
-          }
-
-          // Within the grace window past the last chapter, keep the last one
-          if (chapterIdx < 0) {
-            final g = ChapterLookup.indexAtWithGrace(
-              _chapters,
-              resolveSec,
-              _totalDuration,
-            );
-            if (g != null) {
-              final ch = _chapters[g] as Map<String, dynamic>;
-              chapterIdx = g;
-              chapterTitle = ch['title'] as String?;
-              chapterStart = (ch['start'] as num?)?.toDouble() ?? 0;
-              chapterEnd = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
-            }
-          }
+          // Bounds come from [_chapterBoundsAt] (file timeline on multi-file
+          // books): [position] is file-timeline, so metadata bounds would
+          // report a chapter-start snap as the previous chapter's near-end.
+          final resolved = _chapterBoundsAt(resolveSec);
+          int chapterIdx = resolved?.index ?? -1;
+          String? chapterTitle = chapterIdx >= 0
+              ? (_chapters[chapterIdx] as Map<String, dynamic>)['title']
+                    as String?
+              : null;
+          double chapterStart = resolved?.start ?? 0;
+          double chapterEnd = resolved?.end ?? _totalDuration;
 
           // At the download boundary: the resolve position sits exactly on
-          // the next (undownloaded) chapter's start, which the scans above
+          // the next (undownloaded) chapter's start, which the bounds above
           // happily report — and during the window before the async park
           // lands, nothing else would correct a push made in between. Keep
           // the last downloaded chapter on the lock screen / Android Auto
           // until the user navigates or plays on.
           final boundaryIdx = _boundaryChapterOverride(resolveSec);
-          if (boundaryIdx != null) {
+          if (boundaryIdx != null &&
+              boundaryIdx >= 0 &&
+              boundaryIdx < _chapters.length) {
             final ch = _chapters[boundaryIdx] as Map<String, dynamic>;
+            final fileBounds = _fileChapterBoundsUsable ? _chapterBounds : null;
             chapterIdx = boundaryIdx;
             chapterTitle = ch['title'] as String?;
-            chapterStart = ChapterLookup.metaStart(_chapters, boundaryIdx);
-            chapterEnd = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
+            chapterStart = fileBounds != null &&
+                    boundaryIdx < fileBounds.starts.length
+                ? fileBounds.starts[boundaryIdx]
+                : ChapterLookup.metaStart(_chapters, boundaryIdx);
+            chapterEnd = fileBounds != null && boundaryIdx < fileBounds.ends.length
+                ? fileBounds.ends[boundaryIdx]
+                : ((ch['end'] as num?)?.toDouble() ?? _totalDuration);
           }
 
           if (chapterIdx < 0 && _lastNotifiedChapterIndex >= 0) {
@@ -15518,6 +15550,7 @@ class AudioPlayerService extends ChangeNotifier {
   /// progress (GH #430).
   Future<void> play({String? logDetail, bool fromUi = false}) async {
     _api?.cancelBackgroundItemTransfers();
+    _cancelPauseStopTimer();
     _pauseRequested = false;
     _lastPlayRequestAt = DateTime.now();
     // The notification/headset is showing the first remaining book after a
@@ -15753,10 +15786,6 @@ class AudioPlayerService extends ChangeNotifier {
       return;
     }
 
-    _pauseStopTimer?.cancel();
-    _pauseStopTimer = null;
-    // Playing again settles any interruption still waiting to resume; a stale
-    // flag would bring the book back after some later, unrelated focus gain.
     _wasPlayingBeforeInterrupt = false;
     _noisyPause =
         false; // User explicitly resumed — allow interrupt-resume again
@@ -17188,6 +17217,8 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> pause() async {
     final sw = Stopwatch()..start();
     _markPauseRequested();
+    _cancelPauseStopTimer();
+    final pauseGeneration = _pauseStopGeneration;
     if (_retryInProgress) {
       _retryUserPaused = true;
       _retryResumeRequested = false;
@@ -17299,36 +17330,75 @@ class AudioPlayerService extends ChangeNotifier {
     // stays in foreground state and the MediaSession stays alive - this is
     // what keeps notification / lock screen / Bluetooth / WearOS controls
     // responsive after a long pause. Same pattern as Spotify and Pocket Casts.
-    _pauseStopTimer?.cancel();
+    // The awaits above can outlive this pause (a resume or another book may
+    // have started meanwhile): only a pause still in force may arm the timer.
+    if (pauseGeneration != _pauseStopGeneration ||
+        !_pauseRequested ||
+        (_player?.playing ?? false) ||
+        _isLoadingNewItem) {
+      debugPrint(
+        '[Player] Pause continuation superseded - not arming pause timeout',
+      );
+      return;
+    }
     _pauseStopTimer = Timer(_pauseStopTimeout, () async {
+      if (pauseGeneration != _pauseStopGeneration) return;
+      if (!_pauseRequested || (_player?.playing ?? false)) return;
       debugPrint('[Player] Pause timeout - releasing server session');
       // Close server playback session. timeListened=0 because the user has
       // been paused for the whole pause-timeout window - the wall-clock diff
       // would otherwise inflate server listening stats by up to 300s.
-      if (_playbackSessionId != null && _api != null) {
+      final sessionId = _playbackSessionId;
+      final api = _api;
+      final pausedPos = position;
+      if (sessionId != null && api != null) {
         // Capture the book this id belongs to: the awaits below can outlive it
         // (the user may start another one), and forgetting the NEW book's id
         // would cost its next start a needless session request.
         final closedItemId = _currentItemId;
         final closedEpisodeId = _currentEpisodeId;
-        _logEvent(PlaybackEventType.sessionEnd, detail: 'pause timeout');
         // Flag it before the first await: the id stays set until the close
         // returns (the sync reads it), but from here on it must not count as a
         // live session for the foreground refresh.
         _sessionClosing = true;
+        var forgetSession = false;
         try {
-          await _syncToServer(position, timeListenedOverride: 0);
-          debugPrint('[Player] Closing session (pause timeout)');
-          await _api!.closePlaybackSession(_playbackSessionId!);
+          await _syncToServer(pausedPos, timeListenedOverride: 0);
+          if (pauseGeneration == _pauseStopGeneration &&
+              _pauseRequested &&
+              !(_player?.playing ?? false) &&
+              _playbackSessionId == sessionId) {
+            _logEvent(
+              PlaybackEventType.sessionEnd,
+              detail: 'pause timeout',
+              overridePosition: pausedPos.inMilliseconds / 1000.0,
+            );
+            _playbackSessionId = null;
+            debugPrint('[Player] Closing session (pause timeout)');
+            await api.closePlaybackSession(sessionId);
+            forgetSession = true;
+          }
         } catch (_) {
+          if (pauseGeneration == _pauseStopGeneration &&
+              !(_player?.playing ?? false)) {
+            forgetSession = true;
+          }
         } finally {
-          _playbackSessionId = null;
+          if (pauseGeneration == _pauseStopGeneration &&
+              _playbackSessionId == sessionId) {
+            _playbackSessionId = null;
+          }
           _sessionClosing = false;
         }
-        _forgetCachedSession(closedItemId, closedEpisodeId);
+        if (forgetSession) {
+          _forgetCachedSession(closedItemId, closedEpisodeId);
+        }
       }
-      // Cancel sleep timer
-      if (SleepTimerService().isActive) {
+      // Cancel sleep timer, unless playback was resumed during the timeout.
+      if (pauseGeneration == _pauseStopGeneration &&
+          _pauseRequested &&
+          !(_player?.playing ?? false) &&
+          SleepTimerService().isActive) {
         SleepTimerService().cancel();
       }
     });
@@ -19353,8 +19423,7 @@ class AudioPlayerService extends ChangeNotifier {
     _cancelPendingSessionClients();
     _pausedForOffline = false;
     clearShownPaused();
-    _pauseStopTimer?.cancel();
-    _pauseStopTimer = null;
+    _cancelPauseStopTimer();
     _endAdvanceBuffering();
     final wasPlaying = _player?.playing ?? false;
     // Save final position locally
@@ -19468,6 +19537,7 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> stopWithoutSaving() async {
     _pausedForOffline = false;
     clearShownPaused();
+    _cancelPauseStopTimer();
     _endAdvanceBuffering();
     // Close server session without syncing position
     if (_playbackSessionId != null && _api != null) {
@@ -19493,7 +19563,7 @@ class AudioPlayerService extends ChangeNotifier {
     _endAdvanceBuffering();
     _syncSub?.cancel();
     _bgSaveTimer?.cancel();
-    _pauseStopTimer?.cancel();
+    _cancelPauseStopTimer();
     _prewarmSessionCloseTimer?.cancel();
     _stuckCheckTimer?.cancel();
     _playVerifyTimer?.cancel();

@@ -5,13 +5,8 @@ import 'package:flutter/rendering.dart';
 import '../services/player_settings.dart';
 import 'reduce_motion.dart';
 
-/// Material 3 Expressive look (Android): shapes that squash, stretch and
-/// morph. Off by default; driven by the setting of the same name.
-///
-/// Scope: the player card's corners, the card buttons (chapters, speed, timer,
-/// bookmarks, and the other buttons sharing their row), the app's loading
-/// spinners, the switches in Settings and the card's chapter bar. The play
-/// button deliberately keeps the plain look.
+/// Material 3 Expressive look (Android): shaped highlights that roll, squash
+/// and morph. Off by default; driven by the setting of the same name.
 final ValueNotifier<bool> expressiveNotifier = ValueNotifier(false);
 
 bool _expressivePicked = false;

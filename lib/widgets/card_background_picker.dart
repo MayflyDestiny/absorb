@@ -175,24 +175,19 @@ class _CardBackgroundPickerState extends State<CardBackgroundPicker> {
                 onTap: onChanged == null || kind == widget.value ? null : () => onChanged(kind),
                 child: Column(children: [
                   Container(
-                    padding: const EdgeInsets.all(3),
+                    height: _swatchHeight,
+                    width: double.infinity,
+                    clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: kind == widget.value ? cs.primary : Colors.transparent,
-                        width: 2.5,
-                      ),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Container(
-                      height: _swatchHeight,
-                      width: double.infinity,
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(11),
-                        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
-                      ),
-                      child: _swatch(kind, cs, dark),
-                    ),
+                    foregroundDecoration: kind == widget.value
+                        ? BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: cs.primary, width: 2.5),
+                          )
+                        : null,
+                    child: _swatch(kind, cs, dark),
                   ),
                   const SizedBox(height: 4),
                   Text(

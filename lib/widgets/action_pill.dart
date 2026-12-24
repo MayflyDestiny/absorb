@@ -338,7 +338,10 @@ class _ActionTileRowsState extends State<ActionTileRows> with TickerProviderStat
                   : Icon(item.icon, size: 18, color: color),
             ),
             const SizedBox(height: 4),
-            Text(item.label, textAlign: TextAlign.center, style: style.copyWith(color: color)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(item.label, textAlign: TextAlign.center, maxLines: 1, softWrap: false, style: style.copyWith(color: color)),
+            ),
           ]),
         ),
       ),

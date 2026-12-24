@@ -95,10 +95,12 @@ class LibrarySeriesTab extends StatelessWidget {
                     ),
                   );
                 }
-                return GridSeriesTileDirect(
-                  row: listView,
-                  series: seriesItems[index],
-                  coverAspectRatio: coverAspectRatio,
+                return RepaintBoundary(
+                  child: GridSeriesTileDirect(
+                    row: listView,
+                    series: seriesItems[index],
+                    coverAspectRatio: coverAspectRatio,
+                  ),
                 );
               }
 

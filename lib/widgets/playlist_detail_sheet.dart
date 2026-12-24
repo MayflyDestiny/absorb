@@ -474,7 +474,7 @@ class _PlaylistDetailSheetState extends State<PlaylistDetailSheet> {
       if (_editing)
         Container(
           width: double.infinity,
-          padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + MediaQuery.of(context).viewPadding.bottom),
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + MediaQuery.viewPaddingOf(context).bottom),
           decoration: BoxDecoration(
             color: cs.surfaceContainer,
             border: Border(top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.3))),

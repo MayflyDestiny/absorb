@@ -204,12 +204,7 @@ enum _RefreshOutcome {
   held,
 }
 
-enum PasswordChangeStatus {
-  success,
-  invalidPassword,
-  unsupported,
-  failed,
-}
+enum PasswordChangeStatus { success, invalidPassword, unsupported, failed }
 
 class PasswordChangeResult {
   final PasswordChangeStatus status;
@@ -247,6 +242,36 @@ Future<Map<String, dynamic>> _decodeJsonMapResponse(http.Response response) {
     return Future.value(_decodeJsonMapBytes(bytes));
   }
   return compute(_decodeJsonMapBytes, bytes);
+}
+
+Map<String, dynamic> _decodeJsonMapStr(String body) =>
+    jsonDecode(body) as Map<String, dynamic>;
+
+dynamic _decodeJsonAnyStr(String body) => jsonDecode(body);
+
+/// The UI-isolate decode threshold. A 176 KB library page takes 5-15ms to
+/// parse on the main thread - enough to drop a frame mid-animation - so any
+/// body this big or bigger is decoded on a worker isolate instead. The
+/// per-response spawn cost (~1ms) only pays off on the heavy endpoints that
+/// actually move this much JSON: library pages, personalized shelves,
+/// listening stats/sessions, batch gets.
+const _decodeOffIsolateBytes = 48 * 1024;
+
+/// Decode a Map body, moving to a worker isolate when it is big enough to
+/// drop frames. Used by the large-payload GET endpoints.
+Future<Map<String, dynamic>> decodeJsonMap(String body) {
+  if (body.length < _decodeOffIsolateBytes) {
+    return Future.value(_decodeJsonMapStr(body));
+  }
+  return compute(_decodeJsonMapStr, body);
+}
+
+/// Decode any JSON body, same size rule as [decodeJsonMap].
+Future<dynamic> decodeJsonAny(String body) {
+  if (body.length < _decodeOffIsolateBytes) {
+    return Future.value(_decodeJsonAnyStr(body));
+  }
+  return compute(_decodeJsonAnyStr, body);
 }
 
 class ApiService {
@@ -365,7 +390,8 @@ class ApiService {
   /// Returns whether the pair actually reached storage - a rotation that only
   /// lives in memory dies with the process and leaves a spent refresh token
   /// behind, so callers must be able to tell the difference.
-  FutureOr<bool> Function(String newAccessToken, String? newRefreshToken)? onTokensRefreshed;
+  FutureOr<bool> Function(String newAccessToken, String? newRefreshToken)?
+  onTokensRefreshed;
 
   /// Loads the latest persisted tokens before refreshing. Background isolates
   /// can rotate tokens while this instance is still alive, so the store is the
@@ -429,8 +455,7 @@ class ApiService {
     _lastLocalProgressAtMs = DateTime.now().millisecondsSinceEpoch;
   }
 
-  static bool wasRecentLocalProgressPush(String key,
-      [int withinMs = 5000]) {
+  static bool wasRecentLocalProgressPush(String key, [int withinMs = 5000]) {
     if (_lastLocalProgressKey != key) return false;
     final age = DateTime.now().millisecondsSinceEpoch - _lastLocalProgressAtMs;
     return age >= 0 && age <= withinMs;
@@ -447,7 +472,8 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     var id = prefs.getString('absorb_device_id');
     if (id == null || id.isEmpty) {
-      id = 'absorb-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}-${(DateTime.now().microsecond * 31337).toRadixString(36)}';
+      id =
+          'absorb-${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}-${(DateTime.now().microsecond * 31337).toRadixString(36)}';
       await prefs.setString('absorb_device_id', id);
     }
     deviceId = id;
@@ -464,11 +490,11 @@ class ApiService {
     this.onAuthExpired,
     Duration refreshRetryDelay = const Duration(milliseconds: 250),
     http.Client? httpClient,
-  })  : _accessToken = token,
-        _refreshToken = refreshToken,
-        _isLegacyToken = isLegacyToken,
-        _refreshRetryDelay = refreshRetryDelay,
-        _httpClient = httpClient {
+  }) : _accessToken = token,
+       _refreshToken = refreshToken,
+       _isLegacyToken = isLegacyToken,
+       _refreshRetryDelay = refreshRetryDelay,
+       _httpClient = httpClient {
     _loadCachedServerVersion(baseUrl);
   }
 
@@ -482,7 +508,7 @@ class ApiService {
     bool isLegacyToken = false,
     Map<String, String> customHeaders = const {},
     FutureOr<bool> Function(String newAccessToken, String? newRefreshToken)?
-        onTokensRefreshed,
+    onTokensRefreshed,
     Future<AuthTokens?> Function()? loadPersistedTokens,
     VoidCallback? onAuthExpired,
     ServerBackend? backend,
@@ -529,7 +555,8 @@ class ApiService {
 
   /// The ebook the reader caches, which may leave out what reading doesn't
   /// need (BookOrbit's narrated EPUBs come without their audio).
-  String buildReaderEbookUrl(String itemId, String ino) => buildEbookUrl(itemId, ino);
+  String buildReaderEbookUrl(String itemId, String ino) =>
+      buildEbookUrl(itemId, ino);
 
   /// How many pages a comic file has, when the server hands them out one at
   /// a time (BookOrbit, which opens CBR and CB7 too). Null means the archive
@@ -541,20 +568,28 @@ class ApiService {
 
   /// The server's ebook bookmarks for an item, as {id, cfi, title, note},
   /// or null when the server keeps none (Audiobookshelf) or can't be reached.
-  Future<List<Map<String, dynamic>>?> ebookBookmarks(String itemId) async => null;
+  Future<List<Map<String, dynamic>>?> ebookBookmarks(String itemId) async =>
+      null;
 
   /// One page of a collection's books, for a server whose collection listing
   /// holds only the first ones. Audiobookshelf sends every book up front.
-  Future<List<Map<String, dynamic>>?> collectionBooksPage(String collectionId,
-          {required int page, int size = 100}) async =>
-      null;
+  Future<List<Map<String, dynamic>>?> collectionBooksPage(
+    String collectionId, {
+    required int page,
+    int size = 100,
+  }) async => null;
 
   /// Saves an ebook bookmark at [cfi] on the server. Returns its server id,
   /// or null when the server keeps none or the save failed.
-  Future<String?> addEbookBookmark(String itemId, {required String cfi, required String title}) async => null;
+  Future<String?> addEbookBookmark(
+    String itemId, {
+    required String cfi,
+    required String title,
+  }) async => null;
 
   /// Removes a server ebook bookmark. True when it's gone (or never existed).
-  Future<bool> deleteEbookBookmark(String itemId, String bookmarkId) async => false;
+  Future<bool> deleteEbookBookmark(String itemId, String bookmarkId) async =>
+      false;
 
   /// Whether the server keeps ebook highlights too, so they sync both ways.
   bool get keepsEbookHighlights => false;
@@ -563,21 +598,35 @@ class ApiService {
   /// note, chapter, at}, or null when it keeps none or can't be reached.
   /// With [fileId], a server that can also places highlights made in other
   /// copies of the book (a Kobo's or KOReader's) on that file.
-  Future<List<Map<String, dynamic>>?> ebookHighlights(String itemId, {String? fileId}) async => null;
+  Future<List<Map<String, dynamic>>?> ebookHighlights(
+    String itemId, {
+    String? fileId,
+  }) async => null;
 
   /// Saves a highlight in the book file [fileId] on the server. Returns its
   /// server id, or null when the server keeps none or the save failed.
-  Future<String?> addEbookHighlight(String itemId, String fileId,
-          {required String cfi, required String text, required String color, String? note, String? chapter}) async =>
-      null;
+  Future<String?> addEbookHighlight(
+    String itemId,
+    String fileId, {
+    required String cfi,
+    required String text,
+    required String color,
+    String? note,
+    String? chapter,
+  }) async => null;
 
   /// Sets a server highlight's color and note. True when saved, or when the
   /// highlight is already gone there.
-  Future<bool> updateEbookHighlight(String itemId, String highlightId, {required String color, String? note}) async =>
-      false;
+  Future<bool> updateEbookHighlight(
+    String itemId,
+    String highlightId, {
+    required String color,
+    String? note,
+  }) async => false;
 
   /// Removes a server highlight. True when it's gone (or never existed).
-  Future<bool> deleteEbookHighlight(String itemId, String highlightId) async => false;
+  Future<bool> deleteEbookHighlight(String itemId, String highlightId) async =>
+      false;
 
   /// The cover slots a book uses on BookOrbit ('audio', 'ebook'). Empty on
   /// Audiobookshelf, which has one cover per item.
@@ -588,7 +637,8 @@ class ApiService {
 
   /// Books the server thinks are like [itemId], as {id, title, authorName,
   /// hasCover, isAudiobook, finished}. Only BookOrbit has this.
-  Future<List<Map<String, dynamic>>> getSimilarBooks(String itemId) async => const [];
+  Future<List<Map<String, dynamic>>> getSimilarBooks(String itemId) async =>
+      const [];
 
   /// BookOrbit's per-user reading status (want_to_read, on_hold, ...).
   Future<bool> setReadStatus(String itemId, String status) async => false;
@@ -602,7 +652,8 @@ class ApiService {
 
   /// URL a background download fetches [ino] from. Same as [buildFileUrl]
   /// on Audiobookshelf.
-  String buildDownloadFileUrl(String itemId, String ino) => buildFileUrl(itemId, ino);
+  String buildDownloadFileUrl(String itemId, String ino) =>
+      buildFileUrl(itemId, ino);
 
   /// Headers for a download of [url] built by [buildDownloadFileUrl].
   Map<String, String> downloadHeadersFor(String url) => mediaHeaders;
@@ -623,7 +674,10 @@ class ApiService {
 
   /// Where a narrated EPUB downloads whole from, and the headers it needs,
   /// for the download that takes its audio out on the phone.
-  Future<({String url, Map<String, String> headers})> narratedEpubDownload(String itemId, String ino) async {
+  Future<({String url, Map<String, String> headers})> narratedEpubDownload(
+    String itemId,
+    String ino,
+  ) async {
     final url = buildDownloadFileUrl(itemId, ino);
     return (url: url, headers: downloadHeadersFor(url));
   }
@@ -637,7 +691,8 @@ class ApiService {
 
   /// Show a collection to everyone on the server or only its owner. Only
   /// BookOrbit has this; Audiobookshelf collections are always shared.
-  Future<bool> setCollectionPublic(String collectionId, bool isPublic) async => false;
+  Future<bool> setCollectionPublic(String collectionId, bool isPublic) async =>
+      false;
 
   /// BookOrbit's Book Dock (its import inbox) shows as a library with this
   /// id for accounts allowed to use it. Its items are dock files, not books:
@@ -652,13 +707,16 @@ class ApiService {
   /// File dock item [itemId] into [destination], as a new book or, with
   /// [joinBookId], as another format of a book already there.
   Future<BookDockFileResult> fileBookDockItem(
-          String itemId, BookDockDestination destination, {int? joinBookId}) async =>
-      const BookDockFileResult(success: false);
+    String itemId,
+    BookDockDestination destination, {
+    int? joinBookId,
+  }) async => const BookDockFileResult(success: false);
 
   /// Whether dock item [itemId] could join a book in [destination].
   Future<BookDockJoinOptions> bookDockJoinOptions(
-          String itemId, BookDockDestination destination) async =>
-      const BookDockJoinOptions();
+    String itemId,
+    BookDockDestination destination,
+  ) async => const BookDockJoinOptions();
 
   /// Remove a dock item and its file from the server.
   Future<bool> removeBookDockItem(String itemId) async => false;
@@ -679,8 +737,7 @@ class ApiService {
     bool? isAudiobook,
     String? mediaKind,
     List<String>? mediaKinds,
-  }) =>
-      const Stream.empty();
+  }) => const Stream.empty();
 
   /// What the account may do with BookOrbit book requests. Nothing on
   /// Audiobookshelf.
@@ -691,8 +748,10 @@ class ApiService {
   Future<bool> hasServerNotifications() async => false;
 
   /// A page of the account's notifications, newest first.
-  Future<({List<ServerNotification> items, int total})?> serverNotifications({int limit = 20, int offset = 0}) async =>
-      null;
+  Future<({List<ServerNotification> items, int total})?> serverNotifications({
+    int limit = 20,
+    int offset = 0,
+  }) async => null;
 
   Future<int?> unreadNotificationCount() async => null;
   Future<bool> markNotificationRead(int id) async => false;
@@ -710,7 +769,8 @@ class ApiService {
   Future<bool> setAchievementsEnabled(bool enabled) async => false;
 
   /// The account's achievements. Only BookOrbit has them.
-  Future<AchievementCatalogue?> achievements({bool fresh = false}) async => null;
+  Future<AchievementCatalogue?> achievements({bool fresh = false}) async =>
+      null;
   Future<List<AchievementHint>> achievementHints() async => const [];
 
   /// The reader fonts the server hands out: the ones shared with everyone,
@@ -727,23 +787,23 @@ class ApiService {
     int page = 1,
     int limit = 25,
     bool includeDismissed = false,
-  }) async =>
-      null;
+  }) async => null;
 
   /// Whether each record is already in a library or asked for, in order.
   Future<List<BookRequestAvailability?>> bookRequestAvailability(
     List<MatchCandidate> records,
     String mediaKind,
-  ) async =>
-      [for (final _ in records) null];
+  ) async => [for (final _ in records) null];
 
-  Future<BookRequestSubmitResult> submitBookRequest(Map<String, dynamic> body) async =>
-      const BookRequestSubmitResult();
+  Future<BookRequestSubmitResult> submitBookRequest(
+    Map<String, dynamic> body,
+  ) async => const BookRequestSubmitResult();
 
   /// Asks for the e-book and the audiobook together, on servers whose
   /// [BookRequestAccess.pairs] is set.
-  Future<BookRequestPairResult> submitBookRequestPair(Map<String, dynamic> body) async =>
-      const BookRequestPairResult();
+  Future<BookRequestPairResult> submitBookRequestPair(
+    Map<String, dynamic> body,
+  ) async => const BookRequestPairResult();
 
   Future<({bool ok, BookRequest? request, String? error})> bookRequestAction(
     int id,
@@ -751,8 +811,7 @@ class ApiService {
     String? note,
     int? libraryId,
     int? downloadId,
-  }) async =>
-      (ok: false, request: null, error: null);
+  }) async => (ok: false, request: null, error: null);
 
   /// Releases the indexers offer for request [id]. [terms] searches with
   /// other words than the request's own; a null ISBN searches by title and
@@ -761,34 +820,43 @@ class ApiService {
     int id, {
     bool refresh = false,
     ({String title, String author, String? isbn})? terms,
-  }) async =>
-      (releases: null, error: null);
+  }) async => (releases: null, error: null);
 
   /// What a release holds. 'no_supported_file' means nothing in it can be
   /// filed into a library.
-  Future<({String? status, String? error})> inspectBookRequestRelease(int id, int indexerId, String guid) async =>
-      (status: null, error: null);
+  Future<({String? status, String? error})> inspectBookRequestRelease(
+    int id,
+    int indexerId,
+    String guid,
+  ) async => (status: null, error: null);
 
   /// Sends the picked release to the download client. With [holdForReview]
   /// the download waits for a check once it lands, however well it matches.
-  Future<({BookRequest? request, String? error})> grabBookRequestRelease(int id, int indexerId, String guid,
-          {bool holdForReview = false}) async =>
-      (request: null, error: null);
+  Future<({BookRequest? request, String? error})> grabBookRequestRelease(
+    int id,
+    int indexerId,
+    String guid, {
+    bool holdForReview = false,
+  }) async => (request: null, error: null);
 
   /// Whether this server can hold a picked release for a check.
   Future<bool> canHoldBookRequestForReview() async => false;
 
   /// Library books that [query] finds, for closing a request with one the
   /// library already has.
-  Future<List<Map<String, dynamic>>> bookRequestLibraryMatches(String query) async => const [];
+  Future<List<Map<String, dynamic>>> bookRequestLibraryMatches(
+    String query,
+  ) async => const [];
 
   /// Closes a request with a book the library already has.
-  Future<({bool ok, BookRequest? request, String? error})> closeBookRequestWithBook(int id, String bookId) async =>
+  Future<({bool ok, BookRequest? request, String? error})>
+  closeBookRequestWithBook(int id, String bookId) async =>
       (ok: false, request: null, error: null);
 
   /// Why a downloaded request is waiting for a manual check.
-  Future<({BookRequestReview? review, String? error})> bookRequestReview(int id) async =>
-      (review: null, error: null);
+  Future<({BookRequestReview? review, String? error})> bookRequestReview(
+    int id,
+  ) async => (review: null, error: null);
 
   /// The library each kind of request lands in when nobody picks one.
   Future<Map<String, int>> bookRequestDefaultLibraries() async => const {};
@@ -802,16 +870,16 @@ class ApiService {
   static String get userAgent => 'Absorb/$appVersionFull';
 
   Map<String, String> get _headers => {
-        ...customHeaders,
-        'Authorization': 'Bearer $_accessToken',
-        'Content-Type': 'application/json',
-      };
+    ...customHeaders,
+    'Authorization': 'Bearer $_accessToken',
+    'Content-Type': 'application/json',
+  };
 
   /// Public headers for image/audio requests (no Content-Type needed).
   Map<String, String> get mediaHeaders => {
-        ...customHeaders,
-        'Authorization': 'Bearer $_accessToken',
-      };
+    ...customHeaders,
+    'Authorization': 'Bearer $_accessToken',
+  };
 
   /// Playback-session tracks use ABS's unguessable public session URLs, so
   /// only reverse-proxy headers belong on the media request. Keeping the
@@ -846,19 +914,28 @@ class ApiService {
   /// specific endpoint straight from the verbose log (`[NET]`).
   void _netLog(String method, Uri url, http.Response r) {
     _noteCompression(r);
-    debugPrint('[NET] $method ${url.path} ${r.statusCode} ${r.bodyBytes.length}B');
+    debugPrint(
+      '[NET] $method ${url.path} ${r.statusCode} ${r.bodyBytes.length}B',
+    );
   }
 
   Future<http.Response> _get(Uri url, {Map<String, String>? headers}) {
-    final f = _httpClient?.get(url, headers: headers) ?? http.get(url, headers: headers);
+    final f =
+        _httpClient?.get(url, headers: headers) ??
+        http.get(url, headers: headers);
     return f.then((r) {
       _netLog('GET', url, r);
       return r;
     });
   }
 
-  Future<http.Response> _post(Uri url, {Map<String, String>? headers, Object? body}) {
-    final f = _httpClient?.post(url, headers: headers, body: body) ??
+  Future<http.Response> _post(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+  }) {
+    final f =
+        _httpClient?.post(url, headers: headers, body: body) ??
         http.post(url, headers: headers, body: body);
     return f.then((r) {
       _netLog('POST', url, r);
@@ -866,8 +943,13 @@ class ApiService {
     });
   }
 
-  Future<http.Response> _patch(Uri url, {Map<String, String>? headers, Object? body}) {
-    final f = _httpClient?.patch(url, headers: headers, body: body) ??
+  Future<http.Response> _patch(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+  }) {
+    final f =
+        _httpClient?.patch(url, headers: headers, body: body) ??
         http.patch(url, headers: headers, body: body);
     return f.then((r) {
       _netLog('PATCH', url, r);
@@ -890,12 +972,10 @@ class ApiService {
     if (shared != null) {
       // Injected shared client: force-closing it would abort unrelated
       // in-flight calls, so we can only bound the wait.
-      return send(shared)
-          .timeout(timeout)
-          .then((r) {
-            _noteServerAnswer(r.statusCode);
-            return r;
-          });
+      return send(shared).timeout(timeout).then((r) {
+        _noteServerAnswer(r.statusCode);
+        return r;
+      });
     }
     final client = http.Client();
     final future = send(client);
@@ -975,7 +1055,10 @@ class ApiService {
 
   Future<void> _notifyTokensRefreshed() async {
     try {
-      final persisted = await onTokensRefreshed?.call(_accessToken, _refreshToken);
+      final persisted = await onTokensRefreshed?.call(
+        _accessToken,
+        _refreshToken,
+      );
       debugPrint(
         persisted == false
             ? '[API] Tokens NOT persisted (rotation held in memory only): '
@@ -1031,20 +1114,21 @@ class ApiService {
   }
 
   Future<http.Response> _sendRefresh(String refreshToken) => _post(
-        Uri.parse('$_cleanBaseUrl/auth/refresh'),
-        headers: {
-          ...customHeaders,
-          'x-refresh-token': refreshToken,
-          if (!kIsWeb) 'User-Agent': userAgent,
-        },
-      );
+    Uri.parse('$_cleanBaseUrl/auth/refresh'),
+    headers: {
+      ...customHeaders,
+      'x-refresh-token': refreshToken,
+      if (!kIsWeb) 'User-Agent': userAgent,
+    },
+  );
 
   Future<bool> _refreshTokenPairOnce() async {
     final refreshToken = _refreshToken;
     if (_isLegacyToken || refreshToken == null) return false;
     try {
-      final response = await _sendRefresh(refreshToken)
-          .timeout(const Duration(seconds: 15));
+      final response = await _sendRefresh(
+        refreshToken,
+      ).timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
         debugPrint(
           '[API] Proactive token refresh failed: ${response.statusCode} '
@@ -1054,7 +1138,8 @@ class ApiService {
       }
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final tokens = AuthTokens.fromResponse(data);
-      if (tokens.accessToken == null || tokens.refreshToken == null) return false;
+      if (tokens.accessToken == null || tokens.refreshToken == null)
+        return false;
       _accessToken = tokens.accessToken!;
       _refreshToken = tokens.refreshToken!;
       await _notifyTokensRefreshed();
@@ -1077,14 +1162,18 @@ class ApiService {
   void _checkRevokedApiKey() {
     if (_apiKeyCheckRunning) return;
     final last = _apiKeyCheckedAt;
-    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 1)) return;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 1))
+      return;
     _apiKeyCheckedAt = DateTime.now();
     _apiKeyCheckRunning = true;
     () async {
       try {
         final me = isBookOrbit ? '/api/v1/auth/me' : '/api/me';
-        final r = await _get(Uri.parse('$_cleanBaseUrl$me'), headers: _headers)
-            .timeout(const Duration(seconds: 15));
+        final r = await _get(
+          Uri.parse('$_cleanBaseUrl$me'),
+          headers: _headers,
+        ).timeout(const Duration(seconds: 15));
         if (r.statusCode == 401) {
           debugPrint('[API] The server no longer accepts this API key');
           onAuthExpired?.call();
@@ -1109,7 +1198,9 @@ class ApiService {
   /// an explicit 401/403 can expire the local session.
   Future<_RefreshOutcome> _refreshAccessToken() async {
     if (_isLegacyToken || _refreshToken == null) {
-      debugPrint('[API] Cannot refresh: isLegacy=$_isLegacyToken, hasRefreshToken=${_refreshToken != null}');
+      debugPrint(
+        '[API] Cannot refresh: isLegacy=$_isLegacyToken, hasRefreshToken=${_refreshToken != null}',
+      );
       return _RefreshOutcome.transientFailure;
     }
 
@@ -1120,7 +1211,9 @@ class ApiService {
     }
 
     if (holdRefreshForNow?.call() == true) {
-      debugPrint('[API] Token refresh held until the app is back: backgrounded with nothing playing');
+      debugPrint(
+        '[API] Token refresh held until the app is back: backgrounded with nothing playing',
+      );
       return _RefreshOutcome.held;
     }
 
@@ -1154,7 +1247,9 @@ class ApiService {
           final timeout = !appReady
               ? const Duration(seconds: 15)
               : Duration(seconds: attempt == 0 ? 25 : 30);
-          final response = await _sendRefresh(refreshTokenSent).timeout(timeout);
+          final response = await _sendRefresh(
+            refreshTokenSent,
+          ).timeout(timeout);
 
           if (response.statusCode == 200) {
             final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1198,7 +1293,8 @@ class ApiService {
 
         if (attempt == 0) {
           // After a timeout the clock on that 30s is already running: no wait.
-          if (!(timedOut && appReady)) await Future<void>.delayed(_refreshRetryDelay);
+          if (!(timedOut && appReady))
+            await Future<void>.delayed(_refreshRetryDelay);
           if (await _adoptPersistedTokens()) {
             _refreshCompleter!.complete(_RefreshOutcome.refreshed);
             return _RefreshOutcome.refreshed;
@@ -1298,7 +1394,12 @@ class ApiService {
   /// [sendRefreshTokenHeader] adds `x-refresh-token` from whatever the current
   /// pair is once the pre-flight has run, rather than from a value the caller
   /// captured earlier.
-  Future<http.Response> _authGet(Uri url, {Map<String, String>? headers, bool sendRefreshTokenHeader = false, Duration timeout = const Duration(seconds: 15)}) async {
+  Future<http.Response> _authGet(
+    Uri url, {
+    Map<String, String>? headers,
+    bool sendRefreshTokenHeader = false,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     await _ensureFreshAccessToken();
     var h = headers ?? _headers;
     if (sendRefreshTokenHeader && _refreshToken != null) {
@@ -1310,7 +1411,9 @@ class ApiService {
       'GET ${url.path}',
     );
     if (response.statusCode == 401) {
-      debugPrint('[API] 401 on GET ${url.path} - isLegacy=$_isLegacyToken, hasRefresh=${_refreshToken != null}, tokenLen=${_accessToken.length}');
+      debugPrint(
+        '[API] 401 on GET ${url.path} - isLegacy=$_isLegacyToken, hasRefresh=${_refreshToken != null}, tokenLen=${_accessToken.length}',
+      );
     }
     if (response.statusCode == 401 && !_isLegacyToken) {
       final outcome = await _refreshAccessToken();
@@ -1404,7 +1507,12 @@ class ApiService {
   }
 
   /// Make an authenticated POST request, retrying once on 401 with a refreshed token.
-  Future<http.Response> _authPost(Uri url, {Map<String, String>? headers, Object? body, Duration timeout = const Duration(seconds: 15)}) async {
+  Future<http.Response> _authPost(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     await _ensureFreshAccessToken();
     final h = headers ?? _headers;
     var response = await _sendAbortable(
@@ -1472,7 +1580,12 @@ class ApiService {
   }
 
   /// Make an authenticated PATCH request, retrying once on 401 with a refreshed token.
-  Future<http.Response> _authPatch(Uri url, {Map<String, String>? headers, Object? body, Duration timeout = const Duration(seconds: 15)}) async {
+  Future<http.Response> _authPatch(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     await _ensureFreshAccessToken();
     final h = headers ?? _headers;
     var response = await _sendAbortable(
@@ -1499,7 +1612,11 @@ class ApiService {
   }
 
   /// Make an authenticated DELETE request, retrying once on 401 with a refreshed token.
-  Future<http.Response> _authDelete(Uri url, {Map<String, String>? headers, Duration timeout = const Duration(seconds: 15)}) async {
+  Future<http.Response> _authDelete(
+    Uri url, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     await _ensureFreshAccessToken();
     final h = headers ?? _headers;
     var response = await _sendAbortable(
@@ -1531,8 +1648,10 @@ class ApiService {
     if (statusCode == 401) return ApiLoginFailure.unauthorized;
     if (statusCode == 403) return ApiLoginFailure.blocked;
     if (statusCode == 429) return ApiLoginFailure.rateLimited;
-    if (statusCode == 404 || statusCode == 405) return ApiLoginFailure.endpointMissing;
-    if (statusCode == 400 || statusCode == 422) return ApiLoginFailure.badRequest;
+    if (statusCode == 404 || statusCode == 405)
+      return ApiLoginFailure.endpointMissing;
+    if (statusCode == 400 || statusCode == 422)
+      return ApiLoginFailure.badRequest;
     if (statusCode >= 500) return ApiLoginFailure.temporarilyDown;
     return ApiLoginFailure.otherHttp;
   }
@@ -1543,19 +1662,24 @@ class ApiService {
   static ApiLoginFailure _classifyNetworkFailure(Object error) {
     if (error is TimeoutException) return ApiLoginFailure.timeout;
     final lower = error.toString().toLowerCase();
-    if (lower.contains('failed host lookup') || lower.contains('nodename nor servname')) {
+    if (lower.contains('failed host lookup') ||
+        lower.contains('nodename nor servname')) {
       return ApiLoginFailure.dns;
     }
-    if (lower.contains('handshake') || lower.contains('certificate') || lower.contains('tls')) {
+    if (lower.contains('handshake') ||
+        lower.contains('certificate') ||
+        lower.contains('tls')) {
       return ApiLoginFailure.tls;
     }
-    if (lower.contains('connection refused')) return ApiLoginFailure.connectionRefused;
+    if (lower.contains('connection refused'))
+      return ApiLoginFailure.connectionRefused;
     if (lower.contains('connection closed before full header') ||
         lower.contains('http/2') ||
         lower.contains('protocol error')) {
       return ApiLoginFailure.http2;
     }
-    if (lower.contains('connection reset') || lower.contains('connection terminated')) {
+    if (lower.contains('connection reset') ||
+        lower.contains('connection terminated')) {
       return ApiLoginFailure.connectionReset;
     }
     return ApiLoginFailure.otherNetwork;
@@ -1564,7 +1688,10 @@ class ApiService {
   /// Login and return the full response JSON (contains user, token, etc.), the
   /// HTTP status code, and a classified [ApiLoginFailure] so callers can show
   /// precise, localized error messages.
-  static Future<({Map<String, dynamic>? data, int statusCode, ApiLoginFailure? failure})> login({
+  static Future<
+    ({Map<String, dynamic>? data, int statusCode, ApiLoginFailure? failure})
+  >
+  login({
     required String serverUrl,
     required String username,
     required String password,
@@ -1589,18 +1716,20 @@ class ApiService {
         : '$serverUrl/login';
 
     try {
-      final response = await http.post(
-        Uri.parse(url),
-        headers: {
-          ...customHeaders,
-          'Content-Type': 'application/json',
-          'x-return-tokens': 'true',
-          if (!kIsWeb) 'User-Agent': userAgent,
-        },
-        body: jsonEncode({'username': username, 'password': password}),
-      // A server that takes the connection and then never answers (a proxy
-      // up with the server behind it down) left the sign-in spinning forever.
-      ).timeout(const Duration(seconds: 20));
+      final response = await http
+          .post(
+            Uri.parse(url),
+            headers: {
+              ...customHeaders,
+              'Content-Type': 'application/json',
+              'x-return-tokens': 'true',
+              if (!kIsWeb) 'User-Agent': userAgent,
+            },
+            body: jsonEncode({'username': username, 'password': password}),
+            // A server that takes the connection and then never answers (a proxy
+            // up with the server behind it down) left the sign-in spinning forever.
+          )
+          .timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200) {
         return (
@@ -1626,7 +1755,10 @@ class ApiService {
   /// HTTP status code. API keys are sent as a Bearer token, same as JWT/legacy
   /// tokens, so successful validation lets us reuse the legacy-token path
   /// (no refresh, persists like any other session).
-  static Future<({Map<String, dynamic>? data, int statusCode, ApiLoginFailure? failure})> loginWithApiKey({
+  static Future<
+    ({Map<String, dynamic>? data, int statusCode, ApiLoginFailure? failure})
+  >
+  loginWithApiKey({
     required String serverUrl,
     required String apiKey,
     Map<String, String> customHeaders = const {},
@@ -1636,10 +1768,12 @@ class ApiService {
     final url = backend.isBookOrbit ? '${base}api/v1/auth/me' : '${base}api/me';
 
     try {
-      final response = await http.get(
-        Uri.parse(url),
-        headers: {...customHeaders, 'Authorization': 'Bearer $apiKey'},
-      ).timeout(const Duration(seconds: 15));
+      final response = await http
+          .get(
+            Uri.parse(url),
+            headers: {...customHeaders, 'Authorization': 'Bearer $apiKey'},
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final me = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1660,15 +1794,26 @@ class ApiService {
   }
 
   /// Ping the server to check connectivity.
-  static Future<bool> pingServer(String serverUrl, {Map<String, String> customHeaders = const {}, ServerBackend? backend}) async {
+  static Future<bool> pingServer(
+    String serverUrl, {
+    Map<String, String> customHeaders = const {},
+    ServerBackend? backend,
+  }) async {
     if ((backend ?? ServerBackend.active).isBookOrbit) {
-      return (await BookOrbitApiService.probe(serverUrl, customHeaders: customHeaders)).ok;
+      return (await BookOrbitApiService.probe(
+        serverUrl,
+        customHeaders: customHeaders,
+      )).ok;
     }
     final url = serverUrl.endsWith('/')
         ? '${serverUrl}ping'
         : '$serverUrl/ping';
     try {
-      final response = await http.get(Uri.parse(url), headers: customHeaders.isNotEmpty ? customHeaders : null)
+      final response = await http
+          .get(
+            Uri.parse(url),
+            headers: customHeaders.isNotEmpty ? customHeaders : null,
+          )
           .timeout(const Duration(seconds: 10));
       return response.statusCode == 200;
     } catch (_) {
@@ -1690,10 +1835,12 @@ class ApiService {
     final base = serverUrl.endsWith('/') ? serverUrl : '$serverUrl/';
     final url = '${base}api/me';
     try {
-      final response = await http.get(
-        Uri.parse(url),
-        headers: {...customHeaders, 'Authorization': 'Bearer $apiKey'},
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(
+            Uri.parse(url),
+            headers: {...customHeaders, 'Authorization': 'Bearer $apiKey'},
+          )
+          .timeout(const Duration(seconds: 10));
       return response.statusCode == 200;
     } catch (_) {
       return false;
@@ -1704,9 +1851,13 @@ class ApiService {
   /// than [pingServer]: another server's web app can answer any path with
   /// its own page and a 200.
   static Future<bool> looksLikeAudiobookshelf(String serverUrl) async {
-    final url = serverUrl.endsWith('/') ? '${serverUrl}ping' : '$serverUrl/ping';
+    final url = serverUrl.endsWith('/')
+        ? '${serverUrl}ping'
+        : '$serverUrl/ping';
     try {
-      final response = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return false;
       final data = jsonDecode(response.body);
       return data is Map && data['success'] == true;
@@ -1721,7 +1872,8 @@ class ApiService {
   /// connect in the app - usually a proxy/CDN treating the app's request
   /// differently than a browser. Kept separate so the connectivity hot paths
   /// keep their lean bool + short timeouts. [detail] is null on success.
-  static Future<({bool ok, PingFailure failure, int? statusCode, String? raw})> pingServerDetailed(
+  static Future<({bool ok, PingFailure failure, int? statusCode, String? raw})>
+  pingServerDetailed(
     String serverUrl, {
     Map<String, String> customHeaders = const {},
     ServerBackend? backend,
@@ -1733,17 +1885,37 @@ class ApiService {
         timeout: const Duration(seconds: 15),
       );
     }
-    final url = serverUrl.endsWith('/') ? '${serverUrl}ping' : '$serverUrl/ping';
+    final url = serverUrl.endsWith('/')
+        ? '${serverUrl}ping'
+        : '$serverUrl/ping';
     try {
       final response = await http
-          .get(Uri.parse(url), headers: customHeaders.isNotEmpty ? customHeaders : null)
+          .get(
+            Uri.parse(url),
+            headers: customHeaders.isNotEmpty ? customHeaders : null,
+          )
           .timeout(const Duration(seconds: 15));
       if (response.statusCode == 200) {
-        return (ok: true, failure: PingFailure.none, statusCode: null, raw: null);
+        return (
+          ok: true,
+          failure: PingFailure.none,
+          statusCode: null,
+          raw: null,
+        );
       }
-      return (ok: false, failure: PingFailure.httpStatus, statusCode: response.statusCode, raw: null);
+      return (
+        ok: false,
+        failure: PingFailure.httpStatus,
+        statusCode: response.statusCode,
+        raw: null,
+      );
     } catch (e) {
-      return (ok: false, failure: _classifyPingError(e), statusCode: null, raw: e.toString());
+      return (
+        ok: false,
+        failure: _classifyPingError(e),
+        statusCode: null,
+        raw: e.toString(),
+      );
     }
   }
 
@@ -1753,10 +1925,13 @@ class ApiService {
   static PingFailure _classifyPingError(Object e) {
     if (e is TimeoutException) return PingFailure.timeout;
     final lower = e.toString().toLowerCase();
-    if (lower.contains('failed host lookup') || lower.contains('nodename nor servname')) {
+    if (lower.contains('failed host lookup') ||
+        lower.contains('nodename nor servname')) {
       return PingFailure.dns;
     }
-    if (lower.contains('handshake') || lower.contains('certificate') || lower.contains('tls')) {
+    if (lower.contains('handshake') ||
+        lower.contains('certificate') ||
+        lower.contains('tls')) {
       return PingFailure.tls;
     }
     if (lower.contains('connection refused')) {
@@ -1767,21 +1942,30 @@ class ApiService {
         lower.contains('protocol error')) {
       return PingFailure.earlyClose;
     }
-    if (lower.contains('connection reset') || lower.contains('connection terminated')) {
+    if (lower.contains('connection reset') ||
+        lower.contains('connection terminated')) {
       return PingFailure.reset;
     }
     return PingFailure.unknown;
   }
 
   /// Get the server version via the /status endpoint (no auth needed).
-  static Future<String?> getServerVersion(String serverUrl, {Map<String, String> customHeaders = const {}, ServerBackend? backend}) async {
+  static Future<String?> getServerVersion(
+    String serverUrl, {
+    Map<String, String> customHeaders = const {},
+    ServerBackend? backend,
+  }) async {
     // BookOrbit only tells a signed-in client its version.
     if ((backend ?? ServerBackend.active).isBookOrbit) return null;
     final url = serverUrl.endsWith('/')
         ? '${serverUrl}status'
         : '$serverUrl/status';
     try {
-      final response = await http.get(Uri.parse(url), headers: customHeaders.isNotEmpty ? customHeaders : null)
+      final response = await http
+          .get(
+            Uri.parse(url),
+            headers: customHeaders.isNotEmpty ? customHeaders : null,
+          )
           .timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -1840,12 +2024,14 @@ class ApiService {
   static void _loadCachedServerVersion(String serverUrl) {
     final origin = _originOf(serverUrl);
     if (origin == null || !_serverVersionLoads.add(origin)) return;
-    final future = SharedPreferences.getInstance().then((p) {
-      final v = p.getString('server_version_$origin');
-      if (v != null && v.isNotEmpty) {
-        _serverVersions.putIfAbsent(origin, () => v);
-      }
-    }).catchError((Object _) {});
+    final future = SharedPreferences.getInstance()
+        .then((p) {
+          final v = p.getString('server_version_$origin');
+          if (v != null && v.isNotEmpty) {
+            _serverVersions.putIfAbsent(origin, () => v);
+          }
+        })
+        .catchError((Object _) {});
     _serverVersionLoadFutures[origin] = future;
     unawaited(future);
   }
@@ -1977,9 +2163,10 @@ class ApiService {
   /// in-flight join) serves the second caller without another 139 KB fetch;
   /// each caller still gets its own decoded list, so neither can mutate the
   /// other's shelves.
-  static final Map<String, ({String body, DateTime at})> _personalizedCache = {};
+  static final Map<String, ({String body, DateTime at})> _personalizedCache =
+      {};
   static final Map<String, ({Future<http.Response> future, int generation})>
-      _personalizedInFlight = {};
+  _personalizedInFlight = {};
   static final Map<String, int> _personalizedRequestSeq = {};
   static int _personalizedCacheGeneration = 0;
   static const _personalizedCacheTtl = Duration(seconds: 2);
@@ -1993,6 +2180,16 @@ class ApiService {
     _personalizedInFlight.clear();
     _personalizedRequestSeq.clear();
   }
+
+  /// Defensive top-level dedupe for shelf fetches. The resume window fires
+  /// several pipelines (tab refresh, Android Auto tree, resume catch-up) that
+  /// can each request the same shelves URL within a second or two; each miss
+  /// costs a full fetch AND a full home-shelf rebuild. This cache is checked
+  /// first and stores unconditionally on success, so it cannot miss the way
+  /// the generation-gated store below can.
+  static const _shelvesResultTtl = Duration(seconds: 5);
+  static final Map<String, (List<dynamic>?, DateTime)> _shelvesResultCache = {};
+  static final Map<String, Future<List<dynamic>?>> _shelvesInFlight = {};
 
   Future<List<dynamic>?> getPersonalizedView(
     String libraryId, {
@@ -2013,25 +2210,69 @@ class ApiService {
       if (limit != null) query['limit'] = '$limit';
 
       final uri = Uri.parse(
-              '$_cleanBaseUrl/api/libraries/$libraryId/personalized')
-          .replace(queryParameters: query.isEmpty ? null : query);
+        '$_cleanBaseUrl/api/libraries/$libraryId/personalized',
+      ).replace(queryParameters: query.isEmpty ? null : query);
       final cacheKey = '${uri.toString()}|${tokenFp(_accessToken)}';
+      final fastHit = _shelvesResultCache[cacheKey];
+      if (fastHit != null) {
+        final fastAge = DateTime.now().difference(fastHit.$2);
+        if (fastAge >= Duration.zero && fastAge < _shelvesResultTtl) {
+          return fastHit.$1;
+        }
+        _shelvesResultCache.remove(cacheKey);
+      }
+      final sharedShelves = _shelvesInFlight[cacheKey];
+      if (sharedShelves != null) return sharedShelves;
+      final shelvesFuture = _getPersonalizedView(
+        cacheKey,
+        uri,
+        libraryId,
+        bypassCache: bypassCache,
+        generation: generation,
+      );
+      _shelvesInFlight[cacheKey] = shelvesFuture;
+      try {
+        final result = await shelvesFuture;
+        _shelvesResultCache[cacheKey] = (result, DateTime.now());
+        return result;
+      } finally {
+        if (identical(_shelvesInFlight[cacheKey], shelvesFuture)) {
+          _shelvesInFlight.remove(cacheKey);
+        }
+      }
+    } catch (e) {
+      debugPrint('[API] getPersonalizedView $libraryId failed: $e');
+    }
+    return null;
+  }
+
+  Future<List<dynamic>?> _getPersonalizedView(
+    String cacheKey,
+    Uri uri,
+    String libraryId, {
+    required bool bypassCache,
+    required int generation,
+  }) async {
+    try {
       final cached = _personalizedCache[cacheKey];
-      final cachedAge =
-          cached == null ? null : DateTime.now().difference(cached.at);
+      final cachedAge = cached == null
+          ? null
+          : DateTime.now().difference(cached.at);
       if (!bypassCache &&
           cached != null &&
           cachedAge != null &&
           cachedAge >= Duration.zero &&
           cachedAge < _personalizedCacheTtl) {
-        final sections = _decodePersonalized(cached.body);
+        final sections = await _decodePersonalized(cached.body);
         if (sections != null) return sections;
       }
 
       http.Response response;
       int? requestSeq;
       final inFlight = _personalizedInFlight[cacheKey];
-      if (!bypassCache && inFlight != null && inFlight.generation == generation) {
+      if (!bypassCache &&
+          inFlight != null &&
+          inFlight.generation == generation) {
         response = await inFlight.future;
       } else {
         requestSeq = (_personalizedRequestSeq[cacheKey] ?? 0) + 1;
@@ -2049,8 +2290,7 @@ class ApiService {
         try {
           response = await future;
         } finally {
-          if (identical(
-              _personalizedInFlight[cacheKey]?.future, future)) {
+          if (identical(_personalizedInFlight[cacheKey]?.future, future)) {
             _personalizedInFlight.remove(cacheKey);
           }
         }
@@ -2071,7 +2311,7 @@ class ApiService {
             _personalizedCache.remove(_personalizedCache.keys.first);
           }
         }
-        return _decodePersonalized(response.body);
+        return await _decodePersonalized(response.body);
       }
     } catch (e) {
       // ignore
@@ -2079,9 +2319,9 @@ class ApiService {
     return null;
   }
 
-  List<dynamic>? _decodePersonalized(String body) {
+  Future<List<dynamic>?> _decodePersonalized(String body) async {
     try {
-      final data = jsonDecode(body);
+      final data = await decodeJsonAny(body);
       if (data is List<dynamic>) return data;
       if (data is Map<String, dynamic>) {
         final shelvesData = data['shelves'];
@@ -2105,7 +2345,8 @@ class ApiService {
     bool collapseSeries = false,
   }) async {
     try {
-      var url = '$_cleanBaseUrl/api/libraries/$libraryId/items'
+      var url =
+          '$_cleanBaseUrl/api/libraries/$libraryId/items'
           '?page=$page&limit=$limit&sort=$sort&desc=$desc'
           // Ask the server to populate numEpisodesIncomplete on podcast items
           // so podcast tiles can show an unplayed-count badge without loading
@@ -2125,10 +2366,12 @@ class ApiService {
       );
 
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        return await decodeJsonMap(response.body);
       }
-      debugPrint('[API] getLibraryItems page=$page limit=$limit: '
-          'HTTP ${response.statusCode}');
+      debugPrint(
+        '[API] getLibraryItems page=$page limit=$limit: '
+        'HTTP ${response.statusCode}',
+      );
     } catch (e) {
       debugPrint('[API] getLibraryItems page=$page limit=$limit failed: $e');
     }
@@ -2170,7 +2413,12 @@ class ApiService {
   /// Build a cover image URL for a library item.
   /// [coverSlot] picks BookOrbit's 'audio' (square) or 'ebook' (portrait)
   /// cover and is ignored on Audiobookshelf, which has one.
-  String getCoverUrl(String itemId, {int? width = 400, int? updatedAt, String? coverSlot}) {
+  String getCoverUrl(
+    String itemId, {
+    int? width = 400,
+    int? updatedAt,
+    String? coverSlot,
+  }) {
     var url = '$_cleanBaseUrl/api/items/$itemId/cover?token=$token';
     if (width != null) url += '&width=$width';
     if (updatedAt != null) url += '&ts=$updatedAt';
@@ -2185,7 +2433,8 @@ class ApiService {
     try {
       final response = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/authorize'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
@@ -2201,7 +2450,8 @@ class ApiService {
     try {
       final response = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
 
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
@@ -2214,13 +2464,58 @@ class ApiService {
   }
 
   /// Use the compact v2.36 endpoint, with one `/api/me` fallback for older servers.
+  /// Short shared cache for the full progress list. Several pipelines pull
+  /// it in the same foreground window (tab refresh, resume catch-up, the
+  /// Android Auto browse tree); each fetch costs a round trip, a decode and a
+  /// shelf rebuild for identical data, so calls within a few seconds share
+  /// one request. Progress writes go through other endpoints and the
+  /// providers keep local overrides, so this TTL never serves stale playback
+  /// state for long enough to matter.
+  static const _allProgressTtl = Duration(seconds: 4);
+  // static: the Android Auto / home-widget pipelines run on their own
+  // ApiService instances, so an instance-level cache never shared with the
+  // main provider's and the resume window fetched this list 3x.
+  static List<Map<String, dynamic>>? _allProgressCache;
+  static DateTime? _allProgressCacheAt;
+  static String? _allProgressCacheKey;
+  static Future<List<Map<String, dynamic>>?>? _allProgressInFlight;
+
   Future<List<Map<String, dynamic>>?> getAllProgress() async {
+    final key = '$_cleanBaseUrl|${tokenFp(_accessToken)}';
+    final cachedAt = _allProgressCacheAt;
+    final age = cachedAt == null ? null : DateTime.now().difference(cachedAt);
+    if (_allProgressCache != null &&
+        _allProgressCacheKey == key &&
+        age != null &&
+        age >= Duration.zero &&
+        age < _allProgressTtl) {
+      return _allProgressCache;
+    }
+    final inFlight = _allProgressInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _fetchAllProgress();
+    _allProgressInFlight = future;
+    try {
+      final result = await future;
+      if (result != null) {
+        _allProgressCache = result;
+        _allProgressCacheAt = DateTime.now();
+        _allProgressCacheKey = key;
+      }
+      return result;
+    } finally {
+      if (identical(_allProgressInFlight, future)) _allProgressInFlight = null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>?> _fetchAllProgress() async {
     try {
       final response = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me/progress'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = await decodeJsonMap(response.body);
         return (data['mediaProgress'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
             .toList();
@@ -2241,9 +2536,10 @@ class ApiService {
     try {
       final response = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me/bookmarks'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = await decodeJsonMap(response.body);
         return (data['bookmarks'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
             .toList();
@@ -2259,15 +2555,21 @@ class ApiService {
     }
   }
 
-  Future<AuthSessionsResult> getAuthSessions({int page = 0, int itemsPerPage = 20}) async {
+  Future<AuthSessionsResult> getAuthSessions({
+    int page = 0,
+    int itemsPerPage = 20,
+  }) async {
     try {
       // Headers are built by _authGet AFTER its pre-flight refresh, so this
       // can't be snapshotted here - a rotation would leave both the Bearer and
       // the x-refresh-token stale, guaranteeing a 401 and a second rotation.
       final response = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/me/sessions?page=$page&itemsPerPage=$itemsPerPage'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/me/sessions?page=$page&itemsPerPage=$itemsPerPage',
+        ),
         sendRefreshTokenHeader: true,
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (response.statusCode == 404) {
         return const AuthSessionsResult(AuthSessionsStatus.unsupported);
       }
@@ -2277,7 +2579,8 @@ class ApiService {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       return AuthSessionsResult(
         AuthSessionsStatus.supported,
-        AuthSessionsPage.fromJson(data));
+        AuthSessionsPage.fromJson(data),
+      );
     } catch (e) {
       debugPrint('[API] getAuthSessions error: $e');
       return const AuthSessionsResult(AuthSessionsStatus.failed);
@@ -2289,7 +2592,8 @@ class ApiService {
     try {
       final response = await _authDelete(
         Uri.parse('$_cleanBaseUrl/api/me/sessions/${session.id}'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       return response.statusCode >= 200 && response.statusCode < 300;
     } catch (e) {
       debugPrint('[API] deleteAuthSession error: $e');
@@ -2308,7 +2612,8 @@ class ApiService {
           ...customHeaders,
           'x-refresh-token': refreshToken,
           if (!kIsWeb) 'User-Agent': userAgent,
-        }).timeout(const Duration(seconds: 10));
+        },
+      ).timeout(const Duration(seconds: 10));
       return response.statusCode >= 200 && response.statusCode < 300;
     } catch (e) {
       debugPrint('[API] logout error: $e');
@@ -2324,14 +2629,17 @@ class ApiService {
     try {
       await _adoptPersistedTokens();
       Future<http.Response> sendPasswordChange() => _patch(
-          Uri.parse('$_cleanBaseUrl/api/me/password'),
-          headers: {
-            ..._headers,
-            if (_refreshToken != null) 'x-refresh-token': _refreshToken!,
-            if (!kIsWeb) 'User-Agent': userAgent,
-          },
-          body: jsonEncode({'password': currentPassword, 'newPassword': newPassword})
-        ).timeout(const Duration(seconds: 15));
+        Uri.parse('$_cleanBaseUrl/api/me/password'),
+        headers: {
+          ..._headers,
+          if (_refreshToken != null) 'x-refresh-token': _refreshToken!,
+          if (!kIsWeb) 'User-Agent': userAgent,
+        },
+        body: jsonEncode({
+          'password': currentPassword,
+          'newPassword': newPassword,
+        }),
+      ).timeout(const Duration(seconds: 15));
 
       var response = await sendPasswordChange();
       if (response.statusCode == 401 && !_isLegacyToken) {
@@ -2347,7 +2655,8 @@ class ApiService {
       if (response.statusCode == 400) {
         return PasswordChangeResult(
           PasswordChangeStatus.invalidPassword,
-          message: response.body.trim().isEmpty ? null : response.body.trim());
+          message: response.body.trim().isEmpty ? null : response.body.trim(),
+        );
       }
       if (response.statusCode != 200) {
         return const PasswordChangeResult(PasswordChangeStatus.failed);
@@ -2398,32 +2707,39 @@ class ApiService {
   static String? _listeningStatsCacheKey;
   static Future<String?>? _listeningStatsInFlight;
   static String? _listeningStatsInFlightKey;
-  static const _listeningStatsCacheTtl = Duration(seconds: 3);
+  // The home-screen StatsWidget fetches at launch and the Stats tab usually
+  // opens a few seconds later. 3s expired in between and downloaded the same
+  // ~95KB payload twice; 15s still drops stale data soon after playback.
+  static const _listeningStatsCacheTtl = Duration(seconds: 15);
 
-  Future<Map<String, dynamic>?> getListeningStats() async {
+  Future<Map<String, dynamic>?> getListeningStats({bool force = false}) async {
     final key = '$_cleanBaseUrl|${tokenFp(_accessToken)}';
     final body = _listeningStatsCacheBody;
     final cachedAt = _listeningStatsCacheAt;
-    final statsAge =
-        cachedAt == null ? null : DateTime.now().difference(cachedAt);
-    if (body != null &&
+    final statsAge = cachedAt == null
+        ? null
+        : DateTime.now().difference(cachedAt);
+    if (!force &&
+        body != null &&
         statsAge != null &&
         statsAge >= Duration.zero &&
         _listeningStatsCacheKey == key &&
         statsAge < _listeningStatsCacheTtl) {
-      return _decodeListeningStats(body);
+      return await _decodeListeningStats(body);
     }
     final inFlight = _listeningStatsInFlight;
     if (inFlight != null && _listeningStatsInFlightKey == key) {
       final sharedBody = await inFlight;
-      return sharedBody == null ? null : _decodeListeningStats(sharedBody);
+      return sharedBody == null
+          ? null
+          : await _decodeListeningStats(sharedBody);
     }
     final future = _fetchListeningStats(key);
     _listeningStatsInFlight = future;
     _listeningStatsInFlightKey = key;
     try {
       final body = await future;
-      return body == null ? null : _decodeListeningStats(body);
+      return body == null ? null : await _decodeListeningStats(body);
     } finally {
       if (identical(_listeningStatsInFlight, future)) {
         _listeningStatsInFlight = null;
@@ -2436,7 +2752,8 @@ class ApiService {
     try {
       final response = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me/listening-stats'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
 
       if (response.statusCode == 200) {
         _listeningStatsCacheBody = response.body;
@@ -2448,9 +2765,9 @@ class ApiService {
     return null;
   }
 
-  Map<String, dynamic>? _decodeListeningStats(String body) {
+  Future<Map<String, dynamic>?> _decodeListeningStats(String body) async {
     try {
-      return jsonDecode(body) as Map<String, dynamic>;
+      return await decodeJsonMap(body);
     } catch (_) {
       return null;
     }
@@ -2471,7 +2788,7 @@ class ApiService {
         timeout: const Duration(seconds: 15),
       );
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = await decodeJsonMap(response.body);
         return (data['sessions'] as List<dynamic>?) ?? [];
       }
     } catch (e) {
@@ -2481,11 +2798,17 @@ class ApiService {
   }
 
   /// Get user's listening sessions (paginated).
-  Future<Map<String, dynamic>?> getListeningSessions({int page = 0, int itemsPerPage = 20}) async {
+  Future<Map<String, dynamic>?> getListeningSessions({
+    int page = 0,
+    int itemsPerPage = 20,
+  }) async {
     try {
       final response = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/me/listening-sessions?itemsPerPage=$itemsPerPage&page=$page'),
-        timeout: const Duration(seconds: 10));
+        Uri.parse(
+          '$_cleanBaseUrl/api/me/listening-sessions?itemsPerPage=$itemsPerPage&page=$page',
+        ),
+        timeout: const Duration(seconds: 10),
+      );
 
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
@@ -2496,7 +2819,9 @@ class ApiService {
 
   /// One day's sessions, for a server that lists them by day. Null means
   /// page through [getListeningSessions] instead.
-  Future<List<Map<String, dynamic>>?> getListeningSessionsForDay(DateTime day) async => null;
+  Future<List<Map<String, dynamic>>?> getListeningSessionsForDay(
+    DateTime day,
+  ) async => null;
 
   /// Sets the time zone the server splits this account's days in, for a
   /// server that keeps one. False when it couldn't.
@@ -2518,10 +2843,9 @@ class ApiService {
 
     try {
       while (true) {
-        final uri = Uri.parse(endpoint).replace(queryParameters: {
-          'itemsPerPage': '$itemsPerPage',
-          'page': '$page',
-        });
+        final uri = Uri.parse(endpoint).replace(
+          queryParameters: {'itemsPerPage': '$itemsPerPage', 'page': '$page'},
+        );
         final response = await _authGet(
           uri,
           timeout: const Duration(seconds: 10),
@@ -2545,11 +2869,18 @@ class ApiService {
   }
 
   /// Get a specific user's listening sessions (admin, paginated).
-  Future<Map<String, dynamic>?> getUserListeningSessions(String userId, {int page = 0, int itemsPerPage = 10}) async {
+  Future<Map<String, dynamic>?> getUserListeningSessions(
+    String userId, {
+    int page = 0,
+    int itemsPerPage = 10,
+  }) async {
     try {
       final response = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/users/$userId/listening-sessions?itemsPerPage=$itemsPerPage&page=$page'),
-        timeout: const Duration(seconds: 10));
+        Uri.parse(
+          '$_cleanBaseUrl/api/users/$userId/listening-sessions?itemsPerPage=$itemsPerPage&page=$page',
+        ),
+        timeout: const Duration(seconds: 10),
+      );
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
@@ -2575,9 +2906,11 @@ class ApiService {
       );
 
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        return await decodeJsonMap(response.body);
       }
-      debugPrint('[API] getLibrarySeries page=$page: HTTP ${response.statusCode}');
+      debugPrint(
+        '[API] getLibrarySeries page=$page: HTTP ${response.statusCode}',
+      );
     } catch (e) {
       debugPrint('[API] getLibrarySeries page=$page failed: $e');
     }
@@ -2586,7 +2919,8 @@ class ApiService {
 
   /// Build an author image URL.
   String getAuthorImageUrl(String authorId, {int width = 200, int? updatedAt}) {
-    var url = '$_cleanBaseUrl/api/authors/$authorId/image?width=$width&token=$token';
+    var url =
+        '$_cleanBaseUrl/api/authors/$authorId/image?width=$width&token=$token';
     if (updatedAt != null) url += '&ts=$updatedAt';
     return url;
   }
@@ -2600,7 +2934,7 @@ class ApiService {
       );
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final data = await decodeJsonMap(response.body);
         return data['filterdata'] as Map<String, dynamic>?;
       }
     } catch (e) {
@@ -2618,11 +2952,10 @@ class ApiService {
   }) async {
     try {
       final filterValue = base64Encode(utf8.encode(authorId));
-      final url = '$_cleanBaseUrl/api/libraries/$libraryId/items'
+      final url =
+          '$_cleanBaseUrl/api/libraries/$libraryId/items'
           '?filter=authors.$filterValue&sort=media.metadata.title&limit=$limit';
-      final response = await _authGet(
-        Uri.parse(url),
-      );
+      final response = await _authGet(Uri.parse(url));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -2666,12 +2999,16 @@ class ApiService {
     try {
       final sw = Stopwatch()..start();
       final response = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/authors'
-            '?limit=$limit&page=$page&sort=$sort&desc=$desc'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/libraries/$libraryId/authors'
+          '?limit=$limit&page=$page&sort=$sort&desc=$desc',
+        ),
         timeout: const Duration(seconds: 30),
       );
-      debugPrint('[API] getLibraryAuthorsPage page=$page: HTTP '
-          '${response.statusCode} in ${sw.elapsedMilliseconds}ms');
+      debugPrint(
+        '[API] getLibraryAuthorsPage page=$page: HTTP '
+        '${response.statusCode} in ${sw.elapsedMilliseconds}ms',
+      );
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
@@ -2684,7 +3021,8 @@ class ApiService {
   /// Fetch several items by id in one request. One indexed query server-side,
   /// unlike the filtered items listing, which sorts the whole library first.
   Future<List<Map<String, dynamic>>> getLibraryItemsBatch(
-      List<String> ids) async {
+    List<String> ids,
+  ) async {
     if (ids.isEmpty) return const [];
     try {
       final sw = Stopwatch()..start();
@@ -2693,8 +3031,10 @@ class ApiService {
         body: jsonEncode({'libraryItemIds': ids}),
         timeout: const Duration(seconds: 30),
       );
-      debugPrint('[API] getLibraryItemsBatch ${ids.length} ids: HTTP '
-          '${response.statusCode} in ${sw.elapsedMilliseconds}ms');
+      debugPrint(
+        '[API] getLibraryItemsBatch ${ids.length} ids: HTTP '
+        '${response.statusCode} in ${sw.elapsedMilliseconds}ms',
+      );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return (data['libraryItems'] as List<dynamic>? ?? const [])
@@ -2762,11 +3102,10 @@ class ApiService {
   }) async {
     try {
       final filterValue = base64Encode(utf8.encode(narratorName));
-      final url = '$_cleanBaseUrl/api/libraries/$libraryId/items'
+      final url =
+          '$_cleanBaseUrl/api/libraries/$libraryId/items'
           '?filter=narrators.$filterValue&sort=media.metadata.title&limit=$limit';
-      final response = await _authGet(
-        Uri.parse(url),
-      );
+      final response = await _authGet(Uri.parse(url));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -2779,16 +3118,17 @@ class ApiService {
   }
 
   /// Get full author details including description/bio.
-  Future<Map<String, dynamic>?> getAuthorById(String authorId, {String? libraryId}) async {
+  Future<Map<String, dynamic>?> getAuthorById(
+    String authorId, {
+    String? libraryId,
+  }) async {
     try {
       var url = '$_cleanBaseUrl/api/authors/$authorId?include=items,series';
       if (libraryId != null) url += '&library=$libraryId';
-      final response = await _authGet(
-        Uri.parse(url),
-      );
+      final response = await _authGet(Uri.parse(url));
 
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        return await decodeJsonMap(response.body);
       }
     } catch (e) {
       debugPrint('[API] getAuthorById error: $e');
@@ -2827,7 +3167,9 @@ class ApiService {
         }
         return {'ok': true, 'author': data['author'] ?? data};
       }
-    } catch (e) { debugPrint('updateAuthor error: $e'); }
+    } catch (e) {
+      debugPrint('updateAuthor error: $e');
+    }
     return {'ok': false};
   }
 
@@ -2913,7 +3255,9 @@ class ApiService {
       );
       debugPrint('[API] updateAuthorImageFromUrl $authorId -> ${r.statusCode}');
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateAuthorImageFromUrl error: $e'); }
+    } catch (e) {
+      debugPrint('updateAuthorImageFromUrl error: $e');
+    }
     return false;
   }
 
@@ -2925,7 +3269,9 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/authors/$authorId/image'),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('deleteAuthorImage error: $e'); }
+    } catch (e) {
+      debugPrint('deleteAuthorImage error: $e');
+    }
     return false;
   }
 
@@ -2938,12 +3284,11 @@ class ApiService {
   }) async {
     try {
       final filterValue = base64Encode(utf8.encode(seriesId));
-      final url = '$_cleanBaseUrl/api/libraries/$libraryId/items'
+      final url =
+          '$_cleanBaseUrl/api/libraries/$libraryId/items'
           '?filter=series.$filterValue'
           '&sort=media.metadata.series.sequence&limit=$limit&collapseseries=0';
-      final response = await _authGet(
-        Uri.parse(url),
-      );
+      final response = await _authGet(Uri.parse(url));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -2965,7 +3310,8 @@ class ApiService {
   ) async {
     try {
       final filterValue = base64Encode(utf8.encode(seriesId));
-      final url = '$_cleanBaseUrl/api/libraries/$libraryId/items'
+      final url =
+          '$_cleanBaseUrl/api/libraries/$libraryId/items'
           '?filter=series.$filterValue'
           '&sort=media.metadata.series.sequence&limit=0&collapseseries=0';
       final sw = Stopwatch()..start();
@@ -2976,11 +3322,15 @@ class ApiService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final results = data['results'] as List<dynamic>? ?? [];
-        debugPrint('[API] getAllBooksBySeries $seriesId: ${results.length} books '
-            '(total=${data['total']}) in ${sw.elapsedMilliseconds}ms');
+        debugPrint(
+          '[API] getAllBooksBySeries $seriesId: ${results.length} books '
+          '(total=${data['total']}) in ${sw.elapsedMilliseconds}ms',
+        );
         return results;
       }
-      debugPrint('[API] getAllBooksBySeries $seriesId: HTTP ${response.statusCode}');
+      debugPrint(
+        '[API] getAllBooksBySeries $seriesId: HTTP ${response.statusCode}',
+      );
     } catch (e) {
       debugPrint('[API] getAllBooksBySeries error: $e');
     }
@@ -3004,27 +3354,30 @@ class ApiService {
 
   /// The player sessions are marked with on the server. Only a label there:
   /// a browser says what Audiobookshelf's own web player says.
-  static String get mediaPlayerName => AppPlatform.isWeb ? 'html5' : 'exo-player';
+  static String get mediaPlayerName =>
+      AppPlatform.isWeb ? 'html5' : 'exo-player';
 
   /// The device descriptor ABS attaches to playback sessions. Shared by the
   /// /play session calls and the client-owned local-session calls.
   Map<String, dynamic> get _deviceInfo => {
-        'clientName': clientName,
-        'clientVersion': appVersion,
-        'deviceId': deviceId,
-        'deviceName': '${deviceManufacturer.isNotEmpty ? "$deviceManufacturer " : ""}$deviceModel'.trim(),
-        'manufacturer': deviceManufacturer,
-        'model': deviceModel,
-      };
+    'clientName': clientName,
+    'clientVersion': appVersion,
+    'deviceId': deviceId,
+    'deviceName':
+        '${deviceManufacturer.isNotEmpty ? "$deviceManufacturer " : ""}$deviceModel'
+            .trim(),
+    'manufacturer': deviceManufacturer,
+    'model': deviceModel,
+  };
 
   /// Time spent reading shows up on the server as its own client: "Absorb
   /// (ebook)" with its own device id, since the server keeps one name per
   /// device id and would otherwise rename this phone's listening too.
   Map<String, dynamic> get _readingDeviceInfo => {
-        ..._deviceInfo,
-        'clientName': 'Absorb (ebook)',
-        'deviceId': '$deviceId-ebook',
-      };
+    ..._deviceInfo,
+    'clientName': 'Absorb (ebook)',
+    'deviceId': '$deviceId-ebook',
+  };
 
   /// The media player a reading session is marked with.
   static const readingMediaPlayer = 'ebook-reader';
@@ -3176,11 +3529,20 @@ class ApiService {
   /// Start a playback session for a library item.
   /// POST /api/items/:id/play
   /// Returns the full session object including audioTracks with contentUrl.
-  Future<Map<String, dynamic>?> startPlaybackSession(String itemId, {String? episodeId, bool forceDirectPlay = false, bool forceTranscode = false, double? startOffset}) async {    final sw = Stopwatch()..start();
+  Future<Map<String, dynamic>?> startPlaybackSession(
+    String itemId, {
+    String? episodeId,
+    bool forceDirectPlay = false,
+    bool forceTranscode = false,
+    double? startOffset,
+  }) async {
+    final sw = Stopwatch()..start();
     try {
       final epPath = episodeId != null ? '/$episodeId' : '';
       final url = '$_cleanBaseUrl/api/items/$itemId/play$epPath';
-      debugPrint('[ABS] Starting playback session: POST $url (forceDirectPlay: $forceDirectPlay, forceTranscode: $forceTranscode)');
+      debugPrint(
+        '[ABS] Starting playback session: POST $url (forceDirectPlay: $forceDirectPlay, forceTranscode: $forceTranscode)',
+      );
       final body = _playSessionBody(
         forceTranscode: forceTranscode,
         startOffset: startOffset,
@@ -3192,7 +3554,8 @@ class ApiService {
         body: jsonEncode(body),
         timeout: const Duration(seconds: 20),
         attempts: 2,
-        totalDeadline: const Duration(seconds: 40));
+        totalDeadline: const Duration(seconds: 40),
+      );
 
       debugPrint('[ABS] Play session response: ${response.statusCode}');
       debugPrint(
@@ -3214,7 +3577,9 @@ class ApiService {
           final firstTrack = tracks.first as Map<String, dynamic>;
           // contentUrl paths can carry the session-id credential; keep it
           // verbose-only (compiled out of release logs).
-          debugPrint('[ABS] First track contentUrl: ${firstTrack['contentUrl']}');
+          debugPrint(
+            '[ABS] First track contentUrl: ${firstTrack['contentUrl']}',
+          );
         }
         return data;
       } else {
@@ -3337,7 +3702,8 @@ class ApiService {
     try {
       final response = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/session/$sessionId'),
-        timeout: const Duration(seconds: 5));
+        timeout: const Duration(seconds: 5),
+      );
       if (response.statusCode != 200) return null;
       final session = jsonDecode(response.body) as Map<String, dynamic>;
       return (session['timeListening'] as num?)?.round();
@@ -3367,7 +3733,8 @@ class ApiService {
           // (the server derives it from the session).
           'duration': duration,
         }),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       debugPrint(
         '[NetTrace] session sync ${sw.elapsedMilliseconds}ms '
         'status=${response.statusCode}',
@@ -3388,7 +3755,8 @@ class ApiService {
     try {
       await _authPost(
         Uri.parse('$_cleanBaseUrl/api/session/$sessionId/close'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       debugPrint('[NetTrace] session close ${sw.elapsedMilliseconds}ms');
     } catch (_) {
       debugPrint('[NetTrace] session close fail ${sw.elapsedMilliseconds}ms');
@@ -3406,10 +3774,13 @@ class ApiService {
   /// client-supplied date/timestamps, unlike /play which forces Direct Play.
   /// [session] is a fully-built session map; deviceInfo/mediaPlayer/playMethod
   /// are stamped here so they can't be omitted.
-  Future<LocalSessionResult> syncLocalSession(Map<String, dynamic> session) async {
+  Future<LocalSessionResult> syncLocalSession(
+    Map<String, dynamic> session,
+  ) async {
     final reading = session['keepProgress'] == true;
     final kept = await _besideProgress(session);
-    if (kept == null) return const LocalSessionResult(ok: false, serverTooOld: false);
+    if (kept == null)
+      return const LocalSessionResult(ok: false, serverTooOld: false);
     session = kept;
     try {
       final body = {
@@ -3421,7 +3792,8 @@ class ApiService {
       final resp = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/session/local'),
         body: jsonEncode(body),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       return LocalSessionResult(
         ok: resp.statusCode == 200,
         serverTooOld: _lacksRoute(resp),
@@ -3434,7 +3806,8 @@ class ApiService {
   /// Batch-upsert local sessions, used to replay the offline queue on reconnect.
   /// POST /api/session/local-all
   Future<LocalSessionResult> syncLocalSessionsAll(
-      List<Map<String, dynamic>> sessions) async {
+    List<Map<String, dynamic>> sessions,
+  ) async {
     // Reading time goes one at a time: the batch carries a single device.
     var readingOk = true;
     for (final s in sessions.where((s) => s['keepProgress'] == true)) {
@@ -3446,18 +3819,26 @@ class ApiService {
       if (k != null) kept.add(k);
     }
     sessions = kept;
-    if (sessions.isEmpty) return LocalSessionResult(ok: readingOk, serverTooOld: false);
+    if (sessions.isEmpty)
+      return LocalSessionResult(ok: readingOk, serverTooOld: false);
     try {
       final body = {
         'sessions': sessions
-            .map((s) => {...s, 'mediaPlayer': mediaPlayerName, 'playMethod': s['playMethod'] ?? 3})
+            .map(
+              (s) => {
+                ...s,
+                'mediaPlayer': mediaPlayerName,
+                'playMethod': s['playMethod'] ?? 3,
+              },
+            )
             .toList(),
         'deviceInfo': _deviceInfo,
       };
       final resp = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/session/local-all'),
         body: jsonEncode(body),
-        timeout: const Duration(seconds: 20));
+        timeout: const Duration(seconds: 20),
+      );
       return LocalSessionResult(
         ok: resp.statusCode == 200 && readingOk,
         serverTooOld: _lacksRoute(resp),
@@ -3474,38 +3855,59 @@ class ApiService {
   /// row is newer, so the session is dated just before the row's last save:
   /// the time is logged and the progress is left as it is. Null when there
   /// is no row to keep yet for a reading session.
-  Future<Map<String, dynamic>?> _besideProgress(Map<String, dynamic> session) async {
+  Future<Map<String, dynamic>?> _besideProgress(
+    Map<String, dynamic> session,
+  ) async {
     final reading = session['keepProgress'] == true;
     final out = Map<String, dynamic>.from(session)..remove('keepProgress');
     final id = session['libraryItemId'];
     final narration = id is String ? NarratedBooks.duration(id) : null;
     if (isBookOrbit) return out;
-    out.removeWhere((k, _) => const {'readSeconds', 'readAdvance', 'readStartedAt'}.contains(k));
+    out.removeWhere(
+      (k, _) =>
+          const {'readSeconds', 'readAdvance', 'readStartedAt'}.contains(k),
+    );
     if (id is! String || (!reading && narration == null)) return out;
     var row = await getItemProgress(id);
-    if (row == null && reading) debugPrint('[Session] $id: no progress row yet - reading time waits');
+    if (row == null && reading)
+      debugPrint('[Session] $id: no progress row yet - reading time waits');
     if (row == null && narration != null) {
       try {
-        await updateProgress(id,
-            currentTime: (session['currentTime'] as num?)?.toDouble() ?? 0, duration: narration);
+        await updateProgress(
+          id,
+          currentTime: (session['currentTime'] as num?)?.toDouble() ?? 0,
+          duration: narration,
+        );
       } catch (_) {}
       row = await getItemProgress(id);
     }
     final rowAt = (row?['lastUpdate'] as num?)?.toInt();
     if (rowAt == null) return reading ? null : out;
     if (narration != null) out['duration'] = narration;
-    final at = (session['updatedAt'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+    final at =
+        (session['updatedAt'] as num?)?.toInt() ??
+        DateTime.now().millisecondsSinceEpoch;
     if (at >= rowAt) out['updatedAt'] = rowAt - 1000;
     if (_besideLogged.add('${session['id']}')) {
-      debugPrint('[Session] $id: ${reading ? 'reading time' : 'narration'} session ${session['id']} '
-          'logged beside the progress row (${at >= rowAt ? 'dated before it' : 'already older'})');
+      debugPrint(
+        '[Session] $id: ${reading ? 'reading time' : 'narration'} session ${session['id']} '
+        'logged beside the progress row (${at >= rowAt ? 'dated before it' : 'already older'})',
+      );
     }
     return out;
   }
 
   static final Set<String> _besideLogged = {};
 
-  static const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  static const _weekdays = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
 
   /// Time spent reading, as the local listening session Audiobookshelf takes
   /// it in: at the audiobook's current spot ([audioAt], 0 for an ebook with
@@ -3554,15 +3956,17 @@ class ApiService {
     double? ebookStart,
     double? ebookEnd,
   }) async {
-    final r = await syncLocalSession(readingSession(
-      itemId,
-      sessionId: sessionId,
-      startedAt: startedAt,
-      seconds: seconds,
-      audioAt: audioAt,
-      audioDuration: audioDuration,
-      title: title,
-    ));
+    final r = await syncLocalSession(
+      readingSession(
+        itemId,
+        sessionId: sessionId,
+        startedAt: startedAt,
+        seconds: seconds,
+        audioAt: audioAt,
+        audioDuration: audioDuration,
+        title: title,
+      ),
+    );
     return r.ok;
   }
 
@@ -3576,7 +3980,8 @@ class ApiService {
       final resp = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/session/local'),
         body: jsonEncode(session),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       return resp.statusCode == 200;
     } catch (_) {
       return false;
@@ -3598,7 +4003,15 @@ class ApiService {
     final at = (progress?['currentTime'] as num?)?.toDouble() ?? 0;
     final ended = startedAt.add(Duration(seconds: seconds));
     String two(int v) => v.toString().padLeft(2, '0');
-    const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const weekdays = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
     final result = await syncLocalSession({
       'id': BookOrbitApiService._uuid(),
       'libraryItemId': itemId,
@@ -3621,11 +4034,15 @@ class ApiService {
   /// Delete a listening session. Needs the user's delete permission on the
   /// server (403 otherwise). Returns true on success. [itemId] is the book
   /// the session belongs to, which BookOrbit needs.
-  Future<bool> deleteListeningSession(String sessionId, {String? itemId}) async {
+  Future<bool> deleteListeningSession(
+    String sessionId, {
+    String? itemId,
+  }) async {
     try {
       final resp = await _authDelete(
         Uri.parse('$_cleanBaseUrl/api/sessions/$sessionId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       return resp.statusCode == 200;
     } catch (_) {
       return false;
@@ -3643,9 +4060,13 @@ class ApiService {
           : itemId;
       final resp = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me/progress/$progressPath'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
-        return await _withPageReadElsewhere(itemId, jsonDecode(resp.body) as Map<String, dynamic>);
+        return await _withPageReadElsewhere(
+          itemId,
+          jsonDecode(resp.body) as Map<String, dynamic>,
+        );
       }
     } catch (_) {}
     return null;
@@ -3653,7 +4074,8 @@ class ApiService {
 
   /// The narration time of the page a narrated book was read to on another
   /// device, when that page is the newer place. Set by the app at start.
-  static Future<double?> Function(String itemId, Map<String, dynamic> progress)? pageReadElsewhere;
+  static Future<double?> Function(String itemId, Map<String, dynamic> progress)?
+  pageReadElsewhere;
 
   /// iOS freezes a backgrounded app that isn't playing within seconds, often
   /// with a refresh already sent. The server then retires the old refresh
@@ -3668,9 +4090,13 @@ class ApiService {
   /// Audiobookshelf sees only the ebook in a narrated EPUB, so reading it in
   /// its web reader moves the page and leaves the audio behind. A newer page
   /// ahead of the audio is where listening picks up.
-  Future<Map<String, dynamic>> _withPageReadElsewhere(String itemId, Map<String, dynamic> progress) async {
+  Future<Map<String, dynamic>> _withPageReadElsewhere(
+    String itemId,
+    Map<String, dynamic> progress,
+  ) async {
     final place = pageReadElsewhere;
-    if (place == null || isBookOrbit || !NarratedBooks.contains(itemId)) return progress;
+    if (place == null || isBookOrbit || !NarratedBooks.contains(itemId))
+      return progress;
     try {
       final at = await place(itemId, progress);
       return at == null ? progress : {...progress, 'currentTime': at};
@@ -3814,10 +4240,14 @@ class ApiService {
           : itemId;
       final url = Uri.parse('$_cleanBaseUrl/api/me/progress/$progressPath');
       if (isFinished == false) {
-        final unfinish = await _authPatch(url,
-            body: jsonEncode({'isFinished': false}),
-            timeout: const Duration(seconds: 10));
-        debugPrint('[API] updateProgress unfinish $progressPath: ${unfinish.statusCode}');
+        final unfinish = await _authPatch(
+          url,
+          body: jsonEncode({'isFinished': false}),
+          timeout: const Duration(seconds: 10),
+        );
+        debugPrint(
+          '[API] updateProgress unfinish $progressPath: ${unfinish.statusCode}',
+        );
         noteLocalProgressPush(itemId);
         return unfinish.statusCode < 500;
       }
@@ -3829,10 +4259,14 @@ class ApiService {
       });
       debugPrint('[API] updateProgress PATCH /api/me/progress/$progressPath');
       debugPrint('[API] updateProgress body: currentTime=$currentTime');
-      final resp = await _authPatch(url,
+      final resp = await _authPatch(
+        url,
         body: body,
-        timeout: const Duration(seconds: 10));
-      debugPrint('[API] updateProgress response: ${resp.statusCode} ${resp.body}');
+        timeout: const Duration(seconds: 10),
+      );
+      debugPrint(
+        '[API] updateProgress response: ${resp.statusCode} ${resp.body}',
+      );
       noteLocalProgressPush(itemId);
       return resp.statusCode < 500;
     } catch (e) {
@@ -3873,16 +4307,24 @@ class ApiService {
       final progressPath = itemId.length > 36
           ? '${itemId.substring(0, 36)}/${itemId.substring(37)}'
           : itemId;
-      debugPrint('[API] updateEbookProgress PATCH /api/me/progress/$progressPath');
-      final resp = await http.patch(
-        Uri.parse('$_cleanBaseUrl/api/me/progress/$progressPath'),
-        headers: _headers,
-        body: body,
-      ).timeout(const Duration(seconds: 10));
-      debugPrint('[API] updateEbookProgress response: ${resp.statusCode} ${resp.body}');
+      debugPrint(
+        '[API] updateEbookProgress PATCH /api/me/progress/$progressPath',
+      );
+      final resp = await http
+          .patch(
+            Uri.parse('$_cleanBaseUrl/api/me/progress/$progressPath'),
+            headers: _headers,
+            body: body,
+          )
+          .timeout(const Duration(seconds: 10));
+      debugPrint(
+        '[API] updateEbookProgress response: ${resp.statusCode} ${resp.body}',
+      );
       lastEbookProgressStatus = resp.statusCode;
-      lastEbookProgressRefused = resp.statusCode == 404 ||
-          (resp.statusCode == 403 && resp.body.contains('does not have access'));
+      lastEbookProgressRefused =
+          resp.statusCode == 404 ||
+          (resp.statusCode == 403 &&
+              resp.body.contains('does not have access'));
       return resp.statusCode >= 200 && resp.statusCode < 300;
     } catch (e) {
       debugPrint('[API] updateEbookProgress error: $e');
@@ -3901,7 +4343,8 @@ class ApiService {
   }
 
   /// Mark a book as not finished (reset progress to a position).
-  Future<void> markNotFinished(String itemId, {
+  Future<void> markNotFinished(
+    String itemId, {
     required double currentTime,
     required double duration,
   }) async {
@@ -3915,8 +4358,11 @@ class ApiService {
 
   /// Reset progress to zero. [progressId] is the server's progress record id
   /// when one is known; the delete route only accepts that.
-  Future<bool> resetProgress(String itemId, double duration,
-      {String? progressId}) async {
+  Future<bool> resetProgress(
+    String itemId,
+    double duration, {
+    String? progressId,
+  }) async {
     try {
       final progressPath = itemId.length > 36
           ? '${itemId.substring(0, 36)}/${itemId.substring(37)}'
@@ -3935,7 +4381,11 @@ class ApiService {
       if (sessionData != null) {
         final sessionId = sessionData['id'] as String?;
         if (sessionId != null) {
-          await syncPlaybackSession(sessionId, currentTime: 0, duration: duration);
+          await syncPlaybackSession(
+            sessionId,
+            currentTime: 0,
+            duration: duration,
+          );
           await closePlaybackSession(sessionId);
         }
       }
@@ -3952,7 +4402,8 @@ class ApiService {
           'hideFromContinueListening': true,
           'lastUpdate': DateTime.now().millisecondsSinceEpoch,
         }),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
 
       return true;
     } catch (e) {
@@ -3966,8 +4417,11 @@ class ApiService {
   Future<bool> removeSeriesFromContinueListening(String seriesId) async {
     try {
       final resp = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/me/series/$seriesId/remove-from-continue-listening'),
-        timeout: const Duration(seconds: 10));
+        Uri.parse(
+          '$_cleanBaseUrl/api/me/series/$seriesId/remove-from-continue-listening',
+        ),
+        timeout: const Duration(seconds: 10),
+      );
       return resp.statusCode == 200;
     } catch (e) {
       debugPrint('[API] removeSeriesFromContinueListening error: $e');
@@ -3981,8 +4435,11 @@ class ApiService {
   Future<bool> removeItemFromContinueListening(String mediaProgressId) async {
     try {
       final resp = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/me/progress/$mediaProgressId/remove-from-continue-listening'),
-        timeout: const Duration(seconds: 10));
+        Uri.parse(
+          '$_cleanBaseUrl/api/me/progress/$mediaProgressId/remove-from-continue-listening',
+        ),
+        timeout: const Duration(seconds: 10),
+      );
       return resp.statusCode == 200;
     } catch (e) {
       debugPrint('[API] removeItemFromContinueListening error: $e');
@@ -3995,17 +4452,23 @@ class ApiService {
   /// Start a playback session for a podcast episode.
   /// POST /api/items/:itemId/play/:episodeId
   Future<Map<String, dynamic>?> startEpisodePlaybackSession(
-      String itemId, String episodeId, {bool forceTranscode = false}) async {
+    String itemId,
+    String episodeId, {
+    bool forceTranscode = false,
+  }) async {
     final sw = Stopwatch()..start();
     try {
       final url = '$_cleanBaseUrl/api/items/$itemId/play/$episodeId';
-      debugPrint('[ABS] Starting episode session: POST $url (forceTranscode: $forceTranscode)');
+      debugPrint(
+        '[ABS] Starting episode session: POST $url (forceTranscode: $forceTranscode)',
+      );
       final response = await _authPostRetrying(
         Uri.parse(url),
         body: jsonEncode(_playSessionBody(forceTranscode: forceTranscode)),
         timeout: const Duration(seconds: 20),
         attempts: 2,
-        totalDeadline: const Duration(seconds: 40));
+        totalDeadline: const Duration(seconds: 40),
+      );
 
       debugPrint('[ABS] Episode session response: ${response.statusCode}');
       if (response.statusCode == 200) {
@@ -4025,11 +4488,14 @@ class ApiService {
   /// Get server progress for a podcast episode.
   /// GET /api/me/progress/:itemId/:episodeId
   Future<Map<String, dynamic>?> getEpisodeProgress(
-      String itemId, String episodeId) async {
+    String itemId,
+    String episodeId,
+  ) async {
     try {
       final resp = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me/progress/$itemId/$episodeId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -4052,26 +4518,38 @@ class ApiService {
     bool? isFinished,
   }) async {
     try {
-      final url = Uri.parse('$_cleanBaseUrl/api/me/progress/$itemId/$episodeId');
+      final url = Uri.parse(
+        '$_cleanBaseUrl/api/me/progress/$itemId/$episodeId',
+      );
       if (isFinished == false) {
-        final unfinish = await _authPatch(url,
-            body: jsonEncode({'isFinished': false}),
-            timeout: const Duration(seconds: 10));
-        debugPrint('[API] updateEpisodeProgress unfinish $episodeId: ${unfinish.statusCode}');
+        final unfinish = await _authPatch(
+          url,
+          body: jsonEncode({'isFinished': false}),
+          timeout: const Duration(seconds: 10),
+        );
+        debugPrint(
+          '[API] updateEpisodeProgress unfinish $episodeId: ${unfinish.statusCode}',
+        );
         noteLocalProgressPush('$itemId-$episodeId');
         return unfinish.statusCode < 500;
       }
-      final resp = await _authPatch(url,
+      final resp = await _authPatch(
+        url,
         body: jsonEncode({
           'currentTime': currentTime,
           'duration': duration,
-          'progress': duration > 0 ? (currentTime / duration).clamp(0.0, 1.0) : 0,
+          'progress': duration > 0
+              ? (currentTime / duration).clamp(0.0, 1.0)
+              : 0,
           if (isFinished == true) 'isFinished': true,
         }),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       noteLocalProgressPush('$itemId-$episodeId');
       if (resp.statusCode != 200) {
-        debugPrint('[API] updateEpisodeProgress $episodeId: HTTP ${resp.statusCode}');
+        debugPrint(
+          '[API] updateEpisodeProgress $episodeId: HTTP ${resp.statusCode}',
+        );
       }
       return resp.statusCode < 500;
     } catch (e) {
@@ -4087,7 +4565,8 @@ class ApiService {
     try {
       final resp = await _authDelete(
         Uri.parse('$_cleanBaseUrl/api/me/progress/$progressId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       debugPrint('[API] deleteMediaProgress $progressId: ${resp.statusCode}');
       return resp.statusCode >= 200 && resp.statusCode < 300;
     } catch (e) {
@@ -4106,18 +4585,26 @@ class ApiService {
     required double duration,
   }) async {
     try {
-      final url = Uri.parse('$_cleanBaseUrl/api/me/progress/$itemId/$episodeId');
-      final unfinish = await _authPatch(url,
-          body: jsonEncode({'isFinished': false}),
-          timeout: const Duration(seconds: 10));
-      final zero = await _authPatch(url,
-          body: jsonEncode({
-            'currentTime': 0,
-            'duration': duration,
-            'progress': 0,
-          }),
-          timeout: const Duration(seconds: 10));
-      debugPrint('[API] zeroEpisodeProgress: unfinish=${unfinish.statusCode} zero=${zero.statusCode}');
+      final url = Uri.parse(
+        '$_cleanBaseUrl/api/me/progress/$itemId/$episodeId',
+      );
+      final unfinish = await _authPatch(
+        url,
+        body: jsonEncode({'isFinished': false}),
+        timeout: const Duration(seconds: 10),
+      );
+      final zero = await _authPatch(
+        url,
+        body: jsonEncode({
+          'currentTime': 0,
+          'duration': duration,
+          'progress': 0,
+        }),
+        timeout: const Duration(seconds: 10),
+      );
+      debugPrint(
+        '[API] zeroEpisodeProgress: unfinish=${unfinish.statusCode} zero=${zero.statusCode}',
+      );
       return unfinish.statusCode == 200 && zero.statusCode == 200;
     } catch (e) {
       debugPrint('[API] zeroEpisodeProgress error: $e');
@@ -4127,14 +4614,21 @@ class ApiService {
 
   /// Get recent podcast episodes for a library.
   /// GET /api/libraries/:id/recent-episodes
-  Future<List<dynamic>> getRecentEpisodes(String libraryId, {int limit = 25, int page = 0}) async {
+  Future<List<dynamic>> getRecentEpisodes(
+    String libraryId, {
+    int limit = 25,
+    int page = 0,
+  }) async {
     try {
       final resp = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/recent-episodes?limit=$limit&page=$page'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/libraries/$libraryId/recent-episodes?limit=$limit&page=$page',
+        ),
       );
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
-        if (data is Map && data['episodes'] is List) return data['episodes'] as List<dynamic>;
+        if (data is Map && data['episodes'] is List)
+          return data['episodes'] as List<dynamic>;
         if (data is List) return data;
       }
     } catch (e) {
@@ -4190,10 +4684,9 @@ class ApiService {
     if (background != null && (background.expanded || !expanded)) {
       return background.future;
     }
-    final startFetch = _startItemFetches[key] ??
-        (!expanded
-            ? _startItemFetches[_libraryItemInFlightKey(itemId)]
-            : null);
+    final startFetch =
+        _startItemFetches[key] ??
+        (!expanded ? _startItemFetches[_libraryItemInFlightKey(itemId)] : null);
     if (startFetch != null) {
       Map<String, dynamic>? started;
       try {
@@ -4206,10 +4699,12 @@ class ApiService {
     }
     final future = _fetchLibraryItem(itemId, expanded: expanded);
     _libraryItemInFlight[key] = future;
-    unawaited(future.then(
-      (_) => _clearLibraryItemInFlight(key, future),
-      onError: (Object _) => _clearLibraryItemInFlight(key, future),
-    ));
+    unawaited(
+      future.then(
+        (_) => _clearLibraryItemInFlight(key, future),
+        onError: (Object _) => _clearLibraryItemInFlight(key, future),
+      ),
+    );
     return future;
   }
 
@@ -4237,17 +4732,16 @@ class ApiService {
       expanded: expanded,
     );
     _startItemFetches[key] = future;
-    unawaited(future.then(
-      (_) => _clearStartItemFetch(key, future),
-      onError: (Object _) => _clearStartItemFetch(key, future),
-    ));
+    unawaited(
+      future.then(
+        (_) => _clearStartItemFetch(key, future),
+        onError: (Object _) => _clearStartItemFetch(key, future),
+      ),
+    );
     return future;
   }
 
-  void _clearStartItemFetch(
-    String key,
-    Future<Map<String, dynamic>?> future,
-  ) {
+  void _clearStartItemFetch(String key, Future<Map<String, dynamic>?> future) {
     if (identical(_startItemFetches[key], future)) {
       _startItemFetches.remove(key);
     }
@@ -4372,21 +4866,17 @@ class ApiService {
     final sw = Stopwatch()..start();
     debugPrint('[BgTrace] background fetch start $itemId');
     late final _BackgroundItemTransfer entry;
-    final future = getLibraryItemCancellable(
-      itemId,
-      client,
-      expanded: expanded,
-    )
+    final future = getLibraryItemCancellable(itemId, client, expanded: expanded)
         .catchError((Object _) => null)
         .whenComplete(() {
-      debugPrint(
-        '[BgTrace] background fetch end $itemId ${sw.elapsedMilliseconds}ms',
-      );
-      if (identical(_backgroundItemTransfers[itemId], entry)) {
-        _backgroundItemTransfers.remove(itemId);
-      }
-      client.close();
-    });
+          debugPrint(
+            '[BgTrace] background fetch end $itemId ${sw.elapsedMilliseconds}ms',
+          );
+          if (identical(_backgroundItemTransfers[itemId], entry)) {
+            _backgroundItemTransfers.remove(itemId);
+          }
+          client.close();
+        });
     entry = _BackgroundItemTransfer(client, future, expanded: expanded);
     _backgroundItemTransfers[itemId] = entry;
     return future;
@@ -4435,8 +4925,7 @@ class ApiService {
           final meta = ebook['metadata'];
           final ext = meta is Map ? meta['ext'] : null;
           if (ext is String && ext.isNotEmpty) {
-            media['ebookFormat'] =
-                ext.startsWith('.') ? ext.substring(1) : ext;
+            media['ebookFormat'] = ext.startsWith('.') ? ext.substring(1) : ext;
           }
         }
       }
@@ -4449,12 +4938,13 @@ class ApiService {
     if (metadata is Map<String, dynamic>) {
       final authors = _itemMetadataNames(metadata['authors']);
       metadata['authorName'] ??= authors.join(', ');
-      metadata['authorNameLF'] ??=
-          authors.map(_lastFirstItemName).join(', ');
-      metadata['narratorName'] ??=
-          _itemMetadataNames(metadata['narrators']).join(', ');
-      metadata['seriesName'] ??=
-          _itemMetadataNames(metadata['series']).join(', ');
+      metadata['authorNameLF'] ??= authors.map(_lastFirstItemName).join(', ');
+      metadata['narratorName'] ??= _itemMetadataNames(
+        metadata['narrators'],
+      ).join(', ');
+      metadata['seriesName'] ??= _itemMetadataNames(
+        metadata['series'],
+      ).join(', ');
     }
   }
 
@@ -4541,7 +5031,7 @@ class ApiService {
   // reports the timestamp our own POST bumped, the recent payload can satisfy
   // that revision without paying another multi-MB item GET.
   static final Map<String, ({int atMs, List<dynamic> chapters})>
-      _localChapterRevisions = {};
+  _localChapterRevisions = {};
 
   String _recentItemKey(String itemId) => '$_cleanBaseUrl|$itemId';
 
@@ -4561,10 +5051,7 @@ class ApiService {
   Map<String, dynamic>? recentLibraryItem(String itemId) =>
       _recentItemPayloads[_recentItemKey(itemId)];
 
-  void _persistLibraryItemPayload(
-    String itemId,
-    Map<String, dynamic> data,
-  ) {
+  void _persistLibraryItemPayload(String itemId, Map<String, dynamic> data) {
     _localChapterRevisions.remove(_recentItemKey(itemId));
     _rememberRecentItem(itemId, data);
     unawaited(JsonFileCache.write('library_item|$itemId', data));
@@ -4574,12 +5061,14 @@ class ApiService {
     unawaited(PlaybackManifest.saveFromItem(itemId, data));
     final media = data['media'];
     if (media is Map && media['chapters'] is List) {
-      unawaited(ChapterCache.write(
-        itemId,
-        (data['updatedAt'] as num?)?.toInt(),
-        media['chapters'] as List,
-        ebookFile: resolveEbookFile(data),
-      ));
+      unawaited(
+        ChapterCache.write(
+          itemId,
+          (data['updatedAt'] as num?)?.toInt(),
+          media['chapters'] as List,
+          ebookFile: resolveEbookFile(data),
+        ),
+      );
     }
   }
 
@@ -4595,7 +5084,8 @@ class ApiService {
     final chapters = media['chapters'];
     final audioFiles = media['audioFiles'];
     final episodes = media['episodes'];
-    final hasMediaList = (chapters is List && chapters.isNotEmpty) ||
+    final hasMediaList =
+        (chapters is List && chapters.isNotEmpty) ||
         (audioFiles is List && audioFiles.isNotEmpty) ||
         (episodes is List && episodes.isNotEmpty);
     if (!hasMediaList) return;
@@ -4605,10 +5095,7 @@ class ApiService {
   /// After our own chapter POST succeeds, mirror the new chapter list into the
   /// in-memory/disk caches so the following socket echo does not need a full
   /// item GET to pick it up.
-  Future<void> applyLocalChapters(
-    String itemId,
-    List<dynamic> chapters,
-  ) async {
+  Future<void> applyLocalChapters(String itemId, List<dynamic> chapters) async {
     try {
       final recent = recentLibraryItem(itemId);
       Map<String, dynamic>? updated;
@@ -4638,7 +5125,8 @@ class ApiService {
           itemId,
           (updated?['updatedAt'] as num?)?.toInt() ?? meta?.updatedAt,
           chapters,
-          ebookFile: meta?.ebookFile ??
+          ebookFile:
+              meta?.ebookFile ??
               (updated == null ? null : resolveEbookFile(updated)),
         );
       }
@@ -4678,12 +5166,14 @@ class ApiService {
     _rememberRecentItem(itemId, updated);
     unawaited(JsonFileCache.write('library_item|$itemId', updated));
     if (marker.chapters.isNotEmpty) {
-      unawaited(ChapterCache.write(
-        itemId,
-        updatedAt,
-        marker.chapters,
-        ebookFile: resolveEbookFile(updated),
-      ));
+      unawaited(
+        ChapterCache.write(
+          itemId,
+          updatedAt,
+          marker.chapters,
+          ebookFile: resolveEbookFile(updated),
+        ),
+      );
     } else {
       unawaited(ChapterCache.invalidate(itemId));
     }
@@ -4717,7 +5207,8 @@ class ApiService {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
       debugPrint(
-          '[API] getLibraryItemLite $itemId: HTTP ${response.statusCode}');
+        '[API] getLibraryItemLite $itemId: HTTP ${response.statusCode}',
+      );
     } catch (e) {
       debugPrint('[API] getLibraryItemLite $itemId failed: $e');
     }
@@ -4735,8 +5226,9 @@ class ApiService {
         timeout: const Duration(seconds: 20),
       );
       debugPrint(
-          '[API] updateItemChapters $itemId: HTTP ${response.statusCode} '
-          '(${chapters.length} chapters)');
+        '[API] updateItemChapters $itemId: HTTP ${response.statusCode} '
+        '(${chapters.length} chapters)',
+      );
       final ok = response.statusCode >= 200 && response.statusCode < 300;
       if (ok) await applyLocalChapters(itemId, chapters);
       return ok;
@@ -4894,7 +5386,8 @@ class ApiService {
     try {
       final response = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/me/bookmarks/$itemId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         return (data['bookmarks'] as List<dynamic>? ?? const [])
@@ -4915,7 +5408,9 @@ class ApiService {
         }
       }
       return [];
-    } catch (e) { debugPrint('getServerBookmarks error: $e'); }
+    } catch (e) {
+      debugPrint('getServerBookmarks error: $e');
+    }
     return null;
   }
 
@@ -4931,7 +5426,11 @@ class ApiService {
   /// sentence being read, not the exact second.
   double? lastBookmarkCreatedTime;
 
-  Future<bool> createBookmark(String itemId, {required double time, required String title}) async {
+  Future<bool> createBookmark(
+    String itemId, {
+    required double time,
+    required String title,
+  }) async {
     lastBookmarkCreateStatus = null;
     lastBookmarkCreatedTime = null;
     try {
@@ -4942,24 +5441,33 @@ class ApiService {
       lastBookmarkCreateStatus = r.statusCode;
       if (r.statusCode == 200) {
         try {
-          lastBookmarkCreatedTime = ((jsonDecode(r.body) as Map)['time'] as num?)?.toDouble();
+          lastBookmarkCreatedTime =
+              ((jsonDecode(r.body) as Map)['time'] as num?)?.toDouble();
         } catch (_) {}
         return true;
       }
-    } catch (e) { debugPrint('createBookmark error: $e'); }
+    } catch (e) {
+      debugPrint('createBookmark error: $e');
+    }
     return false;
   }
 
   /// Update a bookmark on the server.
   /// PATCH /api/me/item/:id/bookmark  body: { time, title }
-  Future<bool> updateBookmark(String itemId, {required double time, required String title}) async {
+  Future<bool> updateBookmark(
+    String itemId, {
+    required double time,
+    required String title,
+  }) async {
     try {
       final r = await _authPatch(
         Uri.parse('$_cleanBaseUrl/api/me/item/$itemId/bookmark'),
         body: jsonEncode({'time': time, 'title': title}),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateBookmark error: $e'); }
+    } catch (e) {
+      debugPrint('updateBookmark error: $e');
+    }
     return false;
   }
 
@@ -4971,7 +5479,9 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/me/item/$itemId/bookmark/$time'),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('deleteBookmark error: $e'); }
+    } catch (e) {
+      debugPrint('deleteBookmark error: $e');
+    }
     return false;
   }
 
@@ -4986,10 +5496,15 @@ class ApiService {
     try {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/emails/send-ebook-to-device'),
-        body: jsonEncode({'libraryItemId': libraryItemId, 'deviceName': deviceName}),
+        body: jsonEncode({
+          'libraryItemId': libraryItemId,
+          'deviceName': deviceName,
+        }),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] sendEBookToDevice error: $e'); }
+    } catch (e) {
+      debugPrint('[API] sendEBookToDevice error: $e');
+    }
     return false;
   }
 
@@ -5006,7 +5521,9 @@ class ApiService {
         return body;
       }
       return null;
-    } catch (e) { debugPrint('[API] getEmailSettings error: $e'); }
+    } catch (e) {
+      debugPrint('[API] getEmailSettings error: $e');
+    }
     return null;
   }
 
@@ -5018,7 +5535,9 @@ class ApiService {
         body: jsonEncode(patch),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] updateEmailSettings error: $e'); }
+    } catch (e) {
+      debugPrint('[API] updateEmailSettings error: $e');
+    }
     return false;
   }
 
@@ -5027,7 +5546,9 @@ class ApiService {
     try {
       final r = await _authPost(Uri.parse('$_cleanBaseUrl/api/emails/test'));
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] sendTestEmail error: $e'); }
+    } catch (e) {
+      debugPrint('[API] sendTestEmail error: $e');
+    }
     return false;
   }
 
@@ -5040,7 +5561,9 @@ class ApiService {
         body: jsonEncode({'ereaderDevices': devices}),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] updateEReaderDevices error: $e'); }
+    } catch (e) {
+      debugPrint('[API] updateEReaderDevices error: $e');
+    }
     return false;
   }
 
@@ -5075,7 +5598,12 @@ class ApiService {
     return null;
   }
 
-  Future<Map<String, dynamic>?> getSeries(String seriesId, {String? libraryId, void Function(List<dynamic> books, int total, {double? totalDuration})? onPageLoaded}) async {
+  Future<Map<String, dynamic>?> getSeries(
+    String seriesId, {
+    String? libraryId,
+    void Function(List<dynamic> books, int total, {double? totalDuration})?
+    onPageLoaded,
+  }) async {
     if (libraryId == null) return null;
     try {
       // ABS filter format: series.<base64(seriesId)>
@@ -5089,23 +5617,33 @@ class ApiService {
         final sw = Stopwatch()..start();
         try {
           final resp = await _authGet(
-            Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/series/$seriesId'),
-            timeout: const Duration(seconds: 30));
-          debugPrint('[API] getSeries $seriesId meta: HTTP ${resp.statusCode} '
-              'in ${sw.elapsedMilliseconds}ms');
+            Uri.parse(
+              '$_cleanBaseUrl/api/libraries/$libraryId/series/$seriesId',
+            ),
+            timeout: const Duration(seconds: 30),
+          );
+          debugPrint(
+            '[API] getSeries $seriesId meta: HTTP ${resp.statusCode} '
+            'in ${sw.elapsedMilliseconds}ms',
+          );
           if (resp.statusCode == 200) {
             return jsonDecode(resp.body) as Map<String, dynamic>;
           }
         } catch (e) {
-          debugPrint('[API] getSeries $seriesId meta failed after '
-              '${sw.elapsedMilliseconds}ms: $e');
+          debugPrint(
+            '[API] getSeries $seriesId meta failed after '
+            '${sw.elapsedMilliseconds}ms: $e',
+          );
         }
         return null;
       }
 
       Future<http.Response> fetchItems(int p) => _authGet(
-        Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/items?filter=series.$filterValue&sort=media.metadata.series.sequence&limit=$pageSize&page=$p&collapseseries=0'),
-        timeout: const Duration(seconds: 30));
+        Uri.parse(
+          '$_cleanBaseUrl/api/libraries/$libraryId/items?filter=series.$filterValue&sort=media.metadata.series.sequence&limit=$pageSize&page=$p&collapseseries=0',
+        ),
+        timeout: const Duration(seconds: 30),
+      );
 
       // The books are what the sheet shows; the series record only adds the
       // name and total duration. Ask for the first page of books before the
@@ -5117,14 +5655,18 @@ class ApiService {
         final pageSw = Stopwatch()..start();
         final itemsResp = await itemsFuture;
         if (itemsResp.statusCode != 200) {
-          debugPrint('[API] getSeries $seriesId items page $page failed: ${itemsResp.statusCode}');
+          debugPrint(
+            '[API] getSeries $seriesId items page $page failed: ${itemsResp.statusCode}',
+          );
           break;
         }
         final data = jsonDecode(itemsResp.body) as Map<String, dynamic>;
         final results = data['results'] as List<dynamic>? ?? [];
         total = (data['total'] as num?)?.toInt() ?? results.length;
-        debugPrint('[API] getSeries $seriesId items page=$page results=${results.length} '
-            'total=$total in ${pageSw.elapsedMilliseconds}ms');
+        debugPrint(
+          '[API] getSeries $seriesId items page=$page results=${results.length} '
+          'total=$total in ${pageSw.elapsedMilliseconds}ms',
+        );
         allResults.addAll(results);
         onPageLoaded?.call(allResults, total);
         if (allResults.length >= total || results.isEmpty) break;
@@ -5155,31 +5697,44 @@ class ApiService {
   /// Get books in a series with collapseseries=1 to detect sub-series.
   /// Returns items where books sharing another series are collapsed into
   /// a single entry with a 'collapsedSeries' object.
-  Future<List<dynamic>> getSeriesCollapsed(String seriesId, {required String libraryId}) async {
+  Future<List<dynamic>> getSeriesCollapsed(
+    String seriesId, {
+    required String libraryId,
+  }) async {
     try {
       final filterValue = base64Encode(utf8.encode(seriesId));
       final allResults = <dynamic>[];
       int page = 0;
       final sw = Stopwatch()..start();
       while (true) {
-        final url = '$_cleanBaseUrl/api/libraries/$libraryId/items?filter=series.$filterValue&sort=addedAt&limit=100&page=$page&collapseseries=1';
-        final resp = await _authGet(Uri.parse(url), timeout: const Duration(seconds: 60));
+        final url =
+            '$_cleanBaseUrl/api/libraries/$libraryId/items?filter=series.$filterValue&sort=addedAt&limit=100&page=$page&collapseseries=1';
+        final resp = await _authGet(
+          Uri.parse(url),
+          timeout: const Duration(seconds: 60),
+        );
         if (resp.statusCode != 200) {
-          debugPrint('[API] getSeriesCollapsed page $page failed: ${resp.statusCode}');
+          debugPrint(
+            '[API] getSeriesCollapsed page $page failed: ${resp.statusCode}',
+          );
           break;
         }
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         final results = data['results'] as List<dynamic>? ?? [];
         final total = (data['total'] as num?)?.toInt() ?? results.length;
-        debugPrint('[API] getSeriesCollapsed page=$page results=${results.length} '
-            'total=$total in ${sw.elapsedMilliseconds}ms');
+        debugPrint(
+          '[API] getSeriesCollapsed page=$page results=${results.length} '
+          'total=$total in ${sw.elapsedMilliseconds}ms',
+        );
         sw.reset();
         allResults.addAll(results);
         if (allResults.length >= total || results.isEmpty) break;
         page++;
       }
       return allResults;
-    } catch (e) { debugPrint('[API] getSeriesCollapsed error: $e'); }
+    } catch (e) {
+      debugPrint('[API] getSeriesCollapsed error: $e');
+    }
     return [];
   }
 
@@ -5229,14 +5784,15 @@ class ApiService {
       if (author != null && author.isNotEmpty) {
         params['author'] = author;
       }
-      final uri = Uri.parse('$_cleanBaseUrl/api/search/books')
-          .replace(queryParameters: params);
+      final uri = Uri.parse(
+        '$_cleanBaseUrl/api/search/books',
+      ).replace(queryParameters: params);
       debugPrint('[API] searchBooks: $uri');
-      final response = await _authGet(
-        uri,
-      );
+      final response = await _authGet(uri);
 
-      debugPrint('[API] searchBooks status=${response.statusCode} bodyLen=${response.body.length}');
+      debugPrint(
+        '[API] searchBooks status=${response.statusCode} bodyLen=${response.body.length}',
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -5249,7 +5805,9 @@ class ApiService {
 
         // Some providers may return a Map with results nested under a key
         if (data is Map<String, dynamic>) {
-          debugPrint('[API] searchBooks: got Map with keys: ${data.keys.join(', ')}');
+          debugPrint(
+            '[API] searchBooks: got Map with keys: ${data.keys.join(', ')}',
+          );
           // Try common nesting patterns
           for (final key in ['results', 'items', 'books', 'matches']) {
             final nested = data[key];
@@ -5263,7 +5821,9 @@ class ApiService {
           }
         }
 
-        debugPrint('[API] searchBooks: unexpected response type: ${data.runtimeType}');
+        debugPrint(
+          '[API] searchBooks: unexpected response type: ${data.runtimeType}',
+        );
       }
     } catch (e) {
       debugPrint('[API] searchBooks error: $e');
@@ -5280,9 +5840,13 @@ class ApiService {
     final catalog = await _audibleCatalogRating(asin);
     if (catalog != null) return catalog;
     try {
-      final response = await http.get(
-        Uri.parse('https://api.audnex.us/books/$asin?region=$_region&update=1'),
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(
+            Uri.parse(
+              'https://api.audnex.us/books/$asin?region=$_region&update=1',
+            ),
+          )
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -5301,21 +5865,26 @@ class ApiService {
     return null;
   }
 
-  static Future<Map<String, dynamic>?> _audibleCatalogRating(String asin) async {
+  static Future<Map<String, dynamic>?> _audibleCatalogRating(
+    String asin,
+  ) async {
     // Audible's API sends no CORS headers, so a browser always blocks it.
     if (kIsWeb) return null;
     try {
-      final response = await http.get(
-        Uri.parse(
-          'https://api.audible$_audibleTld/1.0/catalog/products/'
-          '${Uri.encodeComponent(asin)}?response_groups=rating',
-        ),
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(
+            Uri.parse(
+              'https://api.audible$_audibleTld/1.0/catalog/products/'
+              '${Uri.encodeComponent(asin)}?response_groups=rating',
+            ),
+          )
+          .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return null;
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final product = data['product'] as Map<String, dynamic>?;
-      final overall = (product?['rating'] as Map<String, dynamic>?)
-          ?['overall_distribution'] as Map<String, dynamic>?;
+      final overall =
+          (product?['rating'] as Map<String, dynamic>?)?['overall_distribution']
+              as Map<String, dynamic>?;
       final score = (overall?['average_rating'] as num?)?.toDouble();
       final count = (overall?['num_ratings'] as num?)?.toInt();
       if (score == null || !score.isFinite || score <= 0 || score > 5) {
@@ -5336,7 +5905,9 @@ class ApiService {
   /// library item id. Used so the rating shows immediately on book detail
   /// open even when Audnexus is slow or unreachable, and so a transient
   /// network failure doesn't make a known rating disappear.
-  static Future<Map<String, dynamic>?> getCachedAudibleRating(String itemId) async {
+  static Future<Map<String, dynamic>?> getCachedAudibleRating(
+    String itemId,
+  ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString('audible_rating_$itemId');
@@ -5357,16 +5928,23 @@ class ApiService {
   /// Persist a fresh Audible rating so subsequent book detail opens render
   /// the stars instantly without waiting on Audnexus.
   static Future<void> setCachedAudibleRating(
-      String itemId, double rating, String? asin, {int? count}) async {
+    String itemId,
+    double rating,
+    String? asin, {
+    int? count,
+  }) async {
     if (rating <= 0) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('audible_rating_$itemId', jsonEncode({
-        'rating': rating,
-        'count': count,
-        'asin': asin,
-        'fetchedAt': DateTime.now().millisecondsSinceEpoch,
-      }));
+      await prefs.setString(
+        'audible_rating_$itemId',
+        jsonEncode({
+          'rating': rating,
+          'count': count,
+          'asin': asin,
+          'fetchedAt': DateTime.now().millisecondsSinceEpoch,
+        }),
+      );
     } catch (_) {}
   }
 
@@ -5374,7 +5952,9 @@ class ApiService {
   /// then fetch the rating from Audnexus. Used as a fallback when the book's
   /// stored ASIN returns no rating.
   Future<Map<String, dynamic>?> searchAudibleRating(
-      String title, String? author) async {
+    String title,
+    String? author,
+  ) async {
     try {
       // Use the ABS server's search endpoint to query Audible for the book.
       final response = await _authGet(
@@ -5423,9 +6003,18 @@ class ApiService {
   /// Map region code to Audible API TLD.
   static String _audibleTldFor(String region) {
     const tlds = {
-      'us': '.com', 'uk': '.co.uk', 'gb': '.co.uk', 'au': '.com.au',
-      'ca': '.ca', 'de': '.de', 'fr': '.fr', 'it': '.it', 'es': '.es',
-      'jp': '.co.jp', 'in': '.in', 'br': '.com.br',
+      'us': '.com',
+      'uk': '.co.uk',
+      'gb': '.co.uk',
+      'au': '.com.au',
+      'ca': '.ca',
+      'de': '.de',
+      'fr': '.fr',
+      'it': '.it',
+      'es': '.es',
+      'jp': '.co.jp',
+      'in': '.in',
+      'br': '.com.br',
     };
     return tlds[region] ?? '.com';
   }
@@ -5435,7 +6024,10 @@ class ApiService {
   /// Fetch full book metadata from Audnexus by ASIN.
   /// Returns the raw Audnexus response including seriesPrimary, releaseDate, etc.
   /// If [region] is provided, it overrides the device locale region.
-  static Future<Map<String, dynamic>?> getAudnexusBook(String asin, {String? region}) async {
+  static Future<Map<String, dynamic>?> getAudnexusBook(
+    String asin, {
+    String? region,
+  }) async {
     final r = region ?? _region;
     final book = await _getAudnexusBookRaw(asin, r);
     if (book != null || r == 'us') return book;
@@ -5446,15 +6038,20 @@ class ApiService {
     return _getAudnexusBookRaw(asin, 'us');
   }
 
-  static Future<Map<String, dynamic>?> _getAudnexusBookRaw(String asin, String region) async {
+  static Future<Map<String, dynamic>?> _getAudnexusBookRaw(
+    String asin,
+    String region,
+  ) async {
     try {
-      final response = await http.get(
-        Uri.parse('https://api.audnex.us/books/$asin?region=$region'),
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .get(Uri.parse('https://api.audnex.us/books/$asin?region=$region'))
+          .timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       }
-      debugPrint('[API] getAudnexusBook $asin region=$region status=${response.statusCode}');
+      debugPrint(
+        '[API] getAudnexusBook $asin region=$region status=${response.statusCode}',
+      );
     } catch (e) {
       debugPrint('[API] getAudnexusBook error: $e');
     }
@@ -5463,14 +6060,19 @@ class ApiService {
 
   /// Get all book ASINs in an Audible series using the catalog relationships endpoint.
   /// Returns a list of { asin, sequence, sort } maps.
-  static Future<List<Map<String, dynamic>>> getAudibleSeriesBooks(String seriesAsin, {String? region}) async {
+  static Future<List<Map<String, dynamic>>> getAudibleSeriesBooks(
+    String seriesAsin, {
+    String? region,
+  }) async {
     if (kIsWeb) return [];
     try {
       final tld = region != null ? _audibleTldFor(region) : _audibleTld;
-      final url = 'https://api.audible$tld/1.0/catalog/products/$seriesAsin'
+      final url =
+          'https://api.audible$tld/1.0/catalog/products/$seriesAsin'
           '?response_groups=relationships';
       debugPrint('[API] getAudibleSeriesBooks: $url');
-      final response = await http.get(Uri.parse(url))
+      final response = await http
+          .get(Uri.parse(url))
           .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
@@ -5500,13 +6102,18 @@ class ApiService {
 
   /// Fetch details for a single book from the Audible catalog API.
   /// Returns title, authors, narrators, release_date, runtime, rating, cover, etc.
-  static Future<Map<String, dynamic>?> getAudibleBookDetails(String asin, {String? region}) async {
+  static Future<Map<String, dynamic>?> getAudibleBookDetails(
+    String asin, {
+    String? region,
+  }) async {
     if (kIsWeb) return null;
     try {
       final tld = region != null ? _audibleTldFor(region) : _audibleTld;
-      final url = 'https://api.audible$tld/1.0/catalog/products/$asin'
+      final url =
+          'https://api.audible$tld/1.0/catalog/products/$asin'
           '?response_groups=product_attrs,product_desc,product_details,series,rating,media';
-      final response = await http.get(Uri.parse(url))
+      final response = await http
+          .get(Uri.parse(url))
           .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
@@ -5540,7 +6147,9 @@ class ApiService {
       // store too, since these relationship ASINs may not exist regionally.
       relationships = await getAudibleSeriesBooks(seriesAsin, region: 'us');
       if (relationships.isNotEmpty) {
-        debugPrint('[API] discoverAudibleSeries: region $region empty, using us');
+        debugPrint(
+          '[API] discoverAudibleSeries: region $region empty, using us',
+        );
         effectiveRegion = 'us';
       }
     }
@@ -5571,7 +6180,9 @@ class ApiService {
         final seqB = double.tryParse(b['sequence']?.toString() ?? '') ?? 999999;
         return seqB.compareTo(seqA); // descending
       });
-      debugPrint('[API] discoverAudibleSeries: capping ${uniqueBooks.length} books to newest 50');
+      debugPrint(
+        '[API] discoverAudibleSeries: capping ${uniqueBooks.length} books to newest 50',
+      );
       uniqueBooks = uniqueBooks.take(50).toList();
     }
 
@@ -5580,13 +6191,18 @@ class ApiService {
       final batch = uniqueBooks.skip(i).take(10);
       final futures = batch.map((book) async {
         final asin = book['asin'] as String;
-        final details = await getAudibleBookDetails(asin, region: effectiveRegion);
+        final details = await getAudibleBookDetails(
+          asin,
+          region: effectiveRegion,
+        );
         if (details == null) return null;
 
         final authors = (details['authors'] as List<dynamic>? ?? [])
-            .map((a) => (a as Map<String, dynamic>)['name'] ?? '').join(', ');
+            .map((a) => (a as Map<String, dynamic>)['name'] ?? '')
+            .join(', ');
         final narrators = (details['narrators'] as List<dynamic>? ?? [])
-            .map((n) => (n as Map<String, dynamic>)['name'] ?? '').join(', ');
+            .map((n) => (n as Map<String, dynamic>)['name'] ?? '')
+            .join(', ');
         final rating = details['rating'] as Map<String, dynamic>?;
 
         return <String, dynamic>{
@@ -5597,9 +6213,13 @@ class ApiService {
           'narrators': narrators,
           'releaseDate': details['release_date'] ?? '',
           'runtimeMinutes': details['runtime_length_min'] ?? 0,
-          'rating': rating?['overall_distribution']?['display_average_rating'] ?? 0.0,
+          'rating':
+              rating?['overall_distribution']?['display_average_rating'] ?? 0.0,
           'numRatings': rating?['overall_distribution']?['num_ratings'] ?? 0,
-          'coverUrl': details['product_images']?['500'] ?? details['product_images']?['1024'] ?? '',
+          'coverUrl':
+              details['product_images']?['500'] ??
+              details['product_images']?['1024'] ??
+              '',
           'sequence': book['sequence'] ?? '',
           'sort': book['sort'] ?? '0',
           'publisherSummary': details['publisher_summary'] ?? '',
@@ -5637,7 +6257,9 @@ class ApiService {
           }
         }
       }
-    } catch (e) { debugPrint('getUsers error: $e'); }
+    } catch (e) {
+      debugPrint('getUsers error: $e');
+    }
     return [];
   }
 
@@ -5647,11 +6269,15 @@ class ApiService {
       final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/users/online'));
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
-        if (data is Map && data['usersOnline'] is List) return data['usersOnline'] as List<dynamic>;
-        if (data is Map && data['openSessions'] is List) return data['openSessions'] as List<dynamic>;
+        if (data is Map && data['usersOnline'] is List)
+          return data['usersOnline'] as List<dynamic>;
+        if (data is Map && data['openSessions'] is List)
+          return data['openSessions'] as List<dynamic>;
         if (data is List) return data;
       }
-    } catch (e) { debugPrint('getOnlineUsers error: $e'); }
+    } catch (e) {
+      debugPrint('getOnlineUsers error: $e');
+    }
     return [];
   }
 
@@ -5665,7 +6291,9 @@ class ApiService {
         final data = jsonDecode(r.body);
         return (data['sessions'] as List<dynamic>?) ?? [];
       }
-    } catch (e) { debugPrint('getAllSessions error: $e'); }
+    } catch (e) {
+      debugPrint('getAllSessions error: $e');
+    }
     return [];
   }
 
@@ -5687,8 +6315,9 @@ class ApiService {
         'desc': desc ? '1' : '0',
         if (userId != null && userId.isNotEmpty) 'user': userId,
       };
-      final uri = Uri.parse('$_cleanBaseUrl/api/sessions')
-          .replace(queryParameters: params);
+      final uri = Uri.parse(
+        '$_cleanBaseUrl/api/sessions',
+      ).replace(queryParameters: params);
       final r = await _authGet(uri, timeout: const Duration(seconds: 15));
       if (r.statusCode == 200) {
         return jsonDecode(r.body) as Map<String, dynamic>;
@@ -5707,7 +6336,9 @@ class ApiService {
         final data = jsonDecode(r.body);
         return (data['backups'] as List<dynamic>?) ?? [];
       }
-    } catch (e) { debugPrint('getBackups error: $e'); }
+    } catch (e) {
+      debugPrint('getBackups error: $e');
+    }
     return [];
   }
 
@@ -5742,10 +6373,7 @@ class ApiService {
     try {
       final response = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/filesystem/pathexists'),
-        body: jsonEncode({
-          'directory': directory,
-          'folderPath': folderPath,
-        }),
+        body: jsonEncode({'directory': directory, 'folderPath': folderPath}),
         timeout: const Duration(seconds: 20),
       );
       if (response.statusCode == 200) {
@@ -5804,30 +6432,31 @@ class ApiService {
             onProgress?.call(sentBytes, totalBytes);
             return chunk;
           });
-          request.files.add(http.MultipartFile(
-            '$i',
-            tracked,
-            file.size > 0 ? file.size : file.bytes!.length,
-            filename: file.name,
-          ));
+          request.files.add(
+            http.MultipartFile(
+              '$i',
+              tracked,
+              file.size > 0 ? file.size : file.bytes!.length,
+              filename: file.name,
+            ),
+          );
         } else if (file.path != null && file.path!.isNotEmpty) {
-          request.files.add(await http.MultipartFile.fromPath(
-            '$i',
-            file.path!,
-            filename: file.name,
-          ));
+          request.files.add(
+            await http.MultipartFile.fromPath(
+              '$i',
+              file.path!,
+              filename: file.name,
+            ),
+          );
         } else if (file.readStream != null) {
           final tracked = file.readStream!.map((chunk) {
             sentBytes += chunk.length;
             onProgress?.call(sentBytes, totalBytes);
             return chunk;
           });
-          request.files.add(http.MultipartFile(
-            '$i',
-            tracked,
-            file.size,
-            filename: file.name,
-          ));
+          request.files.add(
+            http.MultipartFile('$i', tracked, file.size, filename: file.name),
+          );
         } else {
           return MediaUploadResult(
             success: false,
@@ -5857,9 +6486,14 @@ class ApiService {
   /// Create a backup (admin only)
   Future<bool> createBackup() async {
     try {
-      final r = await _authPost(Uri.parse('$_cleanBaseUrl/api/backups'), timeout: const Duration(seconds: 60));
+      final r = await _authPost(
+        Uri.parse('$_cleanBaseUrl/api/backups'),
+        timeout: const Duration(seconds: 60),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('createBackup error: $e'); }
+    } catch (e) {
+      debugPrint('createBackup error: $e');
+    }
     return false;
   }
 
@@ -5868,9 +6502,12 @@ class ApiService {
     try {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/scan'),
-        timeout: const Duration(seconds: 30));
+        timeout: const Duration(seconds: 30),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('scanLibrary error: $e'); }
+    } catch (e) {
+      debugPrint('scanLibrary error: $e');
+    }
     return false;
   }
 
@@ -5879,9 +6516,12 @@ class ApiService {
     try {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/match'),
-        timeout: const Duration(seconds: 30));
+        timeout: const Duration(seconds: 30),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('matchLibrary error: $e'); }
+    } catch (e) {
+      debugPrint('matchLibrary error: $e');
+    }
     return false;
   }
 
@@ -5891,17 +6531,25 @@ class ApiService {
       final r = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/stats'),
       );
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('getLibraryStats error: $e'); }
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('getLibraryStats error: $e');
+    }
     return null;
   }
 
   /// Purge server cache (admin only)
   Future<bool> purgeCache() async {
     try {
-      final r = await _authPost(Uri.parse('$_cleanBaseUrl/api/cache/purge'), timeout: const Duration(seconds: 30));
+      final r = await _authPost(
+        Uri.parse('$_cleanBaseUrl/api/cache/purge'),
+        timeout: const Duration(seconds: 30),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('purgeCache error: $e'); }
+    } catch (e) {
+      debugPrint('purgeCache error: $e');
+    }
     return false;
   }
 
@@ -5910,11 +6558,15 @@ class ApiService {
   /// Returns { posix: bool, directories: [{path, dirname, level}] }.
   Future<Map<String, dynamic>?> getFilesystemPaths({String? path}) async {
     try {
-      final uri = Uri.parse('$_cleanBaseUrl/api/filesystem')
-          .replace(queryParameters: path != null ? {'path': path} : null);
+      final uri = Uri.parse(
+        '$_cleanBaseUrl/api/filesystem',
+      ).replace(queryParameters: path != null ? {'path': path} : null);
       final r = await _authGet(uri, timeout: const Duration(seconds: 20));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('[API] getFilesystemPaths error: $e'); }
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[API] getFilesystemPaths error: $e');
+    }
     return null;
   }
 
@@ -5923,11 +6575,17 @@ class ApiService {
   /// provider, settings. Returns the new library object on success.
   Future<Map<String, dynamic>?> createLibrary(Map<String, dynamic> body) async {
     try {
-      final r = await _authPost(Uri.parse('$_cleanBaseUrl/api/libraries'),
-          body: jsonEncode(body), timeout: const Duration(seconds: 30));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
+      final r = await _authPost(
+        Uri.parse('$_cleanBaseUrl/api/libraries'),
+        body: jsonEncode(body),
+        timeout: const Duration(seconds: 30),
+      );
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
       debugPrint('[API] createLibrary failed: ${r.statusCode}');
-    } catch (e) { debugPrint('[API] createLibrary error: $e'); }
+    } catch (e) {
+      debugPrint('[API] createLibrary error: $e');
+    }
     return null;
   }
 
@@ -5936,30 +6594,43 @@ class ApiService {
   /// new ones as {fullPath}; omitting a folder DELETES it (cascades on server).
   Future<bool> updateLibrary(String id, Map<String, dynamic> body) async {
     try {
-      final r = await _authPatch(Uri.parse('$_cleanBaseUrl/api/libraries/$id'),
-          body: jsonEncode(body), timeout: const Duration(seconds: 30));
+      final r = await _authPatch(
+        Uri.parse('$_cleanBaseUrl/api/libraries/$id'),
+        body: jsonEncode(body),
+        timeout: const Duration(seconds: 30),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] updateLibrary error: $e'); }
+    } catch (e) {
+      debugPrint('[API] updateLibrary error: $e');
+    }
     return false;
   }
 
   /// DELETE /api/libraries/:id — removes the library and all its items (admin only).
   Future<bool> deleteLibrary(String id) async {
     try {
-      final r = await _authDelete(Uri.parse('$_cleanBaseUrl/api/libraries/$id'),
-          timeout: const Duration(seconds: 30));
+      final r = await _authDelete(
+        Uri.parse('$_cleanBaseUrl/api/libraries/$id'),
+        timeout: const Duration(seconds: 30),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] deleteLibrary error: $e'); }
+    } catch (e) {
+      debugPrint('[API] deleteLibrary error: $e');
+    }
     return false;
   }
 
   /// POST /api/libraries/order — body is a raw array [{id, newOrder}] (admin only).
   Future<bool> reorderLibraries(List<Map<String, dynamic>> order) async {
     try {
-      final r = await _authPost(Uri.parse('$_cleanBaseUrl/api/libraries/order'),
-          body: jsonEncode(order));
+      final r = await _authPost(
+        Uri.parse('$_cleanBaseUrl/api/libraries/order'),
+        body: jsonEncode(order),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('[API] reorderLibraries error: $e'); }
+    } catch (e) {
+      debugPrint('[API] reorderLibraries error: $e');
+    }
     return false;
   }
 
@@ -5969,13 +6640,26 @@ class ApiService {
   /// server (GET /api/custom-metadata-providers, dropdown value custom-<id>).
   Future<List<String>> getMetadataProviders() async {
     final out = <String>[
-      'google', 'openlibrary', 'itunes',
-      'audible', 'audible.ca', 'audible.uk', 'audible.au', 'audible.fr',
-      'audible.de', 'audible.jp', 'audible.it', 'audible.in', 'audible.es',
-      'audnexus', 'fantlab',
+      'google',
+      'openlibrary',
+      'itunes',
+      'audible',
+      'audible.ca',
+      'audible.uk',
+      'audible.au',
+      'audible.fr',
+      'audible.de',
+      'audible.jp',
+      'audible.it',
+      'audible.in',
+      'audible.es',
+      'audnexus',
+      'fantlab',
     ];
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/custom-metadata-providers'));
+      final r = await _authGet(
+        Uri.parse('$_cleanBaseUrl/api/custom-metadata-providers'),
+      );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         for (final p in (data['providers'] as List?) ?? []) {
@@ -5985,36 +6669,50 @@ class ApiService {
           }
         }
       }
-    } catch (e) { debugPrint('[API] getMetadataProviders error: $e'); }
+    } catch (e) {
+      debugPrint('[API] getMetadataProviders error: $e');
+    }
     return out;
   }
 
   /// PATCH /api/settings — update server settings (admin only).
   /// There is no GET; read current values from AuthProvider.serverSettings.
   /// Returns the fresh serverSettings map so the caller can re-cache it.
-  Future<Map<String, dynamic>?> updateServerSettings(Map<String, dynamic> patch) async {
+  Future<Map<String, dynamic>?> updateServerSettings(
+    Map<String, dynamic> patch,
+  ) async {
     try {
-      final r = await _authPatch(Uri.parse('$_cleanBaseUrl/api/settings'),
-          body: jsonEncode(patch));
+      final r = await _authPatch(
+        Uri.parse('$_cleanBaseUrl/api/settings'),
+        body: jsonEncode(patch),
+      );
       if (r.statusCode == 200) {
         return jsonDecode(r.body)['serverSettings'] as Map<String, dynamic>?;
       }
       debugPrint('[API] updateServerSettings failed: ${r.statusCode}');
-    } catch (e) { debugPrint('[API] updateServerSettings error: $e'); }
+    } catch (e) {
+      debugPrint('[API] updateServerSettings error: $e');
+    }
     return null;
   }
 
   /// PATCH /api/sorting-prefixes — body { sortingPrefixes: [..] } (admin only).
   /// Returns the fresh serverSettings map (the response also has rowsUpdated).
-  Future<Map<String, dynamic>?> updateSortingPrefixes(List<String> prefixes) async {
+  Future<Map<String, dynamic>?> updateSortingPrefixes(
+    List<String> prefixes,
+  ) async {
     try {
-      final r = await _authPatch(Uri.parse('$_cleanBaseUrl/api/sorting-prefixes'),
-          body: jsonEncode({'sortingPrefixes': prefixes}),
-          timeout: const Duration(seconds: 30));
+      final r = await _authPatch(
+        Uri.parse('$_cleanBaseUrl/api/sorting-prefixes'),
+        body: jsonEncode({'sortingPrefixes': prefixes}),
+        timeout: const Duration(seconds: 30),
+      );
       if (r.statusCode == 200) {
         return jsonDecode(r.body)['serverSettings'] as Map<String, dynamic>?;
       }
-    } catch (e) { debugPrint('[API] updateSortingPrefixes error: $e'); }
+    } catch (e) {
+      debugPrint('[API] updateSortingPrefixes error: $e');
+    }
     return null;
   }
 
@@ -6022,35 +6720,56 @@ class ApiService {
   Future<Map<String, dynamic>?> getAuthSettings() async {
     try {
       final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/auth-settings'));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
       debugPrint('[API] getAuthSettings failed: ${r.statusCode}');
-    } catch (e) { debugPrint('[API] getAuthSettings error: $e'); }
+    } catch (e) {
+      debugPrint('[API] getAuthSettings error: $e');
+    }
     return null;
   }
 
   /// PATCH /api/auth-settings (admin only). Returns { updated, serverSettings }.
-  Future<Map<String, dynamic>?> updateAuthSettings(Map<String, dynamic> patch) async {
+  Future<Map<String, dynamic>?> updateAuthSettings(
+    Map<String, dynamic> patch,
+  ) async {
     try {
-      final r = await _authPatch(Uri.parse('$_cleanBaseUrl/api/auth-settings'),
-          body: jsonEncode(patch));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
+      final r = await _authPatch(
+        Uri.parse('$_cleanBaseUrl/api/auth-settings'),
+        body: jsonEncode(patch),
+      );
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
       debugPrint('[API] updateAuthSettings failed: ${r.statusCode}');
-    } catch (e) { debugPrint('[API] updateAuthSettings error: $e'); }
+    } catch (e) {
+      debugPrint('[API] updateAuthSettings error: $e');
+    }
     return null;
   }
 
   /// GET /auth/openid/config?issuer= - the server fetches the issuer's
   /// openid-configuration (admin only). On failure [error] holds the
   /// server's message.
-  Future<({Map<String, dynamic>? config, String? error})> getOpenIdIssuerConfig(String issuer) async {
+  Future<({Map<String, dynamic>? config, String? error})> getOpenIdIssuerConfig(
+    String issuer,
+  ) async {
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/auth/openid/config')
-          .replace(queryParameters: {'issuer': issuer}));
+      final r = await _authGet(
+        Uri.parse(
+          '$_cleanBaseUrl/auth/openid/config',
+        ).replace(queryParameters: {'issuer': issuer}),
+      );
       if (r.statusCode == 200) {
-        return (config: jsonDecode(r.body) as Map<String, dynamic>, error: null);
+        return (
+          config: jsonDecode(r.body) as Map<String, dynamic>,
+          error: null,
+        );
       }
       final body = r.body.trim();
-      return (config: null, error: body.isNotEmpty ? body : 'HTTP ${r.statusCode}');
+      return (
+        config: null,
+        error: body.isNotEmpty ? body : 'HTTP ${r.statusCode}',
+      );
     } catch (e) {
       debugPrint('[API] getOpenIdIssuerConfig error: $e');
       return (config: null, error: e.toString());
@@ -6061,18 +6780,26 @@ class ApiService {
   Future<Map<String, dynamic>?> getServerStats() async {
     try {
       final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/stats/server'));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('[API] getServerStats error: $e'); }
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[API] getServerStats error: $e');
+    }
     return null;
   }
 
   /// GET /api/stats/year/:year — admin year-in-review stats (admin only).
   Future<Map<String, dynamic>?> getServerYearStats(int year) async {
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/stats/year/$year'),
-          timeout: const Duration(seconds: 30));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('[API] getServerYearStats error: $e'); }
+      final r = await _authGet(
+        Uri.parse('$_cleanBaseUrl/api/stats/year/$year'),
+        timeout: const Duration(seconds: 30),
+      );
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[API] getServerYearStats error: $e');
+    }
     return null;
   }
 
@@ -6089,16 +6816,21 @@ class ApiService {
       final perPage = span.period == ReviewPeriod.year ? 500 : 100;
       final sessions = <Map<String, dynamic>>[];
       var complete = true;
-      for (var page = 0;; page++) {
+      for (var page = 0; ; page++) {
         Map<String, dynamic>? body;
         try {
           final r = await _authGet(
-              Uri.parse('$_cleanBaseUrl/api/me/listening-sessions?itemsPerPage=$perPage&page=$page'),
-              timeout: const Duration(seconds: 45));
+            Uri.parse(
+              '$_cleanBaseUrl/api/me/listening-sessions?itemsPerPage=$perPage&page=$page',
+            ),
+            timeout: const Duration(seconds: 45),
+          );
           if (r.statusCode == 200) {
             body = jsonDecode(r.body) as Map<String, dynamic>;
           } else {
-            debugPrint('[API] Review: sessions page $page gave ${r.statusCode}');
+            debugPrint(
+              '[API] Review: sessions page $page gave ${r.statusCode}',
+            );
           }
         } catch (e) {
           debugPrint('[API] Review: sessions page $page failed: $e');
@@ -6130,7 +6862,10 @@ class ApiService {
       int? finishedCount;
       if (progress == null) {
         final year = span.wholeYear;
-        if (year != null) finishedCount = ((await getMyYearStats(year))?['numBooksFinished'] as num?)?.toInt();
+        if (year != null)
+          finishedCount =
+              ((await getMyYearStats(year))?['numBooksFinished'] as num?)
+                  ?.toInt();
         if (finishedCount == null && sessions.isEmpty) return null;
       }
       var source = audiobookshelfYearSource(
@@ -6150,24 +6885,32 @@ class ApiService {
       if (unnamed.isEmpty) return source;
       final items = <String, ({String title, List<String> authors})>{};
       for (var i = 0; i < unnamed.length; i += 8) {
-        await Future.wait(unnamed.skip(i).take(8).map((id) async {
-          try {
-            final meta = ((await getLibraryItem(id))?['media'] as Map?)?['metadata'] as Map?;
-            final title = meta?['title'];
-            if (title is! String || title.trim().isEmpty) return;
-            final single = meta?['authorName'];
-            items[id] = (
-              title: title.trim(),
-              authors: [
-                for (final a in (meta?['authors'] as List<dynamic>? ?? const []))
-                  if (a is Map && a['name'] is String) a['name'] as String,
-                if (meta?['authors'] is! List && single is String && single.trim().isNotEmpty) single.trim(),
-              ],
-            );
-          } catch (e) {
-            debugPrint('[API] Review: naming $id failed: $e');
-          }
-        }));
+        await Future.wait(
+          unnamed.skip(i).take(8).map((id) async {
+            try {
+              final meta =
+                  ((await getLibraryItem(id))?['media'] as Map?)?['metadata']
+                      as Map?;
+              final title = meta?['title'];
+              if (title is! String || title.trim().isEmpty) return;
+              final single = meta?['authorName'];
+              items[id] = (
+                title: title.trim(),
+                authors: [
+                  for (final a
+                      in (meta?['authors'] as List<dynamic>? ?? const []))
+                    if (a is Map && a['name'] is String) a['name'] as String,
+                  if (meta?['authors'] is! List &&
+                      single is String &&
+                      single.trim().isNotEmpty)
+                    single.trim(),
+                ],
+              );
+            } catch (e) {
+              debugPrint('[API] Review: naming $id failed: $e');
+            }
+          }),
+        );
       }
       if (items.isEmpty) return source;
       return audiobookshelfYearSource(
@@ -6187,10 +6930,15 @@ class ApiService {
   /// GET /api/me/stats/year/:year — the signed-in user's year-in-review stats.
   Future<Map<String, dynamic>?> getMyYearStats(int year) async {
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/me/stats/year/$year'),
-          timeout: const Duration(seconds: 30));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('[API] getMyYearStats error: $e'); }
+      final r = await _authGet(
+        Uri.parse('$_cleanBaseUrl/api/me/stats/year/$year'),
+        timeout: const Duration(seconds: 30),
+      );
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[API] getMyYearStats error: $e');
+    }
     return null;
   }
 
@@ -6211,24 +6959,29 @@ class ApiService {
         'isActive': isActive,
       };
       if (permissions != null) body['permissions'] = permissions;
-      if (librariesAccessible != null) body['librariesAccessible'] = librariesAccessible;
+      if (librariesAccessible != null)
+        body['librariesAccessible'] = librariesAccessible;
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/users'),
         body: jsonEncode(body),
       );
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('createUser error: $e'); }
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('createUser error: $e');
+    }
     return null;
   }
 
   /// Get a single user with full details including mediaProgress (admin only)
   Future<Map<String, dynamic>?> getUser(String userId) async {
     try {
-      final r = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/users/$userId'),
-      );
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('getUser error: $e'); }
+      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/users/$userId'));
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('getUser error: $e');
+    }
     return null;
   }
 
@@ -6240,7 +6993,9 @@ class ApiService {
         body: jsonEncode(updates),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateUser error: $e'); }
+    } catch (e) {
+      debugPrint('updateUser error: $e');
+    }
     return false;
   }
 
@@ -6251,7 +7006,9 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/users/$userId'),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('deleteUser error: $e'); }
+    } catch (e) {
+      debugPrint('deleteUser error: $e');
+    }
     return false;
   }
 
@@ -6264,7 +7021,9 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/users/$userId/openid-unlink'),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('unlinkOpenID error: $e'); }
+    } catch (e) {
+      debugPrint('unlinkOpenID error: $e');
+    }
     return false;
   }
 
@@ -6276,10 +7035,13 @@ class ApiService {
       final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/api-keys'));
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
-        if (data is Map && data['apiKeys'] is List) return data['apiKeys'] as List<dynamic>;
+        if (data is Map && data['apiKeys'] is List)
+          return data['apiKeys'] as List<dynamic>;
         if (data is List) return data;
       }
-    } catch (e) { debugPrint('getApiKeys error: $e'); }
+    } catch (e) {
+      debugPrint('getApiKeys error: $e');
+    }
     return [];
   }
 
@@ -6293,7 +7055,11 @@ class ApiService {
     bool isActive = true,
   }) async {
     try {
-      final body = <String, dynamic>{'name': name, 'userId': userId, 'isActive': isActive};
+      final body = <String, dynamic>{
+        'name': name,
+        'userId': userId,
+        'isActive': isActive,
+      };
       if (expiresIn != null) body['expiresIn'] = expiresIn;
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/api-keys'),
@@ -6301,15 +7067,22 @@ class ApiService {
       );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
-        if (data is Map && data['apiKey'] is Map) return Map<String, dynamic>.from(data['apiKey'] as Map);
+        if (data is Map && data['apiKey'] is Map)
+          return Map<String, dynamic>.from(data['apiKey'] as Map);
       }
-    } catch (e) { debugPrint('createApiKey error: $e'); }
+    } catch (e) {
+      debugPrint('createApiKey error: $e');
+    }
     return null;
   }
 
   /// Update an API key (admin only). Only `isActive` and `userId` are mutable
   /// server-side (name and expiry are baked into the JWT).
-  Future<bool> updateApiKey(String keyId, {bool? isActive, String? userId}) async {
+  Future<bool> updateApiKey(
+    String keyId, {
+    bool? isActive,
+    String? userId,
+  }) async {
     try {
       final body = <String, dynamic>{};
       if (isActive != null) body['isActive'] = isActive;
@@ -6319,16 +7092,22 @@ class ApiService {
         body: jsonEncode(body),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateApiKey error: $e'); }
+    } catch (e) {
+      debugPrint('updateApiKey error: $e');
+    }
     return false;
   }
 
   /// Delete (revoke) an API key (admin only).
   Future<bool> deleteApiKey(String keyId) async {
     try {
-      final r = await _authDelete(Uri.parse('$_cleanBaseUrl/api/api-keys/$keyId'));
+      final r = await _authDelete(
+        Uri.parse('$_cleanBaseUrl/api/api-keys/$keyId'),
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('deleteApiKey error: $e'); }
+    } catch (e) {
+      debugPrint('deleteApiKey error: $e');
+    }
     return false;
   }
 
@@ -6350,7 +7129,9 @@ class ApiService {
       );
       debugPrint('[API] updateItemMedia $itemId -> ${r.statusCode}: ${r.body}');
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateItemMedia error: $e'); }
+    } catch (e) {
+      debugPrint('updateItemMedia error: $e');
+    }
     return false;
   }
 
@@ -6369,22 +7150,35 @@ class ApiService {
       final r = await _authPatch(
         Uri.parse('$_cleanBaseUrl/api/items/$itemId/ebook/$fileId/status'),
       );
-      debugPrint('[API] updateEbookFileStatus $itemId/$fileId -> ${r.statusCode}');
+      debugPrint(
+        '[API] updateEbookFileStatus $itemId/$fileId -> ${r.statusCode}',
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateEbookFileStatus error: $e'); }
+    } catch (e) {
+      debugPrint('updateEbookFileStatus error: $e');
+    }
     return false;
   }
 
   /// Upload a cover image URL for a library item (admin only)
-  Future<bool> updateItemCoverUrl(String itemId, String url, {String? coverSlot}) async {
+  Future<bool> updateItemCoverUrl(
+    String itemId,
+    String url, {
+    String? coverSlot,
+  }) async {
     try {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/items/$itemId/cover'),
         body: jsonEncode({'url': url}),
-        timeout: const Duration(seconds: 30));
-      debugPrint('[API] updateItemCoverUrl $itemId -> ${r.statusCode}: ${r.body}');
+        timeout: const Duration(seconds: 30),
+      );
+      debugPrint(
+        '[API] updateItemCoverUrl $itemId -> ${r.statusCode}: ${r.body}',
+      );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updateItemCoverUrl error: $e'); }
+    } catch (e) {
+      debugPrint('updateItemCoverUrl error: $e');
+    }
     return false;
   }
 
@@ -6394,15 +7188,22 @@ class ApiService {
     try {
       final r = await _authDelete(
         Uri.parse('$_cleanBaseUrl/api/items/$itemId/cover'),
-        timeout: const Duration(seconds: 30));
+        timeout: const Duration(seconds: 30),
+      );
       debugPrint('[API] removeItemCover $itemId -> ${r.statusCode}');
       return r.statusCode == 200;
-    } catch (e) { debugPrint('removeItemCover error: $e'); }
+    } catch (e) {
+      debugPrint('removeItemCover error: $e');
+    }
     return false;
   }
 
   /// Upload a cover image file for a library item (admin only)
-  Future<bool> uploadItemCover(String itemId, String filePath, {String? coverSlot}) async {
+  Future<bool> uploadItemCover(
+    String itemId,
+    String filePath, {
+    String? coverSlot,
+  }) async {
     try {
       final req = http.MultipartRequest(
         'POST',
@@ -6412,20 +7213,29 @@ class ApiService {
       req.files.add(await http.MultipartFile.fromPath('cover', filePath));
       final res = await req.send().timeout(const Duration(seconds: 60));
       return res.statusCode == 200;
-    } catch (e) { debugPrint('uploadItemCover error: $e'); }
+    } catch (e) {
+      debugPrint('uploadItemCover error: $e');
+    }
     return false;
   }
 
   /// Search provider cover images for a book.
   /// GET /api/search/covers?title=&author=&provider=  ->  { results: [url, ...] }
-  Future<List<String>> searchCovers(String title,
-      {String? author, String provider = 'google', String? coverSlot}) async {
+  Future<List<String>> searchCovers(
+    String title, {
+    String? author,
+    String provider = 'google',
+    String? coverSlot,
+  }) async {
     try {
-      final uri = Uri.parse('$_cleanBaseUrl/api/search/covers').replace(queryParameters: {
-        'title': title,
-        if (author != null && author.trim().isNotEmpty) 'author': author.trim(),
-        'provider': provider,
-      });
+      final uri = Uri.parse('$_cleanBaseUrl/api/search/covers').replace(
+        queryParameters: {
+          'title': title,
+          if (author != null && author.trim().isNotEmpty)
+            'author': author.trim(),
+          'provider': provider,
+        },
+      );
       final r = await _authGet(uri, timeout: const Duration(seconds: 25));
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
@@ -6455,19 +7265,24 @@ class ApiService {
   Future<List<dynamic>> searchPodcasts(String query) async {
     try {
       final r = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/search/podcast?term=${Uri.encodeComponent(query)}'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/search/podcast?term=${Uri.encodeComponent(query)}',
+        ),
       );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         if (data is List) return data;
         if (data is Map) {
-          if (data['podcasts'] is List) return data['podcasts'] as List<dynamic>;
+          if (data['podcasts'] is List)
+            return data['podcasts'] as List<dynamic>;
           for (final key in data.keys) {
             if (data[key] is List) return data[key] as List<dynamic>;
           }
         }
       }
-    } catch (e) { debugPrint('searchPodcasts error: $e'); }
+    } catch (e) {
+      debugPrint('searchPodcasts error: $e');
+    }
     return [];
   }
 
@@ -6490,10 +7305,16 @@ class ApiService {
       String podcastPath = '';
       try {
         final libs = await getLibraries();
-        final lib = libs.firstWhere((l) => l['id'] == libraryId, orElse: () => <String, dynamic>{});
+        final lib = libs.firstWhere(
+          (l) => l['id'] == libraryId,
+          orElse: () => <String, dynamic>{},
+        );
         final folders = lib['folders'] as List?;
         if (folders != null && folders.isNotEmpty) {
-          final folder = folders.firstWhere((f) => f['id'] == folderId, orElse: () => folders.first);
+          final folder = folders.firstWhere(
+            (f) => f['id'] == folderId,
+            orElse: () => folders.first,
+          );
           final folderPath = folder['fullPath'] as String? ?? '';
           if (folderPath.isNotEmpty) {
             final cleanTitle = title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '');
@@ -6510,7 +7331,10 @@ class ApiService {
           'metadata': {
             'title': title,
             'author': podcastData['artistName'] ?? '',
-            'description': podcastData['description'] ?? podcastData['descriptionPlain'] ?? '',
+            'description':
+                podcastData['description'] ??
+                podcastData['descriptionPlain'] ??
+                '',
             'releaseDate': podcastData['releaseDate'] ?? '',
             'genres': podcastData['genres'] ?? [],
             'feedUrl': feedUrl,
@@ -6529,9 +7353,13 @@ class ApiService {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/podcasts'),
         body: bodyJson,
-        timeout: const Duration(seconds: 30));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('createPodcast error: $e'); }
+        timeout: const Duration(seconds: 30),
+      );
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('createPodcast error: $e');
+    }
     return null;
   }
 
@@ -6542,12 +7370,15 @@ class ApiService {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/podcasts/feed'),
         body: jsonEncode({'rssFeed': rssFeedUrl}),
-        timeout: const Duration(seconds: 20));
+        timeout: const Duration(seconds: 20),
+      );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         if (data is Map<String, dynamic>) return data;
       }
-    } catch (e) { debugPrint('getPodcastFeed error: $e'); }
+    } catch (e) {
+      debugPrint('getPodcastFeed error: $e');
+    }
     return null;
   }
 
@@ -6556,22 +7387,33 @@ class ApiService {
     try {
       final r = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/episode-downloads'),
-        timeout: const Duration(seconds: 10));
-      if (r.statusCode == 200) return jsonDecode(r.body) as Map<String, dynamic>;
-    } catch (e) { debugPrint('getEpisodeDownloads error: $e'); }
+        timeout: const Duration(seconds: 10),
+      );
+      if (r.statusCode == 200)
+        return jsonDecode(r.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('getEpisodeDownloads error: $e');
+    }
     return null;
   }
 
   /// Download specific podcast episodes
-  Future<bool> downloadPodcastEpisodes(String libraryItemId, List<Map<String, dynamic>> episodes) async {
+  Future<bool> downloadPodcastEpisodes(
+    String libraryItemId,
+    List<Map<String, dynamic>> episodes,
+  ) async {
     try {
       final r = await _authPost(
-        Uri.parse('$_cleanBaseUrl/api/podcasts/$libraryItemId/download-episodes'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/podcasts/$libraryItemId/download-episodes',
+        ),
         body: jsonEncode(episodes),
         timeout: const Duration(seconds: 30),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('downloadPodcastEpisodes error: $e'); }
+    } catch (e) {
+      debugPrint('downloadPodcastEpisodes error: $e');
+    }
     return false;
   }
 
@@ -6593,19 +7435,25 @@ class ApiService {
         try {
           final r = await _authGet(
             Uri.parse('$_cleanBaseUrl/api/podcasts/$id/checknew'),
-            timeout: const Duration(seconds: 10));
+            timeout: const Duration(seconds: 10),
+          );
           if (r.statusCode == 200) success++;
         } catch (_) {}
       }
       return success > 0;
-    } catch (e) { debugPrint('checkNewEpisodes error: $e'); }
+    } catch (e) {
+      debugPrint('checkNewEpisodes error: $e');
+    }
     return false;
   }
 
   /// Check a single podcast for new episodes from its RSS feed
   /// GET /api/podcasts/:id/checknew?limit=N
   /// Returns the list of new episodes found, or null on failure.
-  Future<List<dynamic>?> checkNewPodcastEpisodes(String podcastId, {int? limit}) async {
+  Future<List<dynamic>?> checkNewPodcastEpisodes(
+    String podcastId, {
+    int? limit,
+  }) async {
     try {
       final limitParam = limit != null ? '?limit=$limit' : '';
       final r = await _authGet(
@@ -6615,7 +7463,9 @@ class ApiService {
         final data = jsonDecode(r.body);
         return (data['episodes'] as List<dynamic>?) ?? [];
       }
-    } catch (e) { debugPrint('checkNewPodcastEpisodes error: $e'); }
+    } catch (e) {
+      debugPrint('checkNewPodcastEpisodes error: $e');
+    }
     return null;
   }
 
@@ -6646,7 +7496,9 @@ class ApiService {
       if (r.statusCode == 200) {
         return jsonDecode(r.body) as Map<String, dynamic>;
       }
-    } catch (e) { debugPrint('matchLibraryItem error: $e'); }
+    } catch (e) {
+      debugPrint('matchLibraryItem error: $e');
+    }
     return null;
   }
 
@@ -6654,7 +7506,9 @@ class ApiService {
   /// [chapters] is the full ordered list of {id, start, end, title}. Pass an
   /// empty list to clear all chapters. Returns true on a 200 response.
   Future<bool> updateChapters(
-      String itemId, List<Map<String, dynamic>> chapters) async {
+    String itemId,
+    List<Map<String, dynamic>> chapters,
+  ) async {
     try {
       final r = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/items/$itemId/chapters'),
@@ -6665,7 +7519,9 @@ class ApiService {
         debugPrint('[API] updateChapters failed: ${r.statusCode}');
         return false;
       }
-      debugPrint('[API] updateChapters $itemId: ${chapters.length} chapters saved');
+      debugPrint(
+        '[API] updateChapters $itemId: ${chapters.length} chapters saved',
+      );
       await applyLocalChapters(itemId, chapters);
       return true;
     } catch (e) {
@@ -6680,10 +7536,15 @@ class ApiService {
   /// durations, or {error, stringKey} when the lookup fails), else null.
   /// [itemId] lets BookOrbit look the chapters up itself; Audiobookshelf
   /// ignores it.
-  Future<Map<String, dynamic>?> searchChapters(String asin, String region, {String? itemId}) async {
+  Future<Map<String, dynamic>?> searchChapters(
+    String asin,
+    String region, {
+    String? itemId,
+  }) async {
     try {
-      final uri = Uri.parse('$_cleanBaseUrl/api/search/chapters')
-          .replace(queryParameters: {'asin': asin, 'region': region, 'id': ?itemId});
+      final uri = Uri.parse('$_cleanBaseUrl/api/search/chapters').replace(
+        queryParameters: {'asin': asin, 'region': region, 'id': ?itemId},
+      );
       final r = await _authGet(uri, timeout: const Duration(seconds: 20));
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
@@ -6701,8 +7562,9 @@ class ApiService {
   /// files. POST /api/tools/item/:id/embed-metadata?backup=0|1  (admin)
   Future<bool> embedMetadata(String itemId, {bool backup = true}) async {
     try {
-      final uri = Uri.parse('$_cleanBaseUrl/api/tools/item/$itemId/embed-metadata')
-          .replace(queryParameters: {'backup': backup ? '1' : '0'});
+      final uri = Uri.parse(
+        '$_cleanBaseUrl/api/tools/item/$itemId/embed-metadata',
+      ).replace(queryParameters: {'backup': backup ? '1' : '0'});
       final r = await _authPost(uri);
       return r.statusCode == 200;
     } catch (e) {
@@ -6721,11 +7583,13 @@ class ApiService {
   }) async {
     try {
       final uri = Uri.parse('$_cleanBaseUrl/api/tools/item/$itemId/encode-m4b')
-          .replace(queryParameters: {
-        'codec': codec,
-        'bitrate': bitrate,
-        'channels': '$channels',
-      });
+          .replace(
+            queryParameters: {
+              'codec': codec,
+              'bitrate': bitrate,
+              'channels': '$channels',
+            },
+          );
       final r = await _authPost(uri);
       return r.statusCode == 200;
     } catch (e) {
@@ -6736,14 +7600,19 @@ class ApiService {
 
   /// Update podcast media settings (auto-download, etc.)
   /// PATCH /api/items/:id/media  body: mediaUpdates at the media level
-  Future<bool> updatePodcastMedia(String itemId, Map<String, dynamic> mediaUpdates) async {
+  Future<bool> updatePodcastMedia(
+    String itemId,
+    Map<String, dynamic> mediaUpdates,
+  ) async {
     try {
       final r = await _authPatch(
         Uri.parse('$_cleanBaseUrl/api/items/$itemId/media'),
         body: jsonEncode(mediaUpdates),
       );
       return r.statusCode == 200;
-    } catch (e) { debugPrint('updatePodcastMedia error: $e'); }
+    } catch (e) {
+      debugPrint('updatePodcastMedia error: $e');
+    }
     return false;
   }
 
@@ -6753,13 +7622,21 @@ class ApiService {
   /// should surface 403 with a "needs delete permission" message.
   /// [hard] true also deletes the episode's audio file from the server's disk;
   /// false leaves the file and only drops the episode from the database.
-  Future<int> deletePodcastEpisode(String podcastId, String episodeId, {bool hard = false}) async {
+  Future<int> deletePodcastEpisode(
+    String podcastId,
+    String episodeId, {
+    bool hard = false,
+  }) async {
     try {
       final r = await _authDelete(
-        Uri.parse('$_cleanBaseUrl/api/podcasts/$podcastId/episode/$episodeId?hard=${hard ? 1 : 0}'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/podcasts/$podcastId/episode/$episodeId?hard=${hard ? 1 : 0}',
+        ),
       );
       return r.statusCode;
-    } catch (e) { debugPrint('deletePodcastEpisode error: $e'); }
+    } catch (e) {
+      debugPrint('deletePodcastEpisode error: $e');
+    }
     return 0;
   }
 
@@ -6775,10 +7652,13 @@ class ApiService {
     if (isBookOrbit || episodeIds.isEmpty) return (status: 0, removed: 0);
     try {
       final r = await _authPost(
-        Uri.parse('$_cleanBaseUrl/api/podcasts/episodes/batch/delete?hard=${hard ? 1 : 0}'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/podcasts/episodes/batch/delete?hard=${hard ? 1 : 0}',
+        ),
         body: jsonEncode({
           'episodes': [
-            for (final id in episodeIds.toSet()) {'libraryItemId': podcastId, 'episodeId': id},
+            for (final id in episodeIds.toSet())
+              {'libraryItemId': podcastId, 'episodeId': id},
           ],
         }),
         timeout: const Duration(seconds: 60),
@@ -6787,7 +7667,9 @@ class ApiService {
       final data = jsonDecode(r.body);
       final removed = data is Map ? (data['removed'] as num?)?.toInt() ?? 0 : 0;
       return (status: 200, removed: removed);
-    } catch (e) { debugPrint('deletePodcastEpisodes error: $e'); }
+    } catch (e) {
+      debugPrint('deletePodcastEpisodes error: $e');
+    }
     return (status: 0, removed: 0);
   }
 
@@ -6801,7 +7683,9 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/items/$itemId?hard=${hard ? 1 : 0}'),
       );
       return r.statusCode;
-    } catch (e) { debugPrint('deleteLibraryItem error: $e'); }
+    } catch (e) {
+      debugPrint('deleteLibraryItem error: $e');
+    }
     return 0;
   }
 
@@ -6811,10 +7695,14 @@ class ApiService {
   Future<int> deleteLibraryFile(String itemId, String fileId) async {
     try {
       final r = await _authDelete(
-        Uri.parse('$_cleanBaseUrl/api/items/$itemId/file/${Uri.encodeComponent(fileId)}'),
+        Uri.parse(
+          '$_cleanBaseUrl/api/items/$itemId/file/${Uri.encodeComponent(fileId)}',
+        ),
       );
       return r.statusCode;
-    } catch (e) { debugPrint('deleteLibraryFile error: $e'); }
+    } catch (e) {
+      debugPrint('deleteLibraryFile error: $e');
+    }
     return 0;
   }
 
@@ -6911,7 +7799,9 @@ class ApiService {
           timeout: const Duration(seconds: 30),
         );
         if (resp.statusCode != 200) {
-          debugPrint('[API] $path failed: HTTP ${resp.statusCode} (page $page)');
+          debugPrint(
+            '[API] $path failed: HTTP ${resp.statusCode} (page $page)',
+          );
           return null;
         }
         final data = jsonDecode(resp.body);
@@ -6934,7 +7824,8 @@ class ApiService {
     try {
       final resp = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/playlists/$playlistId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -6956,7 +7847,8 @@ class ApiService {
           'name': name,
           'items': items,
         }),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -6977,7 +7869,8 @@ class ApiService {
       final resp = await _authPatch(
         Uri.parse('$_cleanBaseUrl/api/playlists/$playlistId'),
         body: jsonEncode(body),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -6990,7 +7883,8 @@ class ApiService {
     try {
       final resp = await _authDelete(
         Uri.parse('$_cleanBaseUrl/api/playlists/$playlistId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       return resp.statusCode == 200;
     } catch (_) {}
     return false;
@@ -7008,7 +7902,8 @@ class ApiService {
       final resp = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/playlists/$playlistId/item'),
         body: jsonEncode(body),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -7027,7 +7922,8 @@ class ApiService {
       if (episodeId != null) path += '/$episodeId';
       final resp = await _authDelete(
         Uri.parse(path),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -7048,7 +7944,8 @@ class ApiService {
     try {
       final resp = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/collections/$collectionId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -7073,7 +7970,8 @@ class ApiService {
       final resp = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/collections'),
         body: jsonEncode(body),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -7096,7 +7994,8 @@ class ApiService {
       final resp = await _authPatch(
         Uri.parse('$_cleanBaseUrl/api/collections/$collectionId'),
         body: jsonEncode(body),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -7111,7 +8010,8 @@ class ApiService {
     try {
       final resp = await _authDelete(
         Uri.parse('$_cleanBaseUrl/api/collections/$collectionId'),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       return resp.statusCode;
     } catch (_) {}
     return 0;
@@ -7126,7 +8026,8 @@ class ApiService {
       final resp = await _authPost(
         Uri.parse('$_cleanBaseUrl/api/collections/$collectionId/book'),
         body: jsonEncode({'id': libraryItemId}),
-        timeout: const Duration(seconds: 10));
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }
@@ -7141,8 +8042,11 @@ class ApiService {
   ) async {
     try {
       final resp = await _authDelete(
-        Uri.parse('$_cleanBaseUrl/api/collections/$collectionId/book/$libraryItemId'),
-        timeout: const Duration(seconds: 10));
+        Uri.parse(
+          '$_cleanBaseUrl/api/collections/$collectionId/book/$libraryItemId',
+        ),
+        timeout: const Duration(seconds: 10),
+      );
       if (resp.statusCode == 200) {
         return jsonDecode(resp.body) as Map<String, dynamic>;
       }

@@ -487,6 +487,14 @@ class LibraryScreenState extends State<LibraryScreen>
     _revealDriver.resetToShown();
   }
 
+  /// The "Exit search on open" setting: after a book opens from the search
+  /// results, leave the search behind so coming back shows the library grid.
+  Future<void> _exitSearchAfterOpen() async {
+    if (!await PlayerSettings.getSearchExitOnOpen()) return;
+    if (!mounted) return;
+    clearSearch();
+  }
+
   /// Give focus to the search bar (used by the app-icon "Search" shortcut).
   void focusSearch() {
     if (!mounted) return;
@@ -732,15 +740,6 @@ class LibraryScreenState extends State<LibraryScreen>
   bool _glassPillHidden = false;
   bool _glassPillFailed = false;
 
-  void _onGlassNavChanged() {
-    if (!mounted) return;
-    if (!NativeTabBar.active.value) {
-      _glassPillFailed = false;
-      _dropGlassPill();
-    }
-    setState(() {});
-  }
-
   void _dropGlassPill() {
     if (_glassPillSignature == null) return;
     _glassPillSignature = null;
@@ -750,16 +749,6 @@ class LibraryScreenState extends State<LibraryScreen>
 
   /// True when the native pill row replaces the Flutter one.
   bool get _glassPillInUse => NativeTabBar.active.value && !NativeTabBar.sideways && !_glassPillFailed;
-
-  void _onGlassPillTapped(int index, bool reselect) {
-    if (!mounted) return;
-    if (reselect) {
-      final theme = Theme.of(context);
-      _showSortFilterSheet(context, theme.colorScheme, theme.textTheme);
-    } else {
-      _tabController?.animateTo(index);
-    }
-  }
 
   Future<void> _syncGlassPill() async {
     if (!mounted || !_glassPillInUse) return;
@@ -1516,9 +1505,9 @@ class LibraryScreenState extends State<LibraryScreen>
             final id = r['id'] as String?;
             final ts = r['updatedAt'] as num?;
             if (id != null && ts != null) {
-              lib.registerUpdatedAt(id, ts.toInt(), item: r);
+              lib.registerUpdatedAt(id, ts.toInt(), item: r, notify: false);
             }
-            lib.registerHasCoverFromItem(id, r);
+            lib.registerHasCoverFromItem(id, r, notify: false);
             if (filterDownloaded && !DownloadService().isDownloaded(id ?? ''))
               continue;
             if (filterSubscribed && !lib.isPodcastSubscribed(id ?? ''))
@@ -1577,8 +1566,8 @@ class LibraryScreenState extends State<LibraryScreen>
             final id = r['id'] as String?;
             final ts = r['updatedAt'] as num?;
             if (id != null && ts != null)
-              lib.registerUpdatedAt(id, ts.toInt(), item: r);
-            lib.registerHasCoverFromItem(id, r);
+              lib.registerUpdatedAt(id, ts.toInt(), item: r, notify: false);
+            lib.registerHasCoverFromItem(id, r, notify: false);
             if (_hideEbookOnly && PlayerSettings.isEbookOnly(r)) continue;
             freshItems.add(r);
           }
@@ -2123,9 +2112,9 @@ class LibraryScreenState extends State<LibraryScreen>
       final id = r['id'] as String?;
       final ts = r['updatedAt'] as num?;
       if (id != null && ts != null) {
-        lib.registerUpdatedAt(id, ts.toInt(), item: r);
+        lib.registerUpdatedAt(id, ts.toInt(), item: r, notify: false);
       }
-      lib.registerHasCoverFromItem(id, r);
+      lib.registerHasCoverFromItem(id, r, notify: false);
     }
     setState(() {
       // Dedupe by id while restoring — earlier buggy sessions persisted grids
@@ -2368,9 +2357,9 @@ class LibraryScreenState extends State<LibraryScreen>
             final id = r['id'] as String?;
             final ts = r['updatedAt'] as num?;
             if (id != null && ts != null) {
-              lib.registerUpdatedAt(id, ts.toInt(), item: r);
+              lib.registerUpdatedAt(id, ts.toInt(), item: r, notify: false);
             }
-            lib.registerHasCoverFromItem(id, r);
+            lib.registerHasCoverFromItem(id, r, notify: false);
             if (filterDownloaded && !DownloadService().isDownloaded(id ?? ''))
               continue;
             if (filterSubscribed && !lib.isPodcastSubscribed(id ?? ''))
@@ -2434,8 +2423,8 @@ class LibraryScreenState extends State<LibraryScreen>
               final id = r['id'] as String?;
               final ts = r['updatedAt'] as num?;
               if (id != null && ts != null)
-                lib.registerUpdatedAt(id, ts.toInt(), item: r);
-lib.registerHasCoverFromItem(id, r);
+                lib.registerUpdatedAt(id, ts.toInt(), item: r, notify: false);
+lib.registerHasCoverFromItem(id, r, notify: false);
               if (_hideEbookOnly && PlayerSettings.isEbookOnly(r)) continue;
               // A retried/aligned offset (pageIndex = loadedCount ~/ limit
               // floors when loadedCount isn't a multiple of limit) can hand
@@ -4054,7 +4043,6 @@ lib.registerHasCoverFromItem(id, r);
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
     final desktopWorkspace = isDesktopWorkspace(context);
-    final glassNav = NativeTabBar.overPage;
     final glassPill = _glassPillInUse;
     if (glassPill) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncGlassPill());
@@ -4415,8 +4403,8 @@ lib.registerHasCoverFromItem(id, r);
             (_tabController == null ? _podcastView == 0 : _currentTab == 0));
     final libraryName =
         lib.selectedLibrary?['name'] as String? ?? l.libraryFallback;
-    final topInset = MediaQuery.of(context).padding.top;
-    final screenH = MediaQuery.of(context).size.height;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final screenH = MediaQuery.sizeOf(context).height;
     // Over a window material the page is clear, so the header that stays
     // put blurs what scrolls under it in place of covering it.
     final clearPage = DesktopWorkspaceScope.pageColorOf(context) != null;
@@ -4543,8 +4531,9 @@ lib.registerHasCoverFromItem(id, r);
         ),
     ];
     return SliverAppBar(
-      floating: true,
-      snap: true,
+      floating: !desktop,
+      snap: !desktop,
+      pinned: desktop,
       // primary: false disables Material's automatic status
       // bar padding so the header doesn't get inset twice
       // (we already wrap the whole NestedScrollView in
@@ -4554,14 +4543,16 @@ lib.registerHasCoverFromItem(id, r);
           ? (_isInSearchMode
                 ? 72
                 : (_filter != LibraryFilter.none || _seriesFilter != SeriesFilter.none)
-                ? 112
-                : 100)
+                ? 116
+                : 104)
           : _isInSearchMode
+          ? 112
+          : desktop
           ? 176
           : ((_filter != LibraryFilter.none ||
                     _seriesFilter != SeriesFilter.none)
-                ? 212
-                : 200),
+                ? 164
+                : 152),
       backgroundColor: frostedHeader ? Colors.transparent : scaffoldBg,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -4762,40 +4753,51 @@ lib.registerHasCoverFromItem(id, r);
 
   Widget _podcastViewPillRow(ColorScheme cs, List<String> labels) {
     final desktop = isDesktopWorkspace(context);
-    return Builder(builder: (context) {
-      return Row(
-            mainAxisSize: MainAxisSize.min,
-            children: List.generate(labels.length, (i) {
-              final active = _podcastView == i;
-              return GestureDetector(
-                // The whole tab's visible area must be tappable, including padding.
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (!active) {
-                    setState(() => _podcastView = i);
-                    PlayerSettings.setPodcastView(i);
-                  } else if (i == 0 && !desktop) {
-                    // Re-tap on the active Shows pill opens the sort sheet,
-                    // same as the book libraries' pills.
-                    _showSortFilterSheet(
-                      context,
-                      cs,
-                      Theme.of(context).textTheme,
-                    );
-                  }
-                },
-                child: ExpressivePop(active: active, child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeInOut,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: active ? 14 : 12,
+    return Stack(
+      key: _podcastPillBarKey,
+      children: [
+        if (_podcastPillWidth > 0)
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            left: _podcastPillLeft,
+            top: 0,
+            bottom: 0,
+            child: Container(
+              width: _podcastPillWidth,
+              decoration: BoxDecoration(
+                color: cs.primary.withValues(alpha: Tints.soft),
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(labels.length, (i) {
+            final active = _podcastView == i;
+            return GestureDetector(
+              // The whole tab's visible area must be tappable, including padding.
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (!active) {
+                  _switchPodcastView(i);
+                } else if (i == 0 && !desktop) {
+                  // Re-tap on the active Shows pill opens the sort sheet,
+                  // same as the book libraries' pills.
+                  _showSortFilterSheet(
+                    context,
+                    cs,
+                    Theme.of(context).textTheme,
+                  );
+                }
+              },
+              child: ExpressivePop(
+                active: active,
+                child: Container(
+                  key: _podcastTabKeys[i],
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
                     vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? cs.primary.withValues(alpha: Tints.soft)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -4814,90 +4816,145 @@ lib.registerHasCoverFromItem(id, r);
                       ),
                       if (active && i == 0 && !desktop) ...[
                         const SizedBox(width: 4),
-                        Icon(Icons.sort_rounded, size: 14, color: cs.primary),
+                        // 只淡入/缩放图标，不动布局宽度：胶囊是按最终布局测量的，
+                        // 宽度动画会让它先量到中间值。
+                        TweenAnimationBuilder<double>(
+                          tween: Tween<double>(begin: 0, end: 1),
+                          duration:
+                              PlayerSettings.einkMode ||
+                                  snappyTransitionsNotifier.value
+                              ? Duration.zero
+                              : const Duration(milliseconds: 160),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, t, child) => Opacity(
+                            opacity: t,
+                            child: Transform.scale(
+                              scale: 0.85 + 0.15 * t,
+                              child: child,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.sort_rounded,
+                            size: 14,
+                            color: cs.primary,
+                          ),
+                        ),
                       ],
                     ],
                   ),
-                )),
-              );
-            }),
-          );
-    });
+                ),
+              ),
+            );
+          }),
+        ),
+      ],
+    );
   }
 
   Widget _tabPillRow(ColorScheme cs, List<String> labels) {
     final desktop = isDesktopWorkspace(context);
+    final pill = NativeTabBar.floatingPill;
+    final barTheme = Theme.of(context).navigationBarTheme;
     return FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: List.generate(labels.length, (i) {
-                    final active = _currentTab == i;
-                    final pill = NativeTabBar.floatingPill;
-                    final barTheme = Theme.of(context).navigationBarTheme;
-                    return GestureDetector(
-                      // The whole tab's visible area must be tappable, including padding.
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        if (active) {
-                          if (desktop) return;
-                          _showSortFilterSheet(
-                            context,
-                            cs,
-                            Theme.of(context).textTheme,
-                          );
-                        } else {
-                          _tabController?.animateTo(i);
-                        }
-                      },
-                      child: ExpressivePop(active: active, child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeInOut,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: active ? (pill ? 16 : 14) : 12,
-                          vertical: pill ? 9 : 8,
+      fit: BoxFit.scaleDown,
+      child: Stack(
+        key: _pillBarKey,
+        children: [
+          if (_pillWidth > 0)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              left: _pillLeft,
+              top: 0,
+              bottom: 0,
+              child: Container(
+                width: _pillWidth,
+                decoration: BoxDecoration(
+                  // The same highlight the tab bar gives its selected tab.
+                  color: pill
+                      ? (barTheme.indicatorColor ?? cs.secondaryContainer)
+                      : cs.primary.withValues(alpha: Tints.soft),
+                  borderRadius: BorderRadius.circular(pill ? 100 : 20),
+                ),
+              ),
+            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: List.generate(labels.length, (i) {
+              final active = _currentTab == i;
+              return GestureDetector(
+                // The whole tab's visible area must be tappable, including padding.
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (active) {
+                    if (desktop) return;
+                    _showSortFilterSheet(
+                      context,
+                      cs,
+                      Theme.of(context).textTheme,
+                    );
+                  } else {
+                    _tabController?.animateTo(i);
+                  }
+                },
+                child: ExpressivePop(
+                  active: active,
+                  child: Container(
+                    key: _tabKeys[i],
+                    padding: EdgeInsets.symmetric(
+                      horizontal: pill ? 16 : 14,
+                      vertical: pill ? 9 : 8,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          labels[i],
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: active ? cs.primary : cs.onSurfaceVariant,
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: !active
-                              ? Colors.transparent
-                              // The same highlight the tab pill gives its
-                              // selected tab.
-                              : (pill
-                                  ? (barTheme.indicatorColor ?? cs.secondaryContainer)
-                                  : cs.primary.withValues(alpha: Tints.soft)),
-                          borderRadius: BorderRadius.circular(pill ? 100 : 20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              labels[i],
-                              maxLines: 1,
-                              softWrap: false,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: active
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: active
-                                    ? cs.primary
-                                    : cs.onSurfaceVariant,
+                        if (active && !desktop) ...[
+                          const SizedBox(width: 4),
+                          // 只淡入/缩放图标，不动布局宽度：胶囊是按最终布局测量的，
+                          // 宽度动画会让它先量到中间值。
+                          TweenAnimationBuilder<double>(
+                            tween: Tween<double>(begin: 0, end: 1),
+                            duration:
+                                PlayerSettings.einkMode ||
+                                    snappyTransitionsNotifier.value
+                                ? Duration.zero
+                                : const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, t, child) => Opacity(
+                              opacity: t,
+                              child: Transform.scale(
+                                scale: 0.85 + 0.15 * t,
+                                child: child,
                               ),
                             ),
-                            if (active && !desktop) ...[
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.sort_rounded,
-                                size: 14,
-                                color: cs.primary,
-                              ),
-                            ],
-                          ],
-                        ),
-                      )),
-                    );
-                  }),
+                            child: Icon(
+                              Icons.sort_rounded,
+                              size: 14,
+                              color: cs.primary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
+              );
+            }),
+          ),
+        ],
+      ),
     );
   }
 
@@ -4916,6 +4973,72 @@ lib.registerHasCoverFromItem(id, r);
     );
   }
 
+  /// Inline tab row for the landscape / desktop header: the upstream look
+  /// (each label marks itself), without the floating sliding capsule.
+  Widget _tabInlineRow(ColorScheme cs, List<String> labels) {
+    final desktop = isDesktopWorkspace(context);
+    final barTheme = Theme.of(context).navigationBarTheme;
+    final pill = NativeTabBar.floatingPill;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(labels.length, (i) {
+          final active = _currentTab == i;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (active) {
+                if (desktop) return;
+                _showSortFilterSheet(context, cs, Theme.of(context).textTheme);
+              } else {
+                _tabController?.animateTo(i);
+              }
+            },
+            child: ExpressivePop(
+              active: active,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeInOut,
+                padding: EdgeInsets.symmetric(
+                  horizontal: active ? (pill ? 16 : 14) : 12,
+                  vertical: pill ? 9 : 8,
+                ),
+                decoration: BoxDecoration(
+                  color: !active
+                      ? Colors.transparent
+                      : (pill
+                          ? (barTheme.indicatorColor ?? cs.secondaryContainer)
+                          : cs.primary.withValues(alpha: Tints.soft)),
+                  borderRadius: BorderRadius.circular(pill ? 100 : 20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      labels[i],
+                      maxLines: 1,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        color: active ? cs.primary : cs.onSurfaceVariant,
+                      ),
+                    ),
+                    if (active && !desktop) ...[
+                      const SizedBox(width: 4),
+                      Icon(Icons.sort_rounded, size: 14, color: cs.primary),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   Widget _buildFloatingTabBar(ColorScheme cs, {bool floating = true}) {
     // tab 栏每次构建后都补测一次胶囊：首次挂载、恢复上次的 tab、从播客库
     // 切回书籍库等场景下，_pillLeft/_pillWidth 还是旧值或 0。_measurePill
@@ -4929,6 +5052,19 @@ lib.registerHasCoverFromItem(id, r);
       l.libraryTabNarrators,
       l.libraryTabLists,
     ];
+    // Inline in the landscape/desktop header: no outer centre/padding or
+    // blur, so the layout allocates only the room the pills really use.
+    if (!floating) {
+      return Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+        ),
+        child: _tabInlineRow(cs, labels),
+      );
+    }
     return Center(
       child: Padding(
         // Inset from the screen edges; the FittedBox below scales the whole
@@ -5244,7 +5380,7 @@ lib.registerHasCoverFromItem(id, r);
   Widget _buildInfoRow(ColorScheme cs, TextTheme tt, AppLocalizations l) {
     final countText = _countLabel(l);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: Row(
         children: [
           if (_currentTab == 0 && _filter != LibraryFilter.none) ...[
@@ -6007,6 +6143,7 @@ lib.registerHasCoverFromItem(id, r);
                 item: item,
                 serverUrl: auth.serverUrl,
                 token: auth.token,
+                onOpen: () => unawaited(_exitSearchAfterOpen()),
               );
             }),
           ];
@@ -6288,12 +6425,18 @@ class _FrostedHeaderTint extends StatelessWidget {
   final Color color;
   final bool comesInOnScroll;
 
-  Widget _frost(double strength) => ClipRect(
-    child: BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-      child: ColoredBox(color: color.withValues(alpha: color.a * strength)),
-    ),
-  );
+  Widget _frost(double strength) {
+    // At the top of the list the tint is fully transparent, but BackdropFilter
+    // still reads and blurs the backdrop every frame (including the first
+    // frame after unlock). Skip the whole layer when it would draw nothing.
+    if (strength <= 0.01) return const SizedBox.shrink();
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: ColoredBox(color: color.withValues(alpha: color.a * strength)),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

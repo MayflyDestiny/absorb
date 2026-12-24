@@ -287,7 +287,7 @@ class _SortFilterSheetState extends State<SortFilterSheet> with SingleTickerProv
             ),
           // As tall as its rows want, less when the screen or window is short.
           Flexible(child: SizedBox(height: _calcHeight(l), child: views)),
-          SizedBox(height: (menu ? 0 : MediaQuery.of(context).viewPadding.bottom) + 8),
+          SizedBox(height: (menu ? 0 : MediaQuery.viewPaddingOf(context).bottom) + 8),
         ],
       ),
     );

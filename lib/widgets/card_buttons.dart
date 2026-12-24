@@ -73,18 +73,30 @@ double _inkAlpha(double normal, double eink) =>
 /// tint at the given strength; Solid lays it over an opaque surface. On a
 /// card drawn in the cover's tones the button takes that tone instead, with
 /// the tint laid over it when the button is lit.
-/// What the bar of card buttons is filled with: a deep tone of the card's
-/// color, the one the chapter pill has on the Tonal card.
+/// What the bar of card buttons is filled with, following the Button
+/// background setting the same way round and pill buttons do: Clear leaves
+/// it transparent, Subtle takes the same fill the round buttons' unlit
+/// state uses (the card's cover tone when it has one, a faint ink veil
+/// otherwise), and Solid lays an opaque surface over a tone of the accent.
 Color cardBarFill(BuildContext context, Color accent) {
   final cs = Theme.of(context).colorScheme;
+  final fill = PlayerSettings.cardButtonFill;
+  if (fill == 'clear') return Colors.transparent;
   if (PlayerSettings.einkMode) return cs.surfaceContainerHighest;
-  if (CardTones.tonalOf(context)) return cs.primaryContainer;
+  if (fill == 'subtle') {
+    return CardTones.fillOf(context) ??
+        cs.onSurface.withValues(alpha: _inkAlpha(0.06, 0.03));
+  }
+  if (CardTones.tonalOf(context)) {
+    return cs.primaryContainer;
+  }
   final dark = cs.brightness == Brightness.dark;
   final hsl = HSLColor.fromColor(accent);
-  return hsl
+  final tone = hsl
       .withSaturation(hsl.saturation.clamp(0.0, dark ? 0.55 : 0.6))
       .withLightness(dark ? 0.13 : 0.84)
       .toColor();
+  return Color.alphaBlend(tone.withValues(alpha: 0.2), cs.surfaceContainerHighest);
 }
 
 Color _buttonFill(BuildContext context, ColorScheme cs, Color tint, double normal, double eink,
@@ -1094,7 +1106,7 @@ class _CardSpeedSheetState extends State<CardSpeedSheet> {
   @override Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
-    final navBarPad = MediaQuery.of(context).viewPadding.bottom;
+    final navBarPad = MediaQuery.viewPaddingOf(context).bottom;
     return Container(
       padding: EdgeInsets.fromLTRB(24, 16, 24, 24 + navBarPad),
       decoration: BoxDecoration(color: Theme.of(context).bottomSheetTheme.backgroundColor, borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -1817,7 +1829,7 @@ class _MoreMenuSheetState extends State<MoreMenuSheet> {
   Widget _buildEditMode(ColorScheme cs, TextTheme tt) {
     final l = AppLocalizations.of(context)!;
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.75),
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.75),
       decoration: BoxDecoration(
         color: Theme.of(context).bottomSheetTheme.backgroundColor,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -2682,9 +2694,10 @@ class CardActionDelegate {
     ];
   }
 
-  /// The chosen buttons as icons in one bar, the way a toolbar is: a deep
-  /// tone of the card's color, with only a button that is on lit up. A long
-  /// press says what a button is. More is always the last one in it.
+  /// The chosen buttons as icons in one bar, the way a toolbar is. The bar
+  /// itself takes the fill the Button background setting asks for (see
+  /// [cardBarFill]), with only a button that is on lit up. A long press says
+  /// what a button is. More is always the last one in it.
   Widget buildBarActions(Color accent, TextTheme tt) {
     final l = AppLocalizations.of(context)!;
     final ids = _barIds;
@@ -3735,7 +3748,7 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
         else
           const Spacer(),
         Text(
-          'Show more',
+          l.showMore,
           style: widget.tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
         ),
         const SizedBox(width: 8),
@@ -3813,13 +3826,14 @@ class _PlaybackHistorySheetBodyState extends State<_PlaybackHistoryBody>
               : (leftPlaying[from] == true ? TimelineLink.solid : TimelineLink.dotted);
           final positionLabel = fmtTime(event.positionSeconds / _displaySpeed);
           final minor = kAdvancedHistoryEvents.contains(event.type);
+          final eventLabel = event.localizedLabel(l);
           days.last.$2.add(TimelineEntry(
             time: timeOfDay(event.timestamp, l),
             accent: _accent,
             mark: minor ? null : Icon(_timelineIcon(event.type)),
             filled: event.type == PlaybackEventType.play,
             minor: minor,
-            title: minor ? '${event.label} · $positionLabel' : event.label,
+            title: minor ? '$eventLabel · $positionLabel' : eventLabel,
             pillLead: minor ? null : _chapterTitleAt(chapters, event.positionSeconds),
             pill: minor ? null : positionLabel,
             above: link(newer),

@@ -1724,7 +1724,7 @@ class _RemovedBooksSheetState extends State<_RemovedBooksSheet> {
                 ])
               : ListView.builder(
                   controller: widget.scrollController,
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
                   itemCount: entries.length,
                   itemBuilder: (context, index) {
                     final entry = entries[index];
@@ -2138,7 +2138,7 @@ class _SkippedSeriesSheetState extends State<_SkippedSeriesSheet> {
                 ])
               : ListView.builder(
                   controller: widget.scrollController,
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.of(context).viewPadding.bottom),
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.viewPaddingOf(context).bottom),
                   itemCount: skipped.length,
                   itemBuilder: (context, index) => _buildRow(cs, tt, l, skipped[index], mismatch),
                 ),

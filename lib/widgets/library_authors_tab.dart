@@ -124,15 +124,17 @@ class LibraryAuthorsTab extends StatelessWidget {
                   }
                   final author = authors[index];
                   final authorId = author['id'] as String? ?? '';
-                  return GridAuthorTile(
-                    row: listView,
-                    author: author,
-                    selectionMode: selectionMode,
-                    isSelected: selectedAuthorIds.contains(authorId),
-                    isMatching: matchingAuthorId == authorId,
-                    onSelectionToggle: onSelectionToggle == null
-                        ? null
-                        : () => onSelectionToggle!(author, index),
+                  return RepaintBoundary(
+                    child: GridAuthorTile(
+                      row: listView,
+                      author: author,
+                      selectionMode: selectionMode,
+                      isSelected: selectedAuthorIds.contains(authorId),
+                      isMatching: matchingAuthorId == authorId,
+                      onSelectionToggle: onSelectionToggle == null
+                          ? null
+                          : () => onSelectionToggle!(author, index),
+                    ),
                   );
                 }
 

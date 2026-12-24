@@ -573,7 +573,7 @@ class _EpisodeDetailSheetState extends State<EpisodeDetailSheet> {
     final list = ListView(
       controller: widget.scrollController,
       padding: EdgeInsets.fromLTRB(side + (beside == null ? clear.left : 0), 8, side + clear.right,
-          32 + MediaQuery.of(context).viewPadding.bottom),
+          32 + MediaQuery.viewPaddingOf(context).bottom),
       children: children,
     );
     return Container(

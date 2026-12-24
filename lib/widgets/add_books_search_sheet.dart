@@ -268,7 +268,7 @@ class _AddBooksSearchSheetState extends State<AddBooksSearchSheet> {
     return ListView.builder(
       controller: _scrollController,
       padding: EdgeInsets.fromLTRB(
-          12, 0, 12, 24 + MediaQuery.of(context).viewInsets.bottom),
+          12, 0, 12, 24 + MediaQuery.viewInsetsOf(context).bottom),
       itemCount: _results.length,
       itemBuilder: (context, index) => _resultRow(cs, tt, l, lib, _results[index]),
     );

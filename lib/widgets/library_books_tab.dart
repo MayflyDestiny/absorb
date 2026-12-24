@@ -253,19 +253,30 @@ class LibraryBooksTab extends StatelessWidget {
                   }
                   final item = items[index];
                   if (item.containsKey('collapsedSeries')) {
-                    return GridSeriesTile(item: item, coverAspectRatio: coverAspectRatio, row: listView);
+                    return RepaintBoundary(
+                      child: GridSeriesTile(
+                        item: item,
+                        coverAspectRatio: coverAspectRatio,
+                        row: listView,
+                      ),
+                    );
                   }
                   final itemId = item['id'] as String?;
-                  return GridBookTile(
-                    row: listView,
-                    item: item,
-                    coverAspectRatio: coverAspectRatio,
-                    showSubtitle: showSubtitles,
-                    selectionMode: selectionMode,
-                    selected: itemId != null && selectedItemIds.contains(itemId),
-                    onSelectionToggle: itemId == null || onSelectionToggle == null
-                        ? null
-                        : () => onSelectionToggle!(item, index),
+                  // Each tile gets its own layer so scrolling the grid only
+                  // moves cached tiles instead of re-rasterising every visible
+                  // cover, badge and progress bar on each 120Hz frame.
+                  return RepaintBoundary(
+                    child: GridBookTile(
+                      row: listView,
+                      item: item,
+                      coverAspectRatio: coverAspectRatio,
+                      showSubtitle: showSubtitles,
+                      selectionMode: selectionMode,
+                      selected: itemId != null && selectedItemIds.contains(itemId),
+                      onSelectionToggle: itemId == null || onSelectionToggle == null
+                          ? null
+                          : () => onSelectionToggle!(item, index),
+                    ),
                   );
                 }
 

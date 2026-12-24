@@ -175,7 +175,7 @@ class _PodcastEditScreenState extends State<PodcastEditScreen> {
       ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(20, 12, 20,
-            32 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).viewPadding.bottom),
+            32 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           // Cover
           Center(

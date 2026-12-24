@@ -2785,7 +2785,7 @@ class _TrackManagementSheetState extends State<_TrackManagementSheet> {
             if (_hasEbook)
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.55,
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.55,
                 ),
                 child: ListView.builder(
                   shrinkWrap: true,
@@ -2930,7 +2930,7 @@ class _TrackManagementSheetState extends State<_TrackManagementSheet> {
               ),
             ConstrainedBox(
               constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(context).size.height * 0.55,
+                maxHeight: MediaQuery.sizeOf(context).height * 0.55,
               ),
               child: ListView.builder(
                 shrinkWrap: true,

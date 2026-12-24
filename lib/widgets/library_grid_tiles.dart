@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'tints.dart';
 import 'package:flutter/material.dart';
@@ -145,6 +146,24 @@ class _GridBookTileState extends State<GridBookTile> {
       // still trigger the onTap. Without this, taps in that blank strip
       // miss the Column's hit test and nothing happens.
       behavior: HitTestBehavior.opaque,
+      onTapDown: (_) {
+        if (widget.selectionMode || itemId.isEmpty) return;
+        final updatedAt = lib.itemUpdatedAt(itemId);
+        final widths = MediaQuery.sizeOf(context).width < 700 ? const [400] : const [800, 400];
+        for (final width in widths) {
+          final url = lib.getCoverUrl(itemId, width: width);
+          if (url == null || isLocalFilePath(url)) continue;
+          unawaited(precacheImage(
+            CachedNetworkImageProvider(
+              imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet,
+              url,
+              headers: lib.mediaHeaders,
+              cacheKey: stableCoverCacheKey(url, updatedAt: updatedAt),
+            ),
+            context,
+          ));
+        }
+      },
       onTap: () {
         if (widget.selectionMode && widget.onSelectionToggle != null) {
           widget.onSelectionToggle!();

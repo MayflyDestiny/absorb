@@ -271,7 +271,7 @@ class _ReadingLogScreenState extends State<ReadingLogScreen> {
               : RefreshIndicator(
                   onRefresh: _refresh,
                   child: ListView(
-                    padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + MediaQuery.of(context).padding.bottom),
+                    padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + MediaQuery.paddingOf(context).bottom),
                     children: [
                       _vitals(context, l, cs, tt, accent),
                       if (_hasChart) ...[

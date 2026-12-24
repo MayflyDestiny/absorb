@@ -623,7 +623,7 @@ class _ComicReaderViewState extends State<ComicReaderView> with WidgetsBindingOb
   /// Edges turn the page (mirrored when reading right to left), the middle
   /// shows or hides the controls.
   void _onPageTap(TapUpDetails d) {
-    final width = MediaQuery.of(context).size.width;
+    final width = MediaQuery.sizeOf(context).width;
     final x = d.globalPosition.dx;
     if (x < width * 0.3) {
       _turn(_rtl ? 1 : -1);

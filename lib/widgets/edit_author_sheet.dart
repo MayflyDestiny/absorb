@@ -325,7 +325,7 @@ class _EditAuthorContentState extends State<_EditAuthorContent>
     final bookOrbit = context.read<AuthProvider>().isBookOrbit;
     return ListView(
       controller: widget.scrollController,
-      padding: EdgeInsets.fromLTRB(20, 16, 20, 32 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 32 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         Text(l.authorQuickMatchHint, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
         const SizedBox(height: 12),
@@ -493,7 +493,7 @@ class _EditAuthorContentState extends State<_EditAuthorContent>
       const SizedBox(height: 8),
       Expanded(
         child: ListView(
-          padding: EdgeInsets.fromLTRB(20, 0, 20, 32 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).viewPadding.bottom),
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 32 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.viewPaddingOf(context).bottom),
           children: [
             _field(l.authorName, _nameCtrl, tt),
             if (!bookOrbit) _field(l.asinLabel, _asinCtrl, tt),

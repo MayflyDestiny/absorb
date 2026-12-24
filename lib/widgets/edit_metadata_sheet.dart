@@ -956,7 +956,7 @@ class _MetadataEditViewState extends State<MetadataEditView>
 
     return SingleChildScrollView(
       controller: _encodeScroll,
-      padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + MediaQuery.viewPaddingOf(context).bottom),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _encodeLabel(l.codec, tt, cs),
         _encodeToggleRow<String>(
@@ -1036,7 +1036,7 @@ class _MetadataEditViewState extends State<MetadataEditView>
     final multiFile = widget.audioFiles.length > 1;
     return SingleChildScrollView(
       controller: _embedScroll,
-      padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + MediaQuery.viewPaddingOf(context).bottom),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(l.embedIntro,
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant, height: 1.35)),
@@ -1464,7 +1464,7 @@ class _MetadataEditViewState extends State<MetadataEditView>
                   ])
                 : ListView.separated(
                     controller: _matchScroll,
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + MediaQuery.of(context).viewPadding.bottom),
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + MediaQuery.viewPaddingOf(context).bottom),
                     itemCount: _searchResults.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) => _buildResultCard(_searchResults[i], cs, tt, l),
@@ -1626,7 +1626,7 @@ class _MetadataEditViewState extends State<MetadataEditView>
       Expanded(
         child: ListView(
           controller: _detailsScroll,
-          padding: EdgeInsets.fromLTRB(20, 8, 20, 32 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).viewPadding.bottom),
+          padding: EdgeInsets.fromLTRB(20, 8, 20, 32 + MediaQuery.viewInsetsOf(context).bottom + MediaQuery.viewPaddingOf(context).bottom),
           children: [
             _field(l.titleLabel, _titleCtrl, tt),
             _field(l.subtitleLabel, _subtitleCtrl, tt),

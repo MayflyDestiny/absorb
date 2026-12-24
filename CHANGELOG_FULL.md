@@ -3,10 +3,54 @@
 本文件记录 [pounat/absorb](https://github.com/pounat/absorb) Fork 之后由 AI 生成的全部变更，按发布版本倒序排列，仅涉及 Android 平台。
 
 - Fork 基线：`v1.11.2+280`（上游 `284e16c`）
-- 最新版本：`v1.25.7+465`
+- 最新版本：`v1.25.8+466`
 - 摘要版见 [README.md](README.md#更新日志)
 
 > 版本号以 `pubspec.yaml` 为准。少数提交信息里写的版本号与实际 `pubspec.yaml` 不一致（例如 `a709776` 写 1.21.8+380、实际 1.21.8+381；`6b09bfe` 写 1.21.9+385、实际 1.21.10+386），本文件采用 `pubspec.yaml` 的值。
+
+---
+
+## v1.25.8+466 — 原生崩溃防护、解锁卡顿治理与外观/回顾界面优化
+
+2026-12-24
+
+本次主要加固 Android 原生播放/合成稳定性，治理锁屏解锁后的滑动卡顿与重复请求，对齐合并上游 Beta 12 后的设置页与外观细节，并打磨外观预览、周月年选择器等界面。
+
+**原生稳定性**
+
+- Android 新增 `HcppEndFrameGuard`，代理 `PlatformViewsController2.onEndFrame()` 并吞掉 `FlutterView` 分离竞态产生的异常，避免 HCPP 合成在 detach 时触发 JNI 原生崩溃；底部调用函数沿用引擎既有接口，条件不满足时安全跳过
+- just_audio Android `AudioPlayer.onPlayerError` 对 `TYPE_SOURCE` 源错误不再自动跳至下一媒体项，交由 Dart 原地重试，避免整段会话失效时连锁报错
+
+**播放与通知**
+
+- 暂停超时竞态：`pause()` 的异步保存/同步结束后先校验代次、暂停意图与播放状态，仅仍处于暂停时才挂 10 分钟超时；`_pauseStopGeneration` 在 `play()`、显式 `playItem()`、`stop()`、`stopWithoutSaving()`、`dispose()` 中取消旧定时器，超时回调执行前再次校验且只关闭自己捕获的会话，避免恢复播放或切书后误关新会话、清掉正在使用的会话 ID
+- 通知章节进度：多文件书籍的章节边界统一通过 `_chapterBoundsAt()` 使用文件时间线，`_initChapterInfo()` 与通知章节切换检测共用，修复章节起点快退时元数据边界把位置判为上一章末尾、通知进度条拉满并被 seek target pin 数秒的问题；多章共用单文件的书籍在窗口塌缩时自动回退到元数据边界
+
+**性能与卡顿**
+
+- `ApiService` 对 ≥48KB 的响应改用 `compute` 隔离解码（`decodeJsonMap`/`decodeJsonAny`），覆盖书架、个性化、进度、书签、会话等大接口；`getAllProgress` 增加 4 秒 TTL 与并发去重，`getPersonalizedView` 顶层增加 5 秒结果缓存与 in-flight 合并，减少重复拉取与主线程解析
+- 主要界面与性能路径将 `MediaQuery.of` 改为 `sizeOf`/`paddingOf`/`viewPaddingOf`/`viewInsetsOf` 细粒度监听（仍有少量非热点位置保留整份读取）；`LibraryProvider` 同轮通知合并为一次微任务，批量刷新时 `registerUpdatedAt`/`registerHasCover` 传入 `notify: false`；设置页去除对 `LibraryProvider` 的整页 `watch`，设置页前台刷新早退
+- `_deriveCoverScheme` 恢复 `CoverPaletteCache` 磁盘缓存快速路径并在取色 key 中加入 `rev`，网格点按预缓存封面，减少解锁后取色与解码抢主线程
+- 定位解锁后约 200ms 的 UI 主线程阻塞来自 `AuthProvider.adoptCompanionTokens()` 每次前台调用 `SharedPreferences.reload()`：Android 新增 `com.barnabas.absorb/session` 原生通道定向读取会话键，快路径不再重载整张偏好表；失败或损坏状态会清理 `wear_token_pair_pending`，`UserAccountService.loadPersistedTokens()` 与 `persistRefreshedTokens()` 同样改走原生定向读取
+- 恢复 `AbsorbingScreen._loadQueueMode()` 的 changed 守卫，消除隐藏页每帧 `setState` 造成的持续重建；`LibraryProvider.refresh()` 并行加载个性化书架与进度并批量缓存进度，`ProgressSyncService` 全量 `server_positions` 合并移入 isolate、进度缓存改为批量读写；`refreshProgressOnly()` 数据无变化时不再通知全 App
+- 冷启动/解锁流量：桌面未放置统计小组件时跳过 `StatsWidget` 刷新，`getListeningStats` 内存缓存 TTL 由 3s 调整为 15s，下拉刷新/重试强制绕过缓存；库网格 Tile 外层加 `RepaintBoundary` 降低滚动重光栅
+- 后台/低内存主动收缩内存：Android 后台播放中进入后台时以及 Android/iOS 收到系统内存压力回调时，清除 Flutter 图片缓存（默认上限 100MB）与可重载的模糊封面缓存，降低玩游戏等内存压力下后台播放被系统 low-memory kill 的概率；磁盘封面缓存与流式音频磁盘缓存不受影响
+- Stats 页延后到首次可见时才加载统计与会话，避免冷启动预建隐藏 Tab 时额外请求 `listening-stats`（约 96KB）与 `listening-sessions`（约 29KB）
+- 隐藏 Tab 加 `TickerMode` 静音，切 Tab 时立即按原逻辑刷新（不做人为延时，避免过渡结束后刷新反而落到用户首次滑动手势上）；`StatsScreen` 加载完成时若所在 Tab 不可见则只存数据不重建；`StatsWidget` 安装检查位于节流之后避免每次前台多跑平台查询；临时性能探针 `PerfProbe` 已移除，并清理 `RestOnceOpen`/会话读取包装/统计隐藏重建标记等冗余与未使用/重复导入
+
+**界面、设置与本地化**
+
+- 设置页按 fork 布局恢复并并入上游新增项（Animations、Expressive shapes、Background、Haptic feedback、Player card 分组）；设置子页打开即构建全部分组，外观顶部预览随页面立即渲染实时卡片（不再延迟挂载或先显示空白）；详情卡恢复 fork 卡片式与封面渐变兜底，队列分组移至播放页底部
+- 新增“打开后退出搜索”（`searchExitOnOpen`）与“追更方式”（`serialFollowMode` 自动/手动）；补齐 ARB 与多语言生成代码，更新若干中文译文，移除已废弃的 Absorbing Cards 分区
+- 外观预览：恢复卡片滑动/移除演示动画（背面卡片仅在演示期间挂载），预览随 Expressive 风格同步重建；重复点击已选的滑动/移除样式也会重播演示（`cardStyleDemoRequest` 请求通道），切换样式仍走设置变更流程
+- Expressive 风格还原上游行为：开启后卡片控件（快进/章节按钮）重新绘制形状外框，播放/暂停按钮恢复 `ExpressivePlayShape` 形变；「控制按钮的形状」「标题显示在封面下方」「章节按钮放在章节进度条上」及其副标题共 6 条中文译名对齐上游
+- 播放卡片按钮：条形形状的填充跟随「按钮背景」设置（透明/淡色/纯色），淡色与圆形按钮未点亮时的填充一致（封面色调卡片取色调，否则 onSurface 6%）；条形/淡色/纯色的中文译名对齐上游（工具栏→条形、浅淡→淡色、实心→纯色）；书籍卡片背景选项去掉四周浅色细边，选中描边改为贴合色块
+- 年度回顾与统计：周/月/年切换改为共享胶囊滑动选择（与库底部胶囊同款 220ms 滑动动画）；区间下拉改为自绘圆角菜单（OverlayPortal），选中项为胶囊高亮而非矩形，菜单不再超出屏幕右缘，布局固定单行不再换行，长周区间在收合胶囊中等比缩小完整显示；周/月/年段落与下拉胶囊的水波纹按圆角裁剪
+- 年度回顾的收听/读完书籍/收听次数/已听书籍等图块补分类图标颜色（listening/finished/episodes/year，BookOrbit 为 reading/days），与统计页配色语义一致，仍受「彩色图标」开关控制，e-ink/Tonal 自动降级
+- 播放历史条目与「显示更多」恢复中文翻译；移除波兰语/俄语 ARB 中被 `one` 覆盖的冗余 `=1` 复数分支，`flutter gen-l10n` 零警告
+- 更新 README 与 CHANGELOG 的 v1.25.8+466 条目
+
+- 版本号 1.25.8+466
 
 ---
 

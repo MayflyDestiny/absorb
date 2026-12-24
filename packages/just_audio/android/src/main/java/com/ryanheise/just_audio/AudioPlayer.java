@@ -524,12 +524,14 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
 
     @Override
     public void onPlayerError(PlaybackException error) {
+        boolean isSourceError = false;
         if (error instanceof ExoPlaybackException) {
             final ExoPlaybackException exoError = (ExoPlaybackException)error;
             String forwardedMessage = exoError.getMessage();
             String sourceCause = null;
             switch (exoError.type) {
             case ExoPlaybackException.TYPE_SOURCE:
+                isSourceError = true;
                 final Throwable sourceException = exoError.getSourceException();
                 sourceCause = sourceException.getClass().getSimpleName()
                         + (sourceException.getMessage() != null
@@ -561,7 +563,10 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             sendError(String.valueOf(error.errorCode), error.getMessage(), mapOf("index", currentIndex));
         }
         errorCount++;
-        if (player.hasNextMediaItem() && currentIndex != null && errorCount <= 5) {
+        // Dart retries a failed track in place on source errors. Advancing to
+        // the next file here first briefly plays it and cascades more errors
+        // when the whole session is gone.
+        if (!isSourceError && player.hasNextMediaItem() && currentIndex != null && errorCount <= 5) {
             int nextIndex = currentIndex + 1;
             Timeline timeline = player.getCurrentTimeline();
             // This condition is due to: https://github.com/ryanheise/just_audio/pull/310

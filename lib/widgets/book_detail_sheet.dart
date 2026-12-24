@@ -26,7 +26,7 @@ import 'package:cached_network_image_platform_interface/cached_network_image_pla
 import '../utils/cover_accent.dart';
 import '../services/cover_cache_manager.dart';
 import '../services/cover_palette_cache.dart';
-import 'stable_cached_network_image.dart' show coverCacheIdentity;
+import 'stable_cached_network_image.dart' show coverCacheIdentity, stableCoverCacheKey;
 import '../utils/series_id.dart';
 import '../tv/tv_book_screen.dart' show openTvBook;
 import '../utils/app_platform.dart';
@@ -253,7 +253,16 @@ void showBookDetailSheet(
         front: front,
         origin: origin,
         from: front == null ? _safeCardSpot(context) : null,
-        cover: origin == null ? null : fullSizeCover(lib, itemId, square: origin.isSquare),
+        cover: origin == null
+            ? null
+            : fullSizeCover(
+                lib,
+                itemId,
+                square: origin.isSquare,
+                // Phones already decoded the 400px tile cover: reuse it for
+                // the growing cover instead of fetching a second 800px file.
+                width: MediaQuery.sizeOf(context).width < 700 ? 400 : 800,
+              ),
         onClosed: stackableCardClosed,
         builder: (ctx, sc) => TonalBookTheme(
           initialCover: colours?.seed,
@@ -264,6 +273,7 @@ void showBookDetailSheet(
             initialItem: resolvedItem,
             initialCoverScheme: colours?.scheme,
             initialCoverUrl: coverUrl,
+            initialCoverSeed: colours?.seed,
             coverShown: front?.backCover != null,
             sourcePlaylistId: sourcePlaylistId,
             sourceCollectionId: sourceCollectionId,
@@ -353,6 +363,23 @@ void showQuickActionsSheet(
   String? sourceCollectionId,
   String? sourceCollectionName,
 }) {
+  final lib = context.read<LibraryProvider>();
+  final brightness = Theme.of(context).brightness;
+  final coverUrl = PlayerSettings.einkMode
+      ? null
+      : lib.getCoverUrl(itemId, width: 800);
+  final sampleUrl = PlayerSettings.einkMode
+      ? null
+      : lib.getCoverUrl(itemId, width: 400);
+  ({Color? seed, ColorScheme? scheme})? colours;
+  if (coverUrl != null) {
+    final key = '$brightness|$coverUrl';
+    final scheme = _coverSchemeCache[key];
+    final seed = CoverAccents.known(coverUrl) ??
+        _coverSeedCache[key] ??
+        CoverPaletteCache.instance.accentFor(coverCacheIdentity(sampleUrl ?? coverUrl));
+    if (scheme != null || seed != null) colours = (seed: seed, scheme: scheme);
+  }
   showStackableSheet(
     context: context,
     useSafeArea: true,
@@ -360,11 +387,15 @@ void showQuickActionsSheet(
     maxChildSize: 0.92,
     desktopWidth: 520,
     builder: (ctx, sc) => TonalBookTheme(
+      initialCover: colours?.seed,
       child: _BookDetailSheetContent(
         itemId: itemId,
         scrollController: sc,
         quick: true,
         initialItem: initialItem,
+        initialCoverScheme: colours?.scheme,
+        initialCoverUrl: coverUrl,
+        initialCoverSeed: colours?.seed,
         sourcePlaylistId: sourcePlaylistId,
         sourceCollectionId: sourceCollectionId,
         sourceCollectionName: sourceCollectionName,
@@ -448,6 +479,9 @@ class _BookDetailSheetContent extends StatefulWidget {
   /// paints the cover gradient instead of the plain scaffold background.
   final ColorScheme? initialCoverScheme;
   final String? initialCoverUrl;
+  /// Cover accent seed resolved before opening, so the card background and
+  /// blurred backdrop have their real color on the very first frame.
+  final Color? initialCoverSeed;
   const _BookDetailSheetContent({
     required this.itemId,
     required this.scrollController,
@@ -459,6 +493,7 @@ class _BookDetailSheetContent extends StatefulWidget {
     this.coverShown = false,
     this.initialCoverScheme,
     this.initialCoverUrl,
+    this.initialCoverSeed,
   });
   @override State<_BookDetailSheetContent> createState() => _BookDetailSheetContentState();
 }
@@ -746,6 +781,34 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       _rawCoverScheme = widget.initialCoverScheme;
       _coverSchemeUrl = widget.initialCoverUrl;
     }
+    if (widget.initialCoverSeed != null) {
+      _coverSeed = widget.initialCoverSeed;
+    }
+    // A details card opened from a cover is moving: hold the full item fetch
+    // and every secondary load (stats, bookmarks, rating, quick settings) until
+    // the grow animation has settled, so no rebuild lands on its frames.
+    void afterOpen(VoidCallback fn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final cardRoute =
+            context.getInheritedWidgetOfExactType<BookDetailsCardScope>()?.route;
+        if (cardRoute != null) {
+          unawaited(cardRoute.settled
+              .timeout(const Duration(milliseconds: 520), onTimeout: () {})
+              .then((_) {
+            if (!mounted) return;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) fn();
+            });
+          }));
+          return;
+        }
+        // Bottom sheets / dialogs: let the open transition finish first too.
+        Future<void>.delayed(const Duration(milliseconds: 380), () {
+          if (mounted) fn();
+        });
+      });
+    }
     // Quick-actions sheet seeds from the tile's item map so it paints instantly
     // instead of flashing a spinner; _loadItem still runs to refine overrides.
     if (widget.initialItem != null) {
@@ -757,24 +820,29 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scheduleCoverScheme();
       });
-      if (!widget.quick) unawaited(_showSavedRating());
+      if (!widget.quick) afterOpen(() => unawaited(_showSavedRating()));
     }
     if (widget.quick) {
       Future.delayed(_coverSchemeDeriveDelay, () {
         if (mounted) _loadItem();
       });
     } else {
+      // Start the request right away so its multi-MB answer can arrive while
+      // the card is still growing; _loadItem waits for the card to settle
+      // before it applies the result to the UI.
       _loadItem();
     }
-    if (!widget.quick) _loadBookmarks();
-    _warmStats();
-    PlayerSettings.getSyncReadingListening().then((on) {
-      if (mounted && on != _autoSync) setState(() => _autoSync = on);
+    if (!widget.quick) afterOpen(() => _loadBookmarks());
+    afterOpen(_warmStats);
+    afterOpen(() {
+      PlayerSettings.getSyncReadingListening().then((on) {
+        if (mounted && on != _autoSync) setState(() => _autoSync = on);
+      });
     });
-    _checkTranscriptionReady();
+    afterOpen(_checkTranscriptionReady);
     SocketService().addItemUpdatedListener(_onSocketItemUpdated);
     SerialTrackingService.instance.addListener(_onSerialTrackingChanged);
-    _loadQuickSettings().whenComplete(_markSettingsDone);
+    afterOpen(() => _loadQuickSettings().whenComplete(_markSettingsDone));
   }
 
   void _onSerialTrackingChanged() {
@@ -991,6 +1059,18 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
         final curated = override != null
             ? MetadataOverrideService().applyOverrides(cached, override)
             : cached;
+        // A fast disk hit can finish while the card is still opening: keep the
+        // content rebuild off those frames.
+        if (_item != null) {
+          final scope = context.getInheritedWidgetOfExactType<BookDetailsCardScope>();
+          if (scope != null) {
+            await scope.route.settled.timeout(
+              const Duration(milliseconds: 520),
+              onTimeout: () {},
+            );
+            if (!mounted) return;
+          }
+        }
         setState(() {
           _item = curated;
           _hasLocalOverride = override != null;
@@ -1267,6 +1347,13 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     return context.read<LibraryProvider>().getCoverUrl(widget.itemId, width: 800);
   }
 
+  /// Backdrop blur only needs a few pixels: reuse the 400px cover the grid
+  /// already decoded so the detail sheet shows it on the first frame.
+  String? get _backdropCoverUrl {
+    if (!_hasCover) return null;
+    return context.read<LibraryProvider>().getCoverUrl(widget.itemId, width: 400);
+  }
+
   /// A details card on a phone, which looks like the player card. The quick
   /// sheet and the workspace keep the sheet's own look.
   bool get _cardLook => !widget.quick && BookDetailsCardScope.maybeOf(context) != null && !isDesktopWorkspace(context);
@@ -1287,12 +1374,12 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     Widget block(double w, double h, {double r = 6}) => Container(
           width: w, height: h,
           decoration: BoxDecoration(color: base, borderRadius: BorderRadius.circular(r)));
-    final width = MediaQuery.of(context).size.width;
+    final width = MediaQuery.sizeOf(context).width;
     return SingleChildScrollView(
       key: const ValueKey('loading'),
       controller: widget.scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + MediaQuery.viewPaddingOf(context).bottom),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           block(56, 56, r: 10),
@@ -1338,8 +1425,14 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
             child: CardBackdrop(
               kind: detailsCardBackground(),
               color: cardBackdropColor(_coverSeed),
-              coverUrl: _coverUrl,
+              coverUrl: _backdropCoverUrl,
               headers: context.read<LibraryProvider>().mediaHeaders,
+              coverCacheKey: _backdropCoverUrl == null
+                  ? null
+                  : stableCoverCacheKey(
+                      _backdropCoverUrl!,
+                      updatedAt: context.read<LibraryProvider>().itemUpdatedAt(widget.itemId),
+                    ),
               patternKey: '${widget.itemId}|',
               progress: context.read<LibraryProvider>().getProgress(widget.itemId),
             ),
@@ -1375,7 +1468,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                 controller: widget.scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: SizedBox(
-                  height: MediaQuery.of(context).size.height * 0.85,
+                  height: MediaQuery.sizeOf(context).height * 0.85,
                   child: Center(child: AdaptiveSpinner(strokeWidth: 2, color: cs.onSurface.withValues(alpha: 0.24))),
                 ),
               )
@@ -1384,7 +1477,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
                     controller: widget.scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
                     child: SizedBox(
-                      height: MediaQuery.of(context).size.height * 0.85,
+                      height: MediaQuery.sizeOf(context).height * 0.85,
                       child: Center(child: Text(l.failedToLoad, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant))),
                     ),
                   )
@@ -2491,7 +2584,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       ]);
     }
 
-    return ListView(controller: widget.scrollController, padding: EdgeInsets.fromLTRB(20, 8, 20, 32 + MediaQuery.of(context).viewPadding.bottom), children: [
+    return ListView(controller: widget.scrollController, padding: EdgeInsets.fromLTRB(20, 8, 20, 32 + MediaQuery.viewPaddingOf(context).bottom), children: [
       ...handle,
       ...cover,
       if (inCard != null) settle(heading, across: CrossAxisAlignment.center) else ...heading,
@@ -2901,7 +2994,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
 
     return ListView(
       controller: widget.scrollController,
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + MediaQuery.of(context).viewPadding.bottom),
+      padding: EdgeInsets.fromLTRB(20, 8, 20, 24 + MediaQuery.viewPaddingOf(context).bottom),
       children: [
         Center(child: Container(width: 40, height: 4, margin: const EdgeInsets.only(bottom: 16),
           decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2)))),
@@ -3897,7 +3990,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       _ => null,
     };
 
-    return ListView(controller: widget.scrollController, padding: EdgeInsets.fromLTRB(20, 8, 20, 32 + MediaQuery.of(context).viewPadding.bottom), children: [
+    return ListView(controller: widget.scrollController, padding: EdgeInsets.fromLTRB(20, 8, 20, 32 + MediaQuery.viewPaddingOf(context).bottom), children: [
       Center(child: Container(width: 40, height: 4, margin: const EdgeInsets.only(bottom: 16),
         decoration: BoxDecoration(color: cs.onSurface.withValues(alpha: 0.24), borderRadius: BorderRadius.circular(2)))),
       if (_coverUrl != null) ...[
@@ -5856,7 +5949,7 @@ class _FullCoverViewerState extends State<_FullCoverViewer> {
         ),
         // Close button
         Positioned(
-          top: MediaQuery.of(context).viewPadding.top + 8,
+          top: MediaQuery.viewPaddingOf(context).top + 8,
           left: 8,
           child: IconButton(
             onPressed: () => Navigator.pop(context),
@@ -5866,7 +5959,7 @@ class _FullCoverViewerState extends State<_FullCoverViewer> {
         ),
         // Save/share button
         Positioned(
-          top: MediaQuery.of(context).viewPadding.top + 8,
+          top: MediaQuery.viewPaddingOf(context).top + 8,
           right: 8,
           child: IconButton(
             onPressed: _saving ? null : _saveAndShare,

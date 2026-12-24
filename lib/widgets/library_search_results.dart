@@ -25,6 +25,10 @@ class BookResultTile extends StatelessWidget {
   final String? subtitle;
   final String? sequenceBadge;
 
+  /// Called after the result opens, so a library search can leave its
+  /// results behind when the setting asks for it.
+  final VoidCallback? onOpen;
+
   const BookResultTile({
     super.key,
     required this.item,
@@ -32,6 +36,7 @@ class BookResultTile extends StatelessWidget {
     required this.token,
     this.subtitle,
     this.sequenceBadge,
+    this.onOpen,
   });
 
   @override
@@ -96,6 +101,7 @@ class BookResultTile extends StatelessWidget {
               } else {
                 showBookDetailSheet(context, itemId);
               }
+              onOpen?.call();
             }
           },
           borderRadius: BorderRadius.circular(12),

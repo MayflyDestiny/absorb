@@ -163,7 +163,7 @@ class _AuthorBooksSheetState extends State<AuthorBooksSheet> {
       );
     }
 
-    final bottomPad = 24 + MediaQuery.of(context).viewPadding.bottom;
+    final bottomPad = 24 + MediaQuery.viewPaddingOf(context).bottom;
     final hasDesc = _description != null && htmlToPlainText(_description!).isNotEmpty;
     final sections = _buildSections(l);
 

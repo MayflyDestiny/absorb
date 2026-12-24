@@ -749,6 +749,15 @@ class AppLocalizationsDe extends AppLocalizations {
       'Resume, completion and notice behavior for serial updates';
 
   @override
+  String get serialFollowModeTitle => 'Follow mode';
+
+  @override
+  String get serialFollowModeAuto => 'Auto follow';
+
+  @override
+  String get serialFollowModeManual => 'Manual follow';
+
+  @override
   String get serialResumePositionTitle => 'Resume after updates';
 
   @override
@@ -18594,6 +18603,17 @@ class AppLocalizationsDe extends AppLocalizations {
   String yirNothing(int year) {
     return 'Nothing in $year yet';
   }
+
+  @override
+  String get searchExitOnOpen => 'Exit search on open';
+
+  @override
+  String get searchExitOnOpenOnSubtitle =>
+      'Opening a book from the library search returns to the book grid';
+
+  @override
+  String get searchExitOnOpenOffSubtitle =>
+      'Keep the search results open behind the book';
 
   @override
   String get appShellDockTab => 'Dock';

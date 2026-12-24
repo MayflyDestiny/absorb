@@ -108,7 +108,6 @@ class _StatsScreenState extends State<StatsScreen>
   bool _hasMoreSessions = true;
   bool _isLoadingMoreSessions = false;
   final ScrollController _scrollController = ScrollController();
-  final MenuController _yearMenu = MenuController();
 
   @override
   void initState() {
@@ -120,7 +119,6 @@ class _StatsScreenState extends State<StatsScreen>
         CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic);
     _scrollController.addListener(_onScroll);
     PlayerSettings.settingsChanged.addListener(_onSettingsChanged);
-    _loadStats();
     _loadGoalSettings();
     SharedPreferences.getInstance().then((prefs) {
       final media = prefs.getString(_kMedia);
@@ -132,6 +130,33 @@ class _StatsScreenState extends State<StatsScreen>
         _yirSpan ??= reviewSpansFor(period, DateTime.now(), _weekStart).first;
       });
     });
+  }
+
+  bool _tabVisible = true;
+  bool _statsRequested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // AppShell wraps each tab in TickerMode(enabled: current tab) and
+    // prebuilds every tab at startup. Only load the 96KB listening-stats /
+    // 29KB sessions once this tab is actually shown; TickerMode flips to true
+    // when the user switches here. A hidden load that finishes meanwhile is
+    // stored without rebuilding the heavy chart page.
+    _tabVisible = TickerMode.of(context);
+    if (_tabVisible && !_statsRequested) {
+      _statsRequested = true;
+      _loadStats();
+    }
+  }
+
+  void _updateStatsState(VoidCallback fn) {
+    if (!mounted) return;
+    if (_tabVisible) {
+      setState(fn);
+    } else {
+      fn();
+    }
   }
 
   void _setMedia(String media) {
@@ -448,7 +473,7 @@ class _StatsScreenState extends State<StatsScreen>
   static const _kStats = 'cached_stats';
   static const _kSessions = 'cached_sessions';
 
-  Future<void> _loadStats() async {
+  Future<void> _loadStats({bool force = false}) async {
     final accountScope = UserAccountService().activeScopeKey;
     bool isActiveAccount() =>
         UserAccountService().activeScopeKey == accountScope;
@@ -464,7 +489,7 @@ class _StatsScreenState extends State<StatsScreen>
     final timeSavedSince = await PlayerSettings.getStatsTimeSavedSince();
     if (!isActiveAccount()) return;
     if (mounted && (timeSaved != _timeSavedSeconds || timeSavedSince != _timeSavedSince)) {
-      setState(() {
+      _updateStatsState(() {
         _timeSavedSeconds = timeSaved;
         _timeSavedSince = timeSavedSince;
       });
@@ -480,7 +505,7 @@ class _StatsScreenState extends State<StatsScreen>
             ? (jsonDecode(cachedSessions) as List<dynamic>)
             : <dynamic>[];
         if (mounted) {
-          setState(() {
+          _updateStatsState(() {
             _stats = stats;
             _sessions = sessions;
             _booksFinished = lib.finishedBooksCount;
@@ -501,7 +526,7 @@ class _StatsScreenState extends State<StatsScreen>
     }
 
     // Phase 1: load core stats from network and cache them.
-    final stats = await api.getListeningStats();
+    final stats = await api.getListeningStats(force: force);
     if (!mounted || !isActiveAccount()) return;
     final finishedBooks = lib.finishedBooksCount;
     final finishedEpisodes = lib.finishedEpisodesCount;
@@ -514,7 +539,7 @@ class _StatsScreenState extends State<StatsScreen>
 
     if (stats != null) unawaited(_checkTimeZone(stats));
     if (mounted) {
-      setState(() {
+      _updateStatsState(() {
         _stats = stats ?? _stats; // keep cached if network failed
         _booksFinished = finishedBooks;
         _episodesFinished = finishedEpisodes;
@@ -538,7 +563,7 @@ class _StatsScreenState extends State<StatsScreen>
       prefs.setString(sessionsCacheKey, jsonEncode(sessions));
     }
     if (mounted) {
-      setState(() {
+      _updateStatsState(() {
         if (sessions.isNotEmpty) _sessions = sessions;
         _sessionsPage = 0;
         _hasMoreSessions = sessions.length >= _sessionsPerPage;
@@ -577,7 +602,7 @@ class _StatsScreenState extends State<StatsScreen>
                           final span = _yirSpan;
                           if (span != null && span.rolling) _yirSpan = ReviewSpan.past(span.period, DateTime.now());
                         });
-                        await _loadStats();
+                        await _loadStats(force: true);
                       },
                       color: cs.primary,
                       backgroundColor: cs.surfaceContainerHigh,
@@ -604,7 +629,7 @@ class _StatsScreenState extends State<StatsScreen>
       TextButton(
           onPressed: () {
             setState(() => _isLoading = true);
-            _loadStats();
+            _loadStats(force: true);
           },
           child: Text(l.retry)),
     ]));
@@ -1679,16 +1704,21 @@ class _StatsScreenState extends State<StatsScreen>
       // listened, which it doesn't keep by year.
       final readSeconds = (d['bookOrbitReadingTime'] as num?)?.toDouble();
       body.add(_reviewTiles([
-        _statCard(tt, cs, Icons.headphones_rounded, reviewDuration(l, totalSeconds.round()), l.yirListened),
+        _statCard(tt, cs, Icons.headphones_rounded, reviewDuration(l, totalSeconds.round()), l.yirListened,
+            tint: StatTint.listening),
         if (readSeconds != null)
-          _statCard(tt, cs, Icons.auto_stories_rounded, reviewDuration(l, readSeconds.round()), l.statsYearRead),
-        _statCard(tt, cs, Icons.menu_book_rounded, '$finished', l.yirBooksFinished),
-        _statCard(tt, cs, Icons.play_circle_outline_rounded, '$sessions', l.yirSessions),
+          _statCard(tt, cs, Icons.auto_stories_rounded, reviewDuration(l, readSeconds.round()), l.statsYearRead,
+              tint: StatTint.reading),
+        _statCard(tt, cs, Icons.menu_book_rounded, '$finished', l.yirBooksFinished,
+            tint: StatTint.finished),
+        _statCard(tt, cs, Icons.play_circle_outline_rounded, '$sessions', l.yirSessions,
+            tint: StatTint.episodes),
         if (readSeconds != null)
           _statCard(tt, cs, Icons.calendar_today_rounded, '${(d['bookOrbitActiveDays'] as num?)?.toInt() ?? 0}',
-              l.yirDaysActive)
+              l.yirDaysActive, tint: StatTint.days)
         else
-          _statCard(tt, cs, Icons.library_books_rounded, '$listened', l.yirBooksListened),
+          _statCard(tt, cs, Icons.library_books_rounded, '$listened', l.yirBooksListened,
+              tint: StatTint.year),
       ]));
       body.add(const SizedBox(height: 8));
       body.add(SizedBox(

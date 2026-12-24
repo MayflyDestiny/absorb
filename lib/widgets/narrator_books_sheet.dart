@@ -99,7 +99,7 @@ class _NarratorBooksSheetState extends State<NarratorBooksSheet> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
-    final bottomPad = 24 + MediaQuery.of(context).viewPadding.bottom;
+    final bottomPad = 24 + MediaQuery.viewPaddingOf(context).bottom;
 
     if (_isLoading) {
       return Column(

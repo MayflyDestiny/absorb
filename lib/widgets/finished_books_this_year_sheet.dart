@@ -221,7 +221,7 @@ class _FinishedBooksThisYearSheetState
 
   Widget _buildList(ColorScheme cs, TextTheme tt, LibraryProvider lib,
       AppLocalizations l) {
-    final bottomPad = 24 + MediaQuery.of(context).viewPadding.bottom;
+    final bottomPad = 24 + MediaQuery.viewPaddingOf(context).bottom;
 
     return ListView.builder(
       controller: widget.scrollController,
@@ -310,7 +310,7 @@ class _FinishedBooksThisYearSheetState
 
   Widget _buildGrid(ColorScheme cs, TextTheme tt, LibraryProvider lib,
       AppLocalizations l) {
-    final bottomPad = 24 + MediaQuery.of(context).viewPadding.bottom;
+    final bottomPad = 24 + MediaQuery.viewPaddingOf(context).bottom;
 
     return GridView.builder(
       controller: widget.scrollController,

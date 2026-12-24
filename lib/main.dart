@@ -7,7 +7,8 @@ import 'dart:ui';
 // needs the explicit cupertino import to compile.
 // ignore: unnecessary_import
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/web_address.dart';
@@ -99,14 +100,18 @@ final ValueNotifier<bool> tonalNotifier = ValueNotifier(false);
 
 /// The Tonal strength setting, 0 to 1: how much of the app color gets into
 /// the surfaces under the Tonal style.
-final ValueNotifier<double> tonalStrengthNotifier = ValueNotifier(tonalStrengthDefault);
+final ValueNotifier<double> tonalStrengthNotifier = ValueNotifier(
+  tonalStrengthDefault,
+);
 
 /// App color source: 'dynamic' tints the app to the playing book cover,
 /// 'manual' pins it to [manualSeedNotifier].
 final ValueNotifier<String> colorSourceNotifier = ValueNotifier('dynamic');
 
 /// Fixed seed color used when [colorSourceNotifier] is 'manual'.
-final ValueNotifier<Color> manualSeedNotifier = ValueNotifier(const Color(0xFF7C6FBF));
+final ValueNotifier<Color> manualSeedNotifier = ValueNotifier(
+  const Color(0xFF7C6FBF),
+);
 
 /// Top alpha of the primary-tinted background gradient (0 = flat). Read by
 /// screens that paint the gradient so the intensity slider applies everywhere.
@@ -131,6 +136,7 @@ ColorScheme manualColorScheme(Color seed, Brightness brightness) {
       : Colors.black;
   return base.copyWith(primary: seed, onPrimary: onSeed);
 }
+
 /// The usual page slide in half the time, for the Faster animations setting.
 class _FasterPageTransitionsBuilder extends CupertinoPageTransitionsBuilder {
   const _FasterPageTransitionsBuilder();
@@ -151,11 +157,11 @@ class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) =>
-      child;
+  ) => child;
 }
 
-TransitionBuilder _reduceMotion(TransitionBuilder? inner) => (context, child) => ReduceMotion(
+TransitionBuilder _reduceMotion(TransitionBuilder? inner) =>
+    (context, child) => ReduceMotion(
       level: motionLevelNotifier,
       child: inner == null ? child! : inner(context, child),
     );
@@ -165,7 +171,6 @@ final ValueNotifier<bool> snappyTransitionsNotifier = ValueNotifier(false);
 
 /// User-selected language override. null means follow the system language.
 final ValueNotifier<Locale?> localeNotifier = ValueNotifier(null);
-
 
 /// The color picked from the playing item's cover, which the theme is built
 /// from. null when nothing is playing or the cover hasn't loaded yet.
@@ -226,15 +231,18 @@ void applyTrustAllCerts(bool enabled) {
 
 /// Global navigator key so non-widget code (e.g. app-icon shortcut handlers)
 /// can push routes without needing a BuildContext.
-final GlobalKey<NavigatorState> rootNavigatorKey =
-    GlobalKey<NavigatorState>();
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 ThemeMode parseThemeMode(String value) {
   switch (value) {
-    case 'light': return ThemeMode.light;
-    case 'system': return ThemeMode.system;
-    case 'oled': return ThemeMode.dark;
-    default: return ThemeMode.dark;
+    case 'light':
+      return ThemeMode.light;
+    case 'system':
+      return ThemeMode.system;
+    case 'oled':
+      return ThemeMode.dark;
+    default:
+      return ThemeMode.dark;
   }
 }
 
@@ -246,7 +254,8 @@ void applyThemeMode(String value) {
 
 void applyFlatBackground(bool value) => flatNotifier.value = value;
 void applyTonalBackground(bool value) => tonalNotifier.value = value;
-void applyTonalStrength(double value) => tonalStrengthNotifier.value = value.clamp(0.0, 1.0);
+void applyTonalStrength(double value) =>
+    tonalStrengthNotifier.value = value.clamp(0.0, 1.0);
 void applyColorSource(String value) => colorSourceNotifier.value = value;
 void applyManualSeed(int argb) => manualSeedNotifier.value = Color(argb);
 
@@ -262,11 +271,16 @@ Future<void> applyWallpaperSeed() async {
 class _WallpaperWatch with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) applyWallpaperSeed();
+    if (state == AppLifecycleState.resumed) {
+      applyWallpaperSeed();
+    }
   }
 }
-void applyGradientIntensity(double value) => gradientIntensityNotifier.value = value;
-void applyUseColorEverywhere(bool value) => useColorEverywhereNotifier.value = value;
+
+void applyGradientIntensity(double value) =>
+    gradientIntensityNotifier.value = value;
+void applyUseColorEverywhere(bool value) =>
+    useColorEverywhereNotifier.value = value;
 void applyTrueCoverColors(bool value) => trueCoverColorsNotifier.value = value;
 
 /// E-ink mode overrides the theme (light, flat, monochrome, no animations)
@@ -292,7 +306,9 @@ Future<void> applyAppearanceFromPrefs() async {
   applyTonalBackground(await PlayerSettings.getTonalBackground());
   applyEinkModeTheme(await PlayerSettings.getEinkMode());
   // A TV has only the Expressive look.
-  setExpressiveLook(AppPlatform.isTv || await PlayerSettings.getMaterialExpressive());
+  setExpressiveLook(
+    AppPlatform.isTv || await PlayerSettings.getMaterialExpressive(),
+  );
   applyColorSource(await PlayerSettings.getColorSource());
   applyManualSeed(await PlayerSettings.getManualSeedColor());
   await applyWallpaperSeed();
@@ -311,14 +327,16 @@ Future<void> applyAppearanceFromPrefs() async {
 Future<void> applyOrientationLock() async {
   if (AppPlatform.lacksPhonePlugins) return;
   final lock = await PlayerSettings.getLockPortrait();
-  await SystemChrome.setPreferredOrientations(lock
-      ? const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]
-      : const [
-          DeviceOrientation.portraitUp,
-          DeviceOrientation.portraitDown,
-          DeviceOrientation.landscapeLeft,
-          DeviceOrientation.landscapeRight,
-        ]);
+  await SystemChrome.setPreferredOrientations(
+    lock
+        ? const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]
+        : const [
+            DeviceOrientation.portraitUp,
+            DeviceOrientation.portraitDown,
+            DeviceOrientation.landscapeLeft,
+            DeviceOrientation.landscapeRight,
+          ],
+  );
 }
 
 void main(List<String> args) async {
@@ -350,9 +368,14 @@ void main(List<String> args) async {
   ApiService.pageReadElsewhere = NarrationService.pageReadElsewhere;
   if (AppPlatform.isIOS) _wireIosRefreshGuard();
   try {
-    await Future.wait([NarratedBooks.load(), ReadAlongFiles.load()]).timeout(const Duration(seconds: 2));
+    await Future.wait([
+      NarratedBooks.load(),
+      ReadAlongFiles.load(),
+    ]).timeout(const Duration(seconds: 2));
   } catch (_) {}
-  final setupLinkStream = AppPlatform.lacksPhonePlugins ? null : AppLinks().uriLinkStream;
+  final setupLinkStream = AppPlatform.lacksPhonePlugins
+      ? null
+      : AppLinks().uriLinkStream;
 
   // These calls use platform channels that require an Activity. When Android
   // Auto cold-starts the app for the MediaBrowserService, no Activity exists
@@ -372,12 +395,18 @@ void main(List<String> args) async {
   // start on a TV.
   if (AppPlatform.isAndroid) {
     try {
-      final info = await DeviceInfoPlugin().androidInfo.timeout(const Duration(seconds: 2));
-      AppPlatform.isTv = info.systemFeatures.contains('android.software.leanback');
+      final info = await DeviceInfoPlugin().androidInfo.timeout(
+        const Duration(seconds: 2),
+      );
+      AppPlatform.isTv = info.systemFeatures.contains(
+        'android.software.leanback',
+      );
     } catch (_) {}
     // A TV has only the remote, so focus always shows, not only after the
     // first key press as Flutter assumes.
-    if (AppPlatform.isTv) FocusManager.instance.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
+    if (AppPlatform.isTv)
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTraditional;
   }
 
   // Load saved theme preference so we render the correct theme immediately
@@ -395,32 +424,41 @@ void main(List<String> args) async {
     tonalNotifier.value = await PlayerSettings.getTonalBackground();
     applyEinkModeTheme(await PlayerSettings.getEinkMode());
     // A TV has only the Expressive look.
-    setExpressiveLook(AppPlatform.isTv || await PlayerSettings.getMaterialExpressive());
+    setExpressiveLook(
+      AppPlatform.isTv || await PlayerSettings.getMaterialExpressive(),
+    );
     colorSourceNotifier.value = await PlayerSettings.getColorSource();
     manualSeedNotifier.value = Color(await PlayerSettings.getManualSeedColor());
     await applyWallpaperSeed();
-    gradientIntensityNotifier.value = await PlayerSettings.getGradientIntensity();
+    gradientIntensityNotifier.value =
+        await PlayerSettings.getGradientIntensity();
     applyTonalStrength(await PlayerSettings.getTonalStrength());
-    useColorEverywhereNotifier.value = await PlayerSettings.getUseColorEverywhere();
+    useColorEverywhereNotifier.value =
+        await PlayerSettings.getUseColorEverywhere();
     trueCoverColorsNotifier.value = await PlayerSettings.getTrueCoverColors();
     coloredIconsNotifier.value = await PlayerSettings.getColoredIcons();
     final savedLang = await PlayerSettings.getLanguage();
     if (savedLang.isNotEmpty) localeNotifier.value = Locale(savedLang);
     motionLevelNotifier.value = await PlayerSettings.getMotionLevel();
     classicWordingNotifier.value = await PlayerSettings.getClassicWording();
-    PlayerSettings.showExplicitBadge = await PlayerSettings.getShowExplicitBadge();
+    PlayerSettings.showExplicitBadge =
+        await PlayerSettings.getShowExplicitBadge();
     PlayerSettings.showEbookBadge = await PlayerSettings.getShowEbookBadge();
     PlayerSettings.mp3IndexSeeking = await PlayerSettings.getMp3IndexSeeking();
-    PlayerSettings.serialResumeMode = await PlayerSettings.getSerialResumeMode();
+    PlayerSettings.serialResumeMode =
+        await PlayerSettings.getSerialResumeMode();
     PlayerSettings.serialCaughtUpAction =
         await PlayerSettings.getSerialCaughtUpAction();
+    PlayerSettings.serialFollowMode =
+        await PlayerSettings.getSerialFollowMode();
     PlayerSettings.autoRemoveFinishedFromAbsorbing =
         await PlayerSettings.getAutoRemoveFinishedFromAbsorbing();
     PlayerSettings.serialUpdateNoticeEveryStart =
         await PlayerSettings.getSerialUpdateNoticeEveryStart();
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
-    PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
+    PlayerSettings.cardControlShapes =
+        await PlayerSettings.getCardControlShapes();
     PlayerSettings.haptics = await PlayerSettings.getHaptics();
     await PlayerSettings.getCardBackground();
     // Restore last cover seed color so the theme doesn't flash on startup
@@ -441,7 +479,9 @@ void main(List<String> args) async {
   // Capture Flutter framework errors (widget build failures, etc.)
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
-    LogService().log('[CRASH] FlutterError: ${details.exceptionAsString()}\n${details.stack}');
+    LogService().log(
+      '[CRASH] FlutterError: ${details.exceptionAsString()}\n${details.stack}',
+    );
   };
 
   // Capture unhandled Dart exceptions (async errors, null dereferences, etc.)
@@ -468,7 +508,8 @@ void main(List<String> args) async {
     } catch (_) {}
   }
 
-  FullScreen.closesSomething = () => rootNavigatorKey.currentState?.canPop() ?? false;
+  FullScreen.closesSomething = () =>
+      rootNavigatorKey.currentState?.canPop() ?? false;
   FullScreen.start();
 
   runApp(
@@ -521,12 +562,15 @@ class AbsorbApp extends StatelessWidget {
         // When the app is running in Japanese, prepend a bundled Japanese font
         // so kanji render with the right shapes. Other languages are untouched.
         final isJapanese =
-            (overrideLocale ?? WidgetsBinding.instance.platformDispatcher.locale)
-                .languageCode == 'ja';
+            (overrideLocale ??
+                    WidgetsBinding.instance.platformDispatcher.locale)
+                .languageCode ==
+            'ja';
         final cjkFallback = isJapanese ? const ['NotoSansJP'] : null;
         final isManual = colorSourceNotifier.value == 'manual';
 
-        final isDark = currentMode == ThemeMode.dark ||
+        final isDark =
+            currentMode == ThemeMode.dark ||
             (currentMode == ThemeMode.system &&
                 WidgetsBinding.instance.platformDispatcher.platformBrightness ==
                     Brightness.dark);
@@ -544,7 +588,10 @@ class AbsorbApp extends StatelessWidget {
         final variant = (isManual || isFlat)
             ? DynamicSchemeVariant.vibrant
             : DynamicSchemeVariant.tonalSpot;
-        final trueCover = !isManual && trueCoverColorsNotifier.value && coverSeedNotifier.value != null;
+        final trueCover =
+            !isManual &&
+            trueCoverColorsNotifier.value &&
+            coverSeedNotifier.value != null;
 
         ColorScheme darkScheme = isManual
             ? manualColorScheme(seedColor, Brightness.dark)
@@ -562,11 +609,19 @@ class AbsorbApp extends StatelessWidget {
         // Flat goes pure black so OLED pixels turn fully off.
         darkScheme = darkScheme.copyWith(
           surface: isFlat ? Colors.black : const Color(0xFF0E0E0E),
-          surfaceContainerLowest: isFlat ? Colors.black : const Color(0xFF0A0A0A),
+          surfaceContainerLowest: isFlat
+              ? Colors.black
+              : const Color(0xFF0A0A0A),
           surfaceContainerLow: isFlat ? Colors.black : const Color(0xFF141414),
-          surfaceContainer: isFlat ? const Color(0xFF050505) : const Color(0xFF181818),
-          surfaceContainerHigh: isFlat ? const Color(0xFF0A0A0A) : const Color(0xFF1E1E1E),
-          surfaceContainerHighest: isFlat ? const Color(0xFF0F0F0F) : const Color(0xFF242424),
+          surfaceContainer: isFlat
+              ? const Color(0xFF050505)
+              : const Color(0xFF181818),
+          surfaceContainerHigh: isFlat
+              ? const Color(0xFF0A0A0A)
+              : const Color(0xFF1E1E1E),
+          surfaceContainerHighest: isFlat
+              ? const Color(0xFF0F0F0F)
+              : const Color(0xFF242424),
         );
 
         ColorScheme lightScheme = isManual
@@ -585,9 +640,15 @@ class AbsorbApp extends StatelessWidget {
           surface: isFlat ? Colors.white : const Color(0xFFF6F6F6),
           surfaceContainerLowest: Colors.white,
           surfaceContainerLow: isFlat ? Colors.white : const Color(0xFFF1F1F1),
-          surfaceContainer: isFlat ? const Color(0xFFF7F7F7) : const Color(0xFFECECEC),
-          surfaceContainerHigh: isFlat ? const Color(0xFFF2F2F2) : const Color(0xFFE6E6E6),
-          surfaceContainerHighest: isFlat ? const Color(0xFFEDEDED) : const Color(0xFFE0E0E0),
+          surfaceContainer: isFlat
+              ? const Color(0xFFF7F7F7)
+              : const Color(0xFFECECEC),
+          surfaceContainerHigh: isFlat
+              ? const Color(0xFFF2F2F2)
+              : const Color(0xFFE6E6E6),
+          surfaceContainerHighest: isFlat
+              ? const Color(0xFFEDEDED)
+              : const Color(0xFFE0E0E0),
         );
 
         // Tonal: the surfaces are shades of the app color instead. Soft cover
@@ -595,21 +656,37 @@ class AbsorbApp extends StatelessWidget {
         if (isTonal) {
           final soft = !isManual && !trueCoverColorsNotifier.value;
           final amount = tonalStrengthNotifier.value;
-          darkScheme = tonalScheme(darkScheme, seedColor, soft: soft, amount: amount);
-          lightScheme = tonalScheme(lightScheme, seedColor, soft: soft, amount: amount);
+          darkScheme = tonalScheme(
+            darkScheme,
+            seedColor,
+            soft: soft,
+            amount: amount,
+          );
+          lightScheme = tonalScheme(
+            lightScheme,
+            seedColor,
+            soft: soft,
+            amount: amount,
+          );
         }
 
         // Set system chrome to match active theme
-        SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-          systemNavigationBarColor: isTonal
-              ? (isDark ? darkScheme.surface : lightScheme.surface)
-              : isDark
-                  ? Colors.black
-                  : (isFlat ? Colors.white : const Color(0xFFF5F5F5)),
-          systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-        ));
+        SystemChrome.setSystemUIOverlayStyle(
+          SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: isDark
+                ? Brightness.light
+                : Brightness.dark,
+            systemNavigationBarColor: isTonal
+                ? (isDark ? darkScheme.surface : lightScheme.surface)
+                : isDark
+                ? Colors.black
+                : (isFlat ? Colors.white : const Color(0xFFF5F5F5)),
+            systemNavigationBarIconBrightness: isDark
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+        );
 
         // E-ink panels dither mid greys into visible noise, so the light
         // scheme goes monochrome high-contrast: black ink on white paper, and
@@ -642,245 +719,262 @@ class AbsorbApp extends StatelessWidget {
           );
         }
 
-            final pageTransition = isEink || motionLevelNotifier.value == MotionLevel.off
-                ? const PageTransitionsTheme(
-                    builders: {
-                      TargetPlatform.android: _InstantPageTransitionsBuilder(),
-                      TargetPlatform.iOS: _InstantPageTransitionsBuilder(),
-                    },
-                  )
-                : motionLevelNotifier.value == MotionLevel.faster
-                    ? const PageTransitionsTheme(
-                        builders: {
-                          TargetPlatform.android: _FasterPageTransitionsBuilder(),
-                          TargetPlatform.iOS: _FasterPageTransitionsBuilder(),
-                        },
-                      )
-                : const PageTransitionsTheme(
-                    builders: {
-                      TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-                      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-                    },
-                  );
+        final pageTransition =
+            isEink || motionLevelNotifier.value == MotionLevel.off
+            ? const PageTransitionsTheme(
+                builders: {
+                  TargetPlatform.android: _InstantPageTransitionsBuilder(),
+                  TargetPlatform.iOS: _InstantPageTransitionsBuilder(),
+                },
+              )
+            : motionLevelNotifier.value == MotionLevel.faster
+            ? const PageTransitionsTheme(
+                builders: {
+                  TargetPlatform.android: _FasterPageTransitionsBuilder(),
+                  TargetPlatform.iOS: _FasterPageTransitionsBuilder(),
+                },
+              )
+            : const PageTransitionsTheme(
+                builders: {
+                  TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+                  TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+                },
+              );
 
-            return MaterialApp(
-              navigatorKey: rootNavigatorKey,
-              navigatorObservers: [if (AppPlatform.isWeb) WebAddress.pages],
-              title: 'Absorb',
-              debugShowCheckedModeBanner: false,
-              scrollBehavior:
-                  AppPlatform.lacksPhonePlugins ? const _AppScrollBehavior() : null,
-              // On a TV the arrows move between controls; a slider only takes
-              // them after OK, instead of keeping every arrow once reached.
-              // Material's focus highlight is a faint wash, invisible from
-              // the couch; a TV gets a strong one.
-              builder: _reduceMotion(AppPlatform.isTv
-                  ? (context, child) {
-                      final theme = Theme.of(context);
-                      return MediaQuery(
-                        data: MediaQuery.of(context).copyWith(navigationMode: NavigationMode.directional),
-                        child: Theme(
-                          data: theme.copyWith(focusColor: theme.colorScheme.onSurface.withValues(alpha: 0.32)),
-                          // The ring over everything shows where the remote is
-                          // on every standard control, sheets and dialogs too.
-                          // In the corner window it shows only the cover;
-                          // the app stays as it was underneath.
-                          child: ValueListenableBuilder<bool>(
-                            valueListenable: TvPip.inPip,
-                            builder: (context, pip, _) => Stack(children: [
-                              Offstage(offstage: pip, child: TickerMode(enabled: !pip, child: child!)),
+        return MaterialApp(
+          navigatorKey: rootNavigatorKey,
+          navigatorObservers: [if (AppPlatform.isWeb) WebAddress.pages],
+          title: 'Absorb',
+          debugShowCheckedModeBanner: false,
+          scrollBehavior: AppPlatform.lacksPhonePlugins
+              ? const _AppScrollBehavior()
+              : null,
+          // On a TV the arrows move between controls; a slider only takes
+          // them after OK, instead of keeping every arrow once reached.
+          // Material's focus highlight is a faint wash, invisible from
+          // the couch; a TV gets a strong one.
+          builder: _reduceMotion(
+            AppPlatform.isTv
+                ? (context, child) {
+                    final theme = Theme.of(context);
+                    return MediaQuery(
+                      data: MediaQuery.of(
+                        context,
+                      ).copyWith(navigationMode: NavigationMode.directional),
+                      child: Theme(
+                        data: theme.copyWith(
+                          focusColor: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.32,
+                          ),
+                        ),
+                        // The ring over everything shows where the remote is
+                        // on every standard control, sheets and dialogs too.
+                        // In the corner window it shows only the cover;
+                        // the app stays as it was underneath.
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: TvPip.inPip,
+                          builder: (context, pip, _) => Stack(
+                            children: [
+                              Offstage(
+                                offstage: pip,
+                                child: TickerMode(enabled: !pip, child: child!),
+                              ),
                               if (!pip) const TvFocusRing(),
-                              if (pip) const Positioned.fill(child: TvPipView()),
-                            ]),
+                              if (pip)
+                                const Positioned.fill(child: TvPipView()),
+                            ],
                           ),
                         ),
-                      );
-                    }
-                  : AppPlatform.isWindows
-                      ? (context, child) => WindowBackdropHost(
-                            child: MiniWindowHost(child: ClickCursorHost(child: child!)),
-                          )
-                      : AppPlatform.isWeb
-                          ? (context, child) => WebMiniHost(child: ClickCursorHost(child: child!))
-                          : AppPlatform.isAndroid
-                              ? (context, child) => EdgeSwipeGuard(child: child!)
-                              : null),
-              locale: overrideLocale,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              localeResolutionCallback: (locale, supportedLocales) {
-                if (locale != null) {
-                  for (final supported in supportedLocales) {
-                    if (supported.languageCode == locale.languageCode) {
-                      return supported;
-                    }
+                      ),
+                    );
                   }
+                : AppPlatform.isWindows
+                ? (context, child) => WindowBackdropHost(
+                    child: MiniWindowHost(
+                      child: ClickCursorHost(child: child!),
+                    ),
+                  )
+                : AppPlatform.isWeb
+                ? (context, child) =>
+                      WebMiniHost(child: ClickCursorHost(child: child!))
+                : AppPlatform.isAndroid
+                ? (context, child) => EdgeSwipeGuard(child: child!)
+                : null,
+          ),
+          locale: overrideLocale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localeResolutionCallback: (locale, supportedLocales) {
+            if (locale != null) {
+              for (final supported in supportedLocales) {
+                if (supported.languageCode == locale.languageCode) {
+                  return supported;
                 }
-                return const Locale('en');
-              },
-              themeMode: currentMode,
-              // A new book recolors every surface under Tonal, not only the
-              // accent, so the change is given longer to fade.
-              themeAnimationDuration: isTonal ? const Duration(milliseconds: 450) : kThemeAnimationDuration,
-              theme: ThemeData(
-                useMaterial3: true,
-                colorScheme: lightScheme,
-                fontFamilyFallback: cjkFallback,
-                scaffoldBackgroundColor: lightScheme.surface,
-                // Ink ripples ghost on e-ink, so touch feedback goes silent.
-                splashFactory: isEink ? NoSplash.splashFactory : null,
-                highlightColor: isEink ? Colors.transparent : null,
-                cardTheme: CardThemeData(
-                  color: lightScheme.surfaceContainerHigh,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    // Near-white surfaces blend together on e-ink; a hairline
-                    // keeps cards readable as cards.
-                    side: isEink
-                        ? const BorderSide(color: Colors.black38)
-                        : BorderSide.none,
-                  ),
-                ),
-                navigationBarTheme: NavigationBarThemeData(
-                  backgroundColor: lightScheme.surface,
-                  // E-ink: a solid black pill with a white icon beats a 15%
-                  // tint that dithers away.
-                  indicatorColor: isEink
-                      ? Colors.black
-                      : lightScheme.primary.withValues(alpha: 0.15),
-                  iconTheme: isEink
-                      ? WidgetStateProperty.resolveWith(
-                          (states) => IconThemeData(
-                            color: states.contains(WidgetState.selected)
-                                ? Colors.white
-                                : Colors.black,
-                          ),
-                        )
-                      // The selected tab wears the app's color.
-                      : WidgetStateProperty.resolveWith(
-                          (states) => IconThemeData(
-                            size: 24,
-                            color: states.contains(WidgetState.selected)
-                                ? lightScheme.primary
-                                : lightScheme.onSurfaceVariant,
-                          ),
-                        ),
-                  labelTextStyle: WidgetStatePropertyAll(
-                    TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: lightScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                appBarTheme: AppBarTheme(
-                  backgroundColor: lightScheme.surface,
-                  surfaceTintColor: Colors.transparent,
-                  scrolledUnderElevation: 0,
-                ),
-                searchBarTheme: SearchBarThemeData(
-                  backgroundColor: WidgetStatePropertyAll(
-                    lightScheme.surfaceContainerHigh,
-                  ),
-                  elevation: const WidgetStatePropertyAll(0),
-                  shape: WidgetStatePropertyAll(
-                    RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                ),
-                bottomSheetTheme: BottomSheetThemeData(
-                  backgroundColor: lightScheme.surfaceContainerLow,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  constraints: AppPlatform.lacksPhonePlugins
-                      ? const BoxConstraints(maxWidth: 640)
-                      : null,
-                ),
-                snackBarTheme: SnackBarThemeData(
-                  backgroundColor: lightScheme.inverseSurface,
-                  contentTextStyle: TextStyle(color: lightScheme.onInverseSurface),
-                  actionTextColor: lightScheme.inversePrimary,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                pageTransitionsTheme: pageTransition,
+              }
+            }
+            return const Locale('en');
+          },
+          themeMode: currentMode,
+          // A new book recolors every surface under Tonal, not only the
+          // accent, so the change is given longer to fade.
+          themeAnimationDuration: isTonal
+              ? const Duration(milliseconds: 450)
+              : kThemeAnimationDuration,
+          theme: ThemeData(
+            useMaterial3: true,
+            colorScheme: lightScheme,
+            fontFamilyFallback: cjkFallback,
+            scaffoldBackgroundColor: lightScheme.surface,
+            // Ink ripples ghost on e-ink, so touch feedback goes silent.
+            splashFactory: isEink ? NoSplash.splashFactory : null,
+            highlightColor: isEink ? Colors.transparent : null,
+            cardTheme: CardThemeData(
+              color: lightScheme.surfaceContainerHigh,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                // Near-white surfaces blend together on e-ink; a hairline
+                // keeps cards readable as cards.
+                side: isEink
+                    ? const BorderSide(color: Colors.black38)
+                    : BorderSide.none,
               ),
-              darkTheme: ThemeData(
-                useMaterial3: true,
-                colorScheme: darkScheme,
-                fontFamilyFallback: cjkFallback,
-                scaffoldBackgroundColor: darkScheme.surface,
-                cardTheme: CardThemeData(
-                  color: darkScheme.surfaceContainerHigh,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                navigationBarTheme: NavigationBarThemeData(
-                  backgroundColor: darkScheme.surface,
-                  indicatorColor: darkScheme.primary.withValues(alpha: 0.15),
-                  iconTheme: WidgetStateProperty.resolveWith(
-                    (states) => IconThemeData(
-                      size: 24,
-                      color: states.contains(WidgetState.selected)
-                          ? darkScheme.primary
-                          : darkScheme.onSurfaceVariant,
+            ),
+            navigationBarTheme: NavigationBarThemeData(
+              backgroundColor: lightScheme.surface,
+              // E-ink: a solid black pill with a white icon beats a 15%
+              // tint that dithers away.
+              indicatorColor: isEink
+                  ? Colors.black
+                  : lightScheme.primary.withValues(alpha: 0.15),
+              iconTheme: isEink
+                  ? WidgetStateProperty.resolveWith(
+                      (states) => IconThemeData(
+                        color: states.contains(WidgetState.selected)
+                            ? Colors.white
+                            : Colors.black,
+                      ),
+                    )
+                  // The selected tab wears the app's color.
+                  : WidgetStateProperty.resolveWith(
+                      (states) => IconThemeData(
+                        size: 24,
+                        color: states.contains(WidgetState.selected)
+                            ? lightScheme.primary
+                            : lightScheme.onSurfaceVariant,
+                      ),
                     ),
-                  ),
-                  labelTextStyle: WidgetStatePropertyAll(
-                    TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: darkScheme.onSurfaceVariant,
-                    ),
-                  ),
+              labelTextStyle: WidgetStatePropertyAll(
+                TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: lightScheme.onSurfaceVariant,
                 ),
-                appBarTheme: AppBarTheme(
-                  backgroundColor: darkScheme.surface,
-                  surfaceTintColor: Colors.transparent,
-                  scrolledUnderElevation: 0,
-                ),
-                searchBarTheme: SearchBarThemeData(
-                  backgroundColor: WidgetStatePropertyAll(
-                    darkScheme.surfaceContainerHigh,
-                  ),
-                  elevation: const WidgetStatePropertyAll(0),
-                  shape: WidgetStatePropertyAll(
-                    RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                ),
-                bottomSheetTheme: BottomSheetThemeData(
-                  backgroundColor: isTonal
-                      ? darkScheme.surfaceContainer
-                      : (isFlat ? Colors.black : const Color(0xFF1A1A1A)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  constraints: AppPlatform.lacksPhonePlugins
-                      ? const BoxConstraints(maxWidth: 640)
-                      : null,
-                ),
-                snackBarTheme: SnackBarThemeData(
-                  backgroundColor: darkScheme.surfaceContainerHighest,
-                  contentTextStyle: TextStyle(color: darkScheme.onSurface),
-                  actionTextColor: darkScheme.primary,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                pageTransitionsTheme: pageTransition,
               ),
-              home: KeepInsets(child: AuthGate(setupLinkStream: setupLinkStream)),
-            );
+            ),
+            appBarTheme: AppBarTheme(
+              backgroundColor: lightScheme.surface,
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+            ),
+            searchBarTheme: SearchBarThemeData(
+              backgroundColor: WidgetStatePropertyAll(
+                lightScheme.surfaceContainerHigh,
+              ),
+              elevation: const WidgetStatePropertyAll(0),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+            bottomSheetTheme: BottomSheetThemeData(
+              backgroundColor: lightScheme.surfaceContainerLow,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              constraints: AppPlatform.lacksPhonePlugins
+                  ? const BoxConstraints(maxWidth: 640)
+                  : null,
+            ),
+            snackBarTheme: SnackBarThemeData(
+              backgroundColor: lightScheme.inverseSurface,
+              contentTextStyle: TextStyle(color: lightScheme.onInverseSurface),
+              actionTextColor: lightScheme.inversePrimary,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            pageTransitionsTheme: pageTransition,
+          ),
+          darkTheme: ThemeData(
+            useMaterial3: true,
+            colorScheme: darkScheme,
+            fontFamilyFallback: cjkFallback,
+            scaffoldBackgroundColor: darkScheme.surface,
+            cardTheme: CardThemeData(
+              color: darkScheme.surfaceContainerHigh,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            navigationBarTheme: NavigationBarThemeData(
+              backgroundColor: darkScheme.surface,
+              indicatorColor: darkScheme.primary.withValues(alpha: 0.15),
+              iconTheme: WidgetStateProperty.resolveWith(
+                (states) => IconThemeData(
+                  size: 24,
+                  color: states.contains(WidgetState.selected)
+                      ? darkScheme.primary
+                      : darkScheme.onSurfaceVariant,
+                ),
+              ),
+              labelTextStyle: WidgetStatePropertyAll(
+                TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: darkScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            appBarTheme: AppBarTheme(
+              backgroundColor: darkScheme.surface,
+              surfaceTintColor: Colors.transparent,
+              scrolledUnderElevation: 0,
+            ),
+            searchBarTheme: SearchBarThemeData(
+              backgroundColor: WidgetStatePropertyAll(
+                darkScheme.surfaceContainerHigh,
+              ),
+              elevation: const WidgetStatePropertyAll(0),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+            bottomSheetTheme: BottomSheetThemeData(
+              backgroundColor: isTonal
+                  ? darkScheme.surfaceContainer
+                  : (isFlat ? Colors.black : const Color(0xFF1A1A1A)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              constraints: AppPlatform.lacksPhonePlugins
+                  ? const BoxConstraints(maxWidth: 640)
+                  : null,
+            ),
+            snackBarTheme: SnackBarThemeData(
+              backgroundColor: darkScheme.surfaceContainerHighest,
+              contentTextStyle: TextStyle(color: darkScheme.onSurface),
+              actionTextColor: darkScheme.primary,
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            pageTransitionsTheme: pageTransition,
+          ),
+          home: KeepInsets(child: AuthGate(setupLinkStream: setupLinkStream)),
+        );
       },
     );
   }
@@ -963,16 +1057,25 @@ class _AuthGateState extends State<AuthGate> {
     final link = TvPairLink.parse(uri);
     final l = AppLocalizations.of(context)!;
     if (link == null) {
-      showOverlayToast(context, l.setupLinkInvalid, icon: Icons.error_outline_rounded);
+      showOverlayToast(
+        context,
+        l.setupLinkInvalid,
+        icon: Icons.error_outline_rounded,
+      );
       return;
     }
     if (!context.read<AuthProvider>().isAuthenticated) {
-      showOverlayToast(context, l.signInTvNotSignedIn, icon: Icons.tv_off_rounded);
+      showOverlayToast(
+        context,
+        l.signInTvNotSignedIn,
+        icon: Icons.tv_off_rounded,
+      );
       return;
     }
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(builder: (_) => SignInTvScreen(link: link)),
-    );
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(MaterialPageRoute<void>(builder: (_) => SignInTvScreen(link: link)));
   }
 
   Future<void> _initServices() async {
@@ -985,7 +1088,9 @@ class _AuthGateState extends State<AuthGate> {
         ApiService.deviceManufacturer = info.manufacturer;
         ApiService.deviceModel = info.model;
         ApiService.deviceSdkInt = info.version.sdkInt;
-        AppPlatform.isTv = info.systemFeatures.contains('android.software.leanback');
+        AppPlatform.isTv = info.systemFeatures.contains(
+          'android.software.leanback',
+        );
       } else if (AppPlatform.isIOS) {
         final info = await DeviceInfoPlugin().iosInfo;
         ApiService.deviceManufacturer = 'Apple';
@@ -994,7 +1099,8 @@ class _AuthGateState extends State<AuthGate> {
         // Audiobookshelf names a device by maker and model, and writes
         // "Unknown" for a missing maker.
         ApiService.deviceManufacturer = 'Microsoft';
-        ApiService.deviceModel = (await DeviceInfoPlugin().windowsInfo).productName;
+        ApiService.deviceModel =
+            (await DeviceInfoPlugin().windowsInfo).productName;
       } else if (AppPlatform.isWeb) {
         final info = await DeviceInfoPlugin().webBrowserInfo;
         final (maker, browser) = switch (info.browserName) {
@@ -1015,7 +1121,9 @@ class _AuthGateState extends State<AuthGate> {
           TargetPlatform.iOS => 'iPhone or iPad',
           _ => null,
         };
-        ApiService.deviceModel = system == null ? browser : '$browser on $system';
+        ApiService.deviceModel = system == null
+            ? browser
+            : '$browser on $system';
       }
     } catch (_) {}
 
@@ -1057,31 +1165,41 @@ class _AuthGateState extends State<AuthGate> {
     tonalNotifier.value = await PlayerSettings.getTonalBackground();
     applyEinkModeTheme(await PlayerSettings.getEinkMode());
     // A TV has only the Expressive look.
-    setExpressiveLook(AppPlatform.isTv || await PlayerSettings.getMaterialExpressive());
+    setExpressiveLook(
+      AppPlatform.isTv || await PlayerSettings.getMaterialExpressive(),
+    );
     colorSourceNotifier.value = await PlayerSettings.getColorSource();
     manualSeedNotifier.value = Color(await PlayerSettings.getManualSeedColor());
     await applyWallpaperSeed();
-    gradientIntensityNotifier.value = await PlayerSettings.getGradientIntensity();
+    gradientIntensityNotifier.value =
+        await PlayerSettings.getGradientIntensity();
     applyTonalStrength(await PlayerSettings.getTonalStrength());
-    useColorEverywhereNotifier.value = await PlayerSettings.getUseColorEverywhere();
+    useColorEverywhereNotifier.value =
+        await PlayerSettings.getUseColorEverywhere();
     trueCoverColorsNotifier.value = await PlayerSettings.getTrueCoverColors();
     coloredIconsNotifier.value = await PlayerSettings.getColoredIcons();
-    snappyTransitionsNotifier.value = await PlayerSettings.getSnappyTransitions();
+    snappyTransitionsNotifier.value =
+        await PlayerSettings.getSnappyTransitions();
     motionLevelNotifier.value = await PlayerSettings.getMotionLevel();
     classicWordingNotifier.value = await PlayerSettings.getClassicWording();
-    PlayerSettings.showExplicitBadge = await PlayerSettings.getShowExplicitBadge();
+    PlayerSettings.showExplicitBadge =
+        await PlayerSettings.getShowExplicitBadge();
     PlayerSettings.showEbookBadge = await PlayerSettings.getShowEbookBadge();
     PlayerSettings.mp3IndexSeeking = await PlayerSettings.getMp3IndexSeeking();
-    PlayerSettings.serialResumeMode = await PlayerSettings.getSerialResumeMode();
+    PlayerSettings.serialResumeMode =
+        await PlayerSettings.getSerialResumeMode();
     PlayerSettings.serialCaughtUpAction =
         await PlayerSettings.getSerialCaughtUpAction();
+    PlayerSettings.serialFollowMode =
+        await PlayerSettings.getSerialFollowMode();
     PlayerSettings.autoRemoveFinishedFromAbsorbing =
         await PlayerSettings.getAutoRemoveFinishedFromAbsorbing();
     PlayerSettings.serialUpdateNoticeEveryStart =
         await PlayerSettings.getSerialUpdateNoticeEveryStart();
     PlayerSettings.coverSize = await PlayerSettings.getCoverSize();
     PlayerSettings.cardButtonFill = await PlayerSettings.getCardButtonFill();
-    PlayerSettings.cardControlShapes = await PlayerSettings.getCardControlShapes();
+    PlayerSettings.cardControlShapes =
+        await PlayerSettings.getCardControlShapes();
     PlayerSettings.haptics = await PlayerSettings.getHaptics();
     await PlayerSettings.getCardBackground();
     // Rotation lock: main() applied it before scope was active, so that pass
@@ -1216,7 +1334,8 @@ class _AuthGateState extends State<AuthGate> {
       // (so we get real UIKit system icon types like `.play`, `.search`).
       // Depends on AudioPlayerService + HomeWidgetService so they're ready
       // when the shortcut handler fires.
-      if (!AppPlatform.lacksPhonePlugins && !AppPlatform.isTv) await QuickActionsService().init();
+      if (!AppPlatform.lacksPhonePlugins && !AppPlatform.isTv)
+        await QuickActionsService().init();
     } catch (e) {
       debugPrint('[Init] Service init failed: $e');
     }
@@ -1229,7 +1348,9 @@ class _AuthGateState extends State<AuthGate> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     if (!auth.isLoading && _pendingSetupLink != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _tryHandleSetupLink());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _tryHandleSetupLink(),
+      );
     }
 
     if (auth.isLoading) {
@@ -1260,9 +1381,9 @@ class _AppScrollBehavior extends MaterialScrollBehavior {
 
   @override
   Set<PointerDeviceKind> get dragDevices => {
-        PointerDeviceKind.touch,
-        PointerDeviceKind.mouse,
-        PointerDeviceKind.trackpad,
-        PointerDeviceKind.stylus,
-      };
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+  };
 }

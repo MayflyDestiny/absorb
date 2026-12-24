@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show compute, debugPrint;
 import 'package:http/http.dart' as http;
 import 'api_service.dart';
 import 'download_service.dart';
@@ -10,6 +10,59 @@ import 'playback_quiet_gate.dart';
 import 'scoped_prefs.dart';
 import 'serial_tracking_service.dart';
 import 'sync_logic.dart';
+
+/// Merge the server's progress rows into the stored `server_positions` map
+/// off the UI isolate. Returns the encoded map when it changed, or null when
+/// nothing moved. Kept top-level so [compute] can send it to a worker.
+String? _mergeSeenServerPositions(Map<String, dynamic> message) {
+  final current = message['current'] as String?;
+  final entries = (message['entries'] as List?) ?? const [];
+  Map<String, dynamic> seen;
+  if (current == null || current.isEmpty) {
+    seen = <String, dynamic>{};
+  } else {
+    try {
+      final decoded = jsonDecode(current);
+      seen = decoded is Map<String, dynamic>
+          ? decoded
+          : Map<String, dynamic>.from(decoded as Map);
+    } catch (_) {
+      seen = <String, dynamic>{};
+    }
+  }
+  var changed = false;
+  for (final raw in entries) {
+    if (raw is! Map) continue;
+    final mp = raw;
+    final itemId = mp['libraryItemId'] as String?;
+    if (itemId == null) continue;
+    final episodeId = mp['episodeId'] as String?;
+    final key = episodeId != null ? '$itemId-$episodeId' : itemId;
+    if (mp['isFinished'] == true) {
+      if (seen.remove(key) != null) changed = true;
+      continue;
+    }
+    // A percent with a currentTime of 0 is no place at all.
+    if (mp['positionUnknown'] == true) continue;
+    final time = (mp['currentTime'] as num?)?.toDouble() ?? 0;
+    final update = (mp['lastUpdate'] as num?)?.toInt() ?? 0;
+    if (time <= 0 || update <= 0) continue;
+    final old = seen[key];
+    final oldUpdate = (old is Map ? (old['u'] as num?)?.toInt() : null) ?? 0;
+    if (oldUpdate > update) continue;
+    if (oldUpdate == update &&
+        (old is Map ? (old['t'] as num?)?.toDouble() : null) == time) {
+      continue;
+    }
+    seen[key] = {
+      't': time,
+      'd': (mp['duration'] as num?)?.toDouble() ?? 0,
+      'u': update,
+    };
+    changed = true;
+  }
+  return changed ? jsonEncode(seen) : null;
+}
 
 /// Manages local progress storage and server sync.
 /// Progress is ALWAYS saved locally first, then synced to server when online.
@@ -163,6 +216,82 @@ class ProgressSyncService {
     return true;
   }
 
+  /// Cache the server's progress rows for [entries] in one pass: one read of
+  /// `pending_syncs`, one batch read of the stored progress records, and only
+  /// the rows that actually changed are written back. Used by the foreground
+  /// refresh loop so a large library doesn't issue hundreds of read/write
+  /// sequences on the UI isolate.
+  Future<void> cacheServerProgressBatch(
+    Iterable<({
+      String itemId,
+      double currentTime,
+      double duration,
+      int? serverUpdate,
+    })> entries,
+  ) async {
+    final list = entries.toList();
+    if (list.isEmpty) return;
+    final pending = (await ScopedPrefs.getStringList('pending_syncs')).toSet();
+    final keys = <String>[];
+    final candidates = <({
+      String itemId,
+      double currentTime,
+      double duration,
+      int? serverUpdate,
+    })>[];
+    for (final e in list) {
+      if (pending.contains(e.itemId)) continue;
+      candidates.add(e);
+      keys.add('progress_${e.itemId}');
+    }
+    if (candidates.isEmpty) return;
+    final existing = await ScopedPrefs.getStrings(keys);
+    final writes = <String, String>{};
+    var skippedOlder = 0;
+    for (final e in candidates) {
+      final raw = existing['progress_${e.itemId}'];
+      Map<String, dynamic>? old;
+      if (raw != null) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) old = decoded;
+        } catch (_) {}
+      }
+      final serverUpdate = e.serverUpdate;
+      if (serverUpdate != null) {
+        final savedAt = (old?['timestamp'] as num?)?.toInt() ?? 0;
+        if (savedAt > 0 && serverUpdate <= savedAt) {
+          skippedOlder++;
+          continue;
+        }
+      }
+      // Already holds this exact server snapshot (timestamp 0 is how a
+      // server-cached row is marked): don't rewrite it on every refresh.
+      if (old != null &&
+          old['currentTime'] == e.currentTime &&
+          old['duration'] == e.duration &&
+          old['isFinished'] == false &&
+          old['speed'] == 1.0 &&
+          old['timestamp'] == 0) {
+        continue;
+      }
+      final data = {
+        'itemId': e.itemId,
+        'currentTime': e.currentTime,
+        'duration': e.duration,
+        'speed': 1.0,
+        'isFinished': false,
+        'timestamp': 0,
+      };
+      writes['progress_${e.itemId}'] = jsonEncode(data);
+    }
+    if (writes.isNotEmpty) await ScopedPrefs.setStrings(writes);
+    if (skippedOlder > 0 || writes.isNotEmpty) {
+      debugPrint('[Sync] Cached server progress: ${writes.length} written, '
+          '$skippedOlder older than local, ${list.length} total');
+    }
+  }
+
   /// Get locally saved progress for an item.
   Future<Map<String, dynamic>?> getLocal(String itemId) async {
     final json = await ScopedPrefs.getString('progress_$itemId');
@@ -235,34 +364,20 @@ class ProgressSyncService {
   Future<void> _seenWrites = Future.value();
 
   Future<void> _rememberServerProgress(List<Map<String, dynamic>> entries) async {
-    final seen = await _seenPositions();
-    var changed = false;
-    for (final mp in entries) {
-      final itemId = mp['libraryItemId'] as String?;
-      if (itemId == null) continue;
-      final episodeId = mp['episodeId'] as String?;
-      final key = episodeId != null ? '$itemId-$episodeId' : itemId;
-      if (mp['isFinished'] == true) {
-        if (seen.remove(key) != null) changed = true;
-        continue;
-      }
-      // A percent with a currentTime of 0 is no place at all.
-      if (mp['positionUnknown'] == true) continue;
-      final time = (mp['currentTime'] as num?)?.toDouble() ?? 0;
-      final update = (mp['lastUpdate'] as num?)?.toInt() ?? 0;
-      if (time <= 0 || update <= 0) continue;
-      final old = seen[key] as Map<String, dynamic>?;
-      final oldUpdate = (old?['u'] as num?)?.toInt() ?? 0;
-      if (oldUpdate > update) continue;
-      if (oldUpdate == update && (old?['t'] as num?)?.toDouble() == time) continue;
-      seen[key] = {
-        't': time,
-        'd': (mp['duration'] as num?)?.toDouble() ?? 0,
-        'u': update,
-      };
-      changed = true;
-    }
-    if (changed) await ScopedPrefs.setString(_seenKey, jsonEncode(seen));
+    if (entries.isEmpty) return;
+    final current = await ScopedPrefs.getString(_seenKey);
+    // A full progress list can be hundreds of books: parsing, merging and
+    // re-encoding it on the UI isolate is exactly the work that stalled the
+    // first scroll after unlocking. Keep small deltas inline; send the whole
+    // list to a worker isolate.
+    final message = <String, dynamic>{
+      'current': current,
+      'entries': entries,
+    };
+    final updated = entries.length >= 24
+        ? await compute(_mergeSeenServerPositions, message)
+        : _mergeSeenServerPositions(message);
+    if (updated != null) await ScopedPrefs.setString(_seenKey, updated);
   }
 
   /// The last position the server reported for an item:

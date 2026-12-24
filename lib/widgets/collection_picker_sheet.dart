@@ -91,7 +91,7 @@ class _CollectionPickerSheetState extends State<CollectionPickerSheet> {
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          16, 8, 16, 16 + MediaQuery.of(context).viewInsets.bottom,
+          16, 8, 16, 16 + MediaQuery.viewInsetsOf(context).bottom,
         ),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           // Grab handle

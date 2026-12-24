@@ -10354,7 +10354,7 @@ if (AppPlatform.isTv) viewer = ExcludeFocus(child: viewer);
           Positioned(
             left: 12,
             right: 12,
-            bottom: MediaQuery.of(context).padding.bottom + 16,
+            bottom: MediaQuery.paddingOf(context).bottom + 16,
             child: ReaderPopIn(
               alignment: Alignment.bottomCenter,
               child: _selectionRect != null && _selectionCfi != null ? _selectionToolbar(cs) : null,

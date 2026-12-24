@@ -265,7 +265,7 @@ class _ChapterDownloadSheetState extends State<_ChapterDownloadSheet> {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final height = MediaQuery.of(context).size.height * 0.75;
+    final height = MediaQuery.sizeOf(context).height * 0.75;
     return _SheetFrame(accent: widget.accent, height: height, children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -655,7 +655,7 @@ class _DownloadedChaptersSheetState extends State<_DownloadedChaptersSheet> {
     final l = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final height = MediaQuery.of(context).size.height * 0.6;
+    final height = MediaQuery.sizeOf(context).height * 0.6;
     final saved = _saved.length;
     final total = widget.chapters.length;
     return _SheetFrame(accent: widget.accent, height: height, children: [

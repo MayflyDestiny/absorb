@@ -21,7 +21,9 @@ import 'absorbing_shared.dart' show CoverPlaceholder, OutsideShadowDecoration;
 import 'adaptive_modal.dart';
 import 'books_sheet_shared.dart';
 import 'desktop_wheel_scroll_region.dart';
+import 'glass_look.dart' show softCardCorners;
 import 'grow_from_origin.dart';
+import 'stable_cached_network_image.dart';
 import 'tap_spot.dart';
 import 'reader_frame.dart';
 import 'reduce_motion.dart';
@@ -939,8 +941,10 @@ class BookDetailsCardRoute<T> extends PopupRoute<T> {
 
   /// Where the details rest once open.
   Rect _place(BuildContext context) {
-    if (face == null || !workspace) return PlayerCardSlot.details(context, workspace: workspace);
-    return PlayerCardSlot.detailsWithin(_faceAt(context), MediaQuery.sizeOf(context));
+    final front = face;
+    if (front == null) return PlayerCardSlot.of(context, workspace: workspace);
+    final faceRect = _faceAt(context);
+    return workspace ? PlayerCardSlot.detailsWithin(faceRect, MediaQuery.sizeOf(context)) : faceRect;
   }
 
   /// How far a card turning over has grown from the player card's size to
@@ -1143,11 +1147,6 @@ class _BookDetailsCardState extends State<_BookDetailsCard> {
     );
   }
 
-  /// Fully open on a phone its corners are square, as the full player's are.
-  /// The screen rounds them itself, and rounded here they showed as cut
-  /// corners in the recent apps view.
-  bool _open(double t) => !_route.workspace && t >= 1;
-
   Rect? _landing() {
     final landing = _route._landingKey.currentContext?.findRenderObject();
     final content = _route._contentKey.currentContext?.findRenderObject();
@@ -1162,17 +1161,25 @@ class _BookDetailsCardState extends State<_BookDetailsCard> {
     final route = _route;
     // Turning into a card that is growing, it stays laid out as it was.
     final slotSize = _size = route._turnsTo != null && _size != null ? _size! : route._place(context).size;
-    // Open on a phone it fills the screen, so what is on it keeps clear of
-    // the status bar, and of the camera on its side.
+    final frontFace = route.front;
+    final fills = frontFace?.faceFillsScreen ?? false;
+    final sideways = !route.workspace && PhoneSideways.of(context);
+    // The card rests inside the screen bounds unless it is a player card
+    // turned over while grown to the full screen.
     final EdgeInsets inset;
-    if (route.workspace) {
-      inset = EdgeInsets.zero;
-    } else if (PhoneSideways.of(context)) {
-      inset = PhoneSideways.covered(MediaQuery.paddingOf(context));
+    if (sideways) {
+      // The card runs on under the camera, with what is on it kept clear.
+      final all = PhoneSideways.covered(MediaQuery.paddingOf(context));
+      final reaches = fills
+          ? all
+          : PhoneSideways.into(all, PhoneSideways.card(screen, MediaQuery.paddingOf(context)), screen);
+      inset = fills ? reaches : EdgeInsets.only(left: reaches.left, right: reaches.right);
     } else {
-      inset = MediaQuery.paddingOf(context);
+      inset = fills ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
     }
-    final radius = route.workspace ? 20.0 : ScreenCorner.of(context);
+    final radius = route.workspace
+        ? 20.0
+        : (frontFace?.faceRadius ?? (softCardCorners ? 34.0 : 24.0));
     final content = RepaintBoundary(key: route._bodyKey, child: _content(context, slotSize, inset));
 
     // Frosted like the workspace's other pop-ups when that look is on.
@@ -1215,7 +1222,7 @@ class _BookDetailsCardState extends State<_BookDetailsCard> {
           final grown = route._grownAt(t);
           final shape = grown == 1 ? slot : Rect.lerp(route._faceAt(context), slot, grown)!;
           final scale = math.max(shape.width / slot.width, shape.height / slot.height);
-          final corner = _open(math.min(grown, t)) ? 0.0 : lerpDouble(front.faceRadius, radius, grown)!;
+          final corner = lerpDouble(front.faceRadius, radius, grown)!;
           layers = [
             Positioned.fromRect(
               rect: shape,
@@ -1266,7 +1273,7 @@ class _BookDetailsCardState extends State<_BookDetailsCard> {
               ? slot.shift(Offset(0, (screen.height - slot.top) * (1 - t)))
               : Rect.lerp(from, slot, t)!;
           final scale = math.max(shape.width / slot.width, shape.height / slot.height);
-          final corner = _open(t) ? 0.0 : lerpDouble(from == null ? radius : origin?.radius ?? 12, radius, t)!;
+          final corner = lerpDouble(from == null ? radius : origin?.radius ?? 12, radius, t)!;
           layers = [
             Positioned.fromRect(
               rect: shape,
@@ -1483,8 +1490,8 @@ class _PullToClosePhysics extends ScrollPhysics {
 
 /// An item's cover at full size, laid over the tile's smaller one while it
 /// grows so it lands sharp and with the card's own corners.
-Widget? fullSizeCover(LibraryProvider lib, String itemId, {required bool square}) {
-  final url = lib.getCoverUrl(itemId, width: 800);
+Widget? fullSizeCover(LibraryProvider lib, String itemId, {required bool square, int width = 800}) {
+  final url = lib.getCoverUrl(itemId, width: width);
   if (url == null) return null;
   final fit = square ? BoxFit.contain : BoxFit.cover;
   if (isLocalFilePath(url)) {
@@ -1493,6 +1500,7 @@ Widget? fullSizeCover(LibraryProvider lib, String itemId, {required bool square}
   return CachedNetworkImage(
     imageRenderMethodForWeb: ImageRenderMethodForWeb.HttpGet,
     imageUrl: url,
+    cacheKey: stableCoverCacheKey(url, updatedAt: lib.itemUpdatedAt(itemId)),
     fit: fit,
     httpHeaders: lib.mediaHeaders,
     fadeInDuration: const Duration(milliseconds: 150),

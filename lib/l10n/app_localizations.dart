@@ -1416,6 +1416,24 @@ abstract class AppLocalizations {
   /// **'Resume, completion and notice behavior for serial updates'**
   String get serialSettingsSubtitle;
 
+  /// No description provided for @serialFollowModeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow mode'**
+  String get serialFollowModeTitle;
+
+  /// No description provided for @serialFollowModeAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto follow'**
+  String get serialFollowModeAuto;
+
+  /// No description provided for @serialFollowModeManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Manual follow'**
+  String get serialFollowModeManual;
+
   /// No description provided for @serialResumePositionTitle.
   ///
   /// In en, this message translates to:
@@ -30988,6 +31006,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing in {year} yet'**
   String yirNothing(int year);
+
+  /// No description provided for @searchExitOnOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit search on open'**
+  String get searchExitOnOpen;
+
+  /// No description provided for @searchExitOnOpenOnSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening a book from the library search returns to the book grid'**
+  String get searchExitOnOpenOnSubtitle;
+
+  /// No description provided for @searchExitOnOpenOffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the search results open behind the book'**
+  String get searchExitOnOpenOffSubtitle;
 
   /// No description provided for @appShellDockTab.
   ///

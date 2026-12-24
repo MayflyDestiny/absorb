@@ -790,31 +790,44 @@ class LibraryProvider extends ChangeNotifier
     // a server switch). A 5s startup cooldown must not swallow a refresh the
     // user just asked for; the startup duplicate is absorbed by
     // loadLibraries() using the non-forced path instead.
-    await loadPersonalizedView(force: true);
-    // The whole-progress pull (/api/me/progress — the full mediaProgress list)
-    // is the heaviest cold-start request. It yields to a playback start inside
-    // _refreshProgress, so the audio's requests get the bandwidth first; the
-    // UI paints from the disk-cached progress meanwhile.
-    await _refreshProgress();
+    // Personalized shelves and the whole-progress pull are independent
+    // requests: run them together (as upstream does) so unlocking doesn't
+    // wait for one round trip before starting the other.
+    await Future.wait([
+      loadPersonalizedView(force: true),
+      // The whole-progress pull (/api/me/progress — the full mediaProgress
+      // list) is the heaviest cold-start request. It yields to a playback
+      // start inside _refreshProgress, so the audio's requests get the
+      // bandwidth first; the UI paints from the disk-cached progress meanwhile.
+      _refreshProgress(),
+    ]);
     _localProgressOverrides
         .removeWhere((itemId, _) => !pendingSyncs.contains(itemId));
     _locallyFinishedItems
         .removeWhere((itemId) => !pendingSyncs.contains(itemId));
+    // Cache the server rows in one batched pass instead of awaiting one
+    // read/write per book on the UI isolate.
     final sync = ProgressSyncService();
+    final cacheEntries = <({
+      String itemId,
+      double currentTime,
+      double duration,
+      int? serverUpdate,
+    })>[];
     for (final entry in _progressMap.entries) {
-      final itemId = entry.key;
       final mp = entry.value;
       final currentTime = (mp['currentTime'] as num?)?.toDouble() ?? 0;
       final duration = (mp['duration'] as num?)?.toDouble() ?? 0;
       if (duration > 0 && currentTime > 0) {
-        await sync.cacheServerProgress(
-          itemId: itemId,
+        cacheEntries.add((
+          itemId: entry.key,
           currentTime: currentTime,
           duration: duration,
           serverUpdate: (mp['lastUpdate'] as num?)?.toInt() ?? 0,
-        );
+        ));
       }
     }
+    await sync.cacheServerProgressBatch(cacheEntries);
     notifyListeners();
   }
 
@@ -828,8 +841,11 @@ class LibraryProvider extends ChangeNotifier
     }
     _lastProgressOnlyRefreshAt = now;
     await ProgressSyncService().flushPendingSync(api: _api!);
-    await _refreshProgress();
-    notifyListeners();
+    final changed = await _refreshProgress();
+    if (changed) {
+      notifyListeners();
+    } else {
+    }
   }
 
   Future<void> loadSeries({String sort = 'addedAt', int desc = 1}) async {
@@ -855,7 +871,7 @@ class LibraryProvider extends ChangeNotifier
               final id = b['id'] as String?;
               final ts = b['updatedAt'] as num?;
               if (id != null && ts != null) {
-                registerUpdatedAt(id, ts.toInt(), item: b);
+                registerUpdatedAt(id, ts.toInt(), item: b, notify: false);
               }
             }
           }

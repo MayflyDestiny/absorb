@@ -42,11 +42,14 @@ class ReduceMotion extends StatelessWidget {
         valueListenable: level,
         child: child,
         builder: (context, level, child) {
+          // Normal/faster needs nothing: hand the already-built child back
+          // instead of rebuilding a root MediaQuery (and depending on every
+          // MediaQuery field) on each resume/layout pass.
+          if (level != MotionLevel.off) return child!;
+          if (MediaQuery.disableAnimationsOf(context)) return child!;
           final media = MediaQuery.of(context);
           return MediaQuery(
-            data: level == MotionLevel.off && !media.disableAnimations
-                ? media.copyWith(disableAnimations: true)
-                : media,
+            data: media.copyWith(disableAnimations: true),
             child: child!,
           );
         },

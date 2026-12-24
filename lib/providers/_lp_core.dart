@@ -1,13 +1,31 @@
 part of 'library_provider.dart';
 
 mixin _CoreMixin on ChangeNotifier, _StateMixin {
+  // Coalesce same-turn notifies. The background catch-up fires
+  // notifyListeners in pairs (data landing in the same event turn), and each
+  // one rebuilt every watching page; merging them into one per event turn
+  // halves the rebuild burst right after unlocking.
+  bool _notifyQueued = false;
+  @override
+  void notifyListeners() {
+    if (_notifyQueued) return;
+    _notifyQueued = true;
+    scheduleMicrotask(() {
+      _notifyQueued = false;
+      super.notifyListeners();
+    });
+  }
+
   // ── Rolling download opt-in ──
 
   bool isRollingDownloadEnabled(String seriesOrShowId) =>
       _rollingDownloadSeries.contains(seriesOrShowId);
 
-  Future<void> enableRollingDownload(String seriesOrShowId,
-      {String? name, String? kind}) async {
+  Future<void> enableRollingDownload(
+    String seriesOrShowId, {
+    String? name,
+    String? kind,
+  }) async {
     _rollingDownloadSeries.add(seriesOrShowId);
     _rememberRollingDownloadSource(seriesOrShowId, name: name, kind: kind);
     await _saveRollingDownloadSeries();
@@ -31,8 +49,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     notifyListeners();
   }
 
-  Future<void> toggleRollingDownload(String seriesOrShowId,
-      {String? name, String? kind}) async {
+  Future<void> toggleRollingDownload(
+    String seriesOrShowId, {
+    String? name,
+    String? kind,
+  }) async {
     if (_rollingDownloadSeries.contains(seriesOrShowId)) {
       await disableRollingDownload(seriesOrShowId);
     } else {
@@ -42,8 +63,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
   void _rememberRollingDownloadSource(String id, {String? name, String? kind}) {
     final existing = _rollingDownloadSourceNames[id];
-    final mergedName =
-        (name != null && name.isNotEmpty) ? name : existing?['name'];
+    final mergedName = (name != null && name.isNotEmpty)
+        ? name
+        : existing?['name'];
     _rollingDownloadSourceNames[id] = {
       if (mergedName != null) 'name': mergedName,
       'kind': kind ?? existing?['kind'] ?? 'unknown',
@@ -52,8 +74,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   }
 
   Future<void> _saveRollingDownloadSourceNames() => ScopedPrefs.setString(
-      'rolling_download_source_names',
-      jsonEncode(_rollingDownloadSourceNames));
+    'rolling_download_source_names',
+    jsonEncode(_rollingDownloadSourceNames),
+  );
 
   /// Everything auto-download is currently turned on for, resolved to a name
   /// where we can. The stored set is bare ids with no type, so entries we
@@ -135,11 +158,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   }
 
   Future<void> _loadRollingDownloadSeries() async {
-    _rollingDownloadSeries =
-        (await ScopedPrefs.getStringList('rolling_download_series')).toSet();
+    _rollingDownloadSeries = (await ScopedPrefs.getStringList(
+      'rolling_download_series',
+    )).toSet();
     _rollingDownloadSourceNames = {};
-    final namesJson =
-        await ScopedPrefs.getString('rolling_download_source_names');
+    final namesJson = await ScopedPrefs.getString(
+      'rolling_download_source_names',
+    );
     if (namesJson != null && namesJson.isNotEmpty) {
       try {
         final decoded = jsonDecode(namesJson);
@@ -200,8 +225,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           }
         }
         if (name == null) {
-          final series =
-              await api.getSeriesInfo(id, libraryIds: bookLibraryIds);
+          final series = await api.getSeriesInfo(
+            id,
+            libraryIds: bookLibraryIds,
+          );
           if (series != null) {
             name = series['name'] as String?;
             kind = 'series';
@@ -223,7 +250,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           resolvedAny = true;
         } else {
           debugPrint(
-              '[AutoDL] Unresolved $id (stored kind: ${_rollingDownloadSourceNames[id]?['kind'] ?? 'none'}) - no playlist/collection/series/item answered');
+            '[AutoDL] Unresolved $id (stored kind: ${_rollingDownloadSourceNames[id]?['kind'] ?? 'none'}) - no playlist/collection/series/item answered',
+          );
         }
       }
       if (resolvedAny) notifyListeners();
@@ -234,7 +262,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
   Future<void> _saveRollingDownloadSeries() async {
     await ScopedPrefs.setStringList(
-        'rolling_download_series', _rollingDownloadSeries.toList());
+      'rolling_download_series',
+      _rollingDownloadSeries.toList(),
+    );
   }
 
   // ── Podcast subscription opt-in ──
@@ -276,20 +306,24 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   }
 
   Future<void> _loadSubscribedPodcasts() async {
-    _subscribedPodcasts =
-        (await ScopedPrefs.getStringList('subscribed_podcasts')).toSet();
+    _subscribedPodcasts = (await ScopedPrefs.getStringList(
+      'subscribed_podcasts',
+    )).toSet();
   }
 
   Future<void> _saveSubscribedPodcasts() async {
     await ScopedPrefs.setStringList(
-        'subscribed_podcasts', _subscribedPodcasts.toList());
+      'subscribed_podcasts',
+      _subscribedPodcasts.toList(),
+    );
   }
 
   // ── "Finished this year" local hide list ──
 
   Future<void> _loadYearHidden() async {
-    _yearHiddenIds =
-        (await ScopedPrefs.getStringList('year_hidden_ids')).toSet();
+    _yearHiddenIds = (await ScopedPrefs.getStringList(
+      'year_hidden_ids',
+    )).toSet();
   }
 
   /// Hide a finished book from Absorb's local "finished this year" count and
@@ -325,9 +359,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (!value) {
       _stopServerPingTimer();
       final reachable =
-          await _pingActiveServerWithFallback(const Duration(seconds: 5)) != null;
+          await _pingActiveServerWithFallback(const Duration(seconds: 5)) !=
+          null;
       if (!reachable) {
-        debugPrint('[Library] Manual offline off but server unreachable — staying offline');
+        debugPrint(
+          '[Library] Manual offline off but server unreachable — staying offline',
+        );
         _networkOffline = true;
         // Mirror: the player's offline flag is `known || manual`. With manual
         // now off, only this keeps it offline — otherwise the UI shows the
@@ -381,7 +418,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   Future<bool> tryReconnect() async {
     if (!isOffline) return true;
     if (_isReconnecting) return !isOffline;
-    debugPrint('[Library] tryReconnect: manual=$_manualOffline network=$_networkOffline');
+    debugPrint(
+      '[Library] tryReconnect: manual=$_manualOffline network=$_networkOffline',
+    );
     _isReconnecting = true;
     notifyListeners();
     try {
@@ -404,7 +443,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           return true;
         }
         if (auth.useLocalServer) {
-          debugPrint('[Library] tryReconnect: local unreachable, clearing override');
+          debugPrint(
+            '[Library] tryReconnect: local unreachable, clearing override',
+          );
           auth.clearLocalOverride();
         }
       }
@@ -497,9 +538,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final l = AppLocalizations.of(navigator.context);
     final message = reason == 'network'
         ? (l?.offlineReasonNetworkLost ??
-            'Network connection lost - switched to offline mode')
+              'Network connection lost - switched to offline mode')
         : (l?.offlineReasonServerUnreachable ??
-            'Cannot reach server - switched to offline mode');
+              'Cannot reach server - switched to offline mode');
     showNavigatorOverlayToast(
       navigator,
       message,
@@ -539,8 +580,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             return true;
           }).toList();
     debugPrint(
-        '[Library] Building offline sections: ${downloads.length}/${allDownloads.length} downloads (${isPodcast ? "podcast" : "book"}) '
-        '+${keptEbooks.length} kept ebooks library=$_selectedLibraryId of ${_libraries.length}');
+      '[Library] Building offline sections: ${downloads.length}/${allDownloads.length} downloads (${isPodcast ? "podcast" : "book"}) '
+      '+${keptEbooks.length} kept ebooks library=$_selectedLibraryId of ${_libraries.length}',
+    );
     if (downloads.isEmpty && keptEbooks.isEmpty) {
       _personalizedSections = [];
       _errorMessage = null;
@@ -563,7 +605,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           final session = jsonDecode(dl.sessionData!) as Map<String, dynamic>;
           duration = (session['duration'] as num?)?.toDouble() ?? 0;
           chapters = session['chapters'] as List<dynamic>? ?? [];
-          episodeTitle = session['episodeTitle'] as String? ??
+          episodeTitle =
+              session['episodeTitle'] as String? ??
               session['displayTitle'] as String?;
           final meta = session['mediaMetadata'];
           if (meta is Map) {
@@ -571,7 +614,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             showAuthor = meta['author'] as String? ?? meta['authorName'] as String?;
           }
           ebookFile = resolveEbookFile(
-              session['libraryItem'] as Map<String, dynamic>?);
+            session['libraryItem'] as Map<String, dynamic>?,
+          );
         } catch (_) {}
       }
 
@@ -618,8 +662,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       final progress = _resetItems.contains(dl.itemId)
           ? 0.0
           : _localProgressOverrides[dl.itemId] ??
-              (_progressMap[dl.itemId]?['progress'] as num?)?.toDouble() ??
-              0.0;
+                (_progressMap[dl.itemId]?['progress'] as num?)?.toDouble() ??
+                0.0;
       final isFinished =
           _progressMap[dl.itemId]?['isFinished'] == true || progress >= 0.999;
 
@@ -629,8 +673,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     for (final kept in keptEbooks) {
       Map<String, dynamic>? item;
       try {
-        item = (jsonDecode(kept.sessionData ?? '{}')
-            as Map<String, dynamic>)['libraryItem'] as Map<String, dynamic>?;
+        item =
+            (jsonDecode(kept.sessionData ?? '{}')
+                    as Map<String, dynamic>)['libraryItem']
+                as Map<String, dynamic>?;
       } catch (_) {}
       final ebookFile = resolveEbookFile(item);
       downloadedEntities.add({
@@ -712,7 +758,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           final session = jsonDecode(dl.sessionData!) as Map<String, dynamic>;
           duration = (session['duration'] as num?)?.toDouble() ?? 0;
           chapters = session['chapters'] as List<dynamic>? ?? [];
-          episodeTitle = session['episodeTitle'] as String? ??
+          episodeTitle =
+              session['episodeTitle'] as String? ??
               session['displayTitle'] as String?;
           final meta = session['mediaMetadata'];
           if (meta is Map) {
@@ -720,7 +767,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             showAuthor = meta['author'] as String? ?? meta['authorName'] as String?;
           }
           ebookFile = resolveEbookFile(
-              session['libraryItem'] as Map<String, dynamic>?);
+            session['libraryItem'] as Map<String, dynamic>?,
+          );
         } catch (_) {}
       }
 
@@ -816,7 +864,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// version still falls back to the shared value, so the button doesn't go
   /// blank. Without [versionId] the previous behavior is kept (the most recently
   /// read version, else the item-level value).
-  double getEbookProgress(String? itemId, {String? versionId, bool multiVersion = false}) {
+  double getEbookProgress(
+    String? itemId, {
+    String? versionId,
+    bool multiVersion = false,
+  }) {
     if (itemId == null) return 0;
     final itemLevel =
         ((_progressMap[itemId]?['ebookProgress'] as num?)?.toDouble() ?? 0)
@@ -826,8 +878,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       if (local != null && local > 0) return local.clamp(0.0, 1.0);
       return itemLevel;
     }
-    final versioned =
-        EbookProgressStore.instance.progressForVersion(itemId, versionId);
+    final versioned = EbookProgressStore.instance.progressForVersion(
+      itemId,
+      versionId,
+    );
     if (versioned != null && versioned > 0) return versioned.clamp(0.0, 1.0);
     // No position for this version on this device, and the shared item-level
     // value can't be trusted to belong to it. Only when a *different* version
@@ -845,8 +899,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// Reflect ebook reading progress in the in-memory map right away, so covers
   /// and the detail sheet update on return from the reader instead of waiting
   /// for the server round-trip / socket echo.
-  void applyLocalEbookProgress(String itemId,
-      {required String location, required double progress, bool finished = false}) {
+  void applyLocalEbookProgress(
+    String itemId, {
+    required String location,
+    required double progress,
+    bool finished = false,
+  }) {
     final mp = Map<String, dynamic>.from(_progressMap[itemId] ?? {});
     mp['ebookLocation'] = location;
     mp['ebookProgress'] = progress.clamp(0.0, 1.0);
@@ -907,7 +965,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           _progressMap[e.key] = {
             ...?current,
             'ebookLocation': v['loc'],
-            'ebookProgress': ((v['prog'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
+            'ebookProgress': ((v['prog'] as num?)?.toDouble() ?? 0).clamp(
+              0.0,
+              1.0,
+            ),
           };
           changed = true;
         }
@@ -933,7 +994,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (_resetItems.contains(itemId)) return null;
     final data = _progressMap[itemId];
     if (_locallyFinishedItems.contains(itemId)) {
-      debugPrint('[Progress] getProgressData($itemId) — forcing isFinished from local override (server isFinished=${data?['isFinished']})');
+      debugPrint(
+        '[Progress] getProgressData($itemId) — forcing isFinished from local override (server isFinished=${data?['isFinished']})',
+      );
       return {...?data, 'isFinished': true};
     }
     return data;
@@ -953,7 +1016,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
   /// True if [itemId] currently appears in the personalized "Continue Listening"
   /// shelf. Gates the "Remove from Continue Listening" book action.
-  bool isInContinueListeningShelf(String itemId) => continueShelfOf(itemId) == 'continue-listening';
+  bool isInContinueListeningShelf(String itemId) =>
+      continueShelfOf(itemId) == 'continue-listening';
 
   /// Which Continue shelf shows [itemId], 'continue-listening' or
   /// 'continue-reading', or null. Gates the remove-from-Continue action.
@@ -982,28 +1046,38 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
   List<dynamic> _withoutJustHidden(List<dynamic> sections) {
     final now = DateTime.now();
-    bool stale(String _, DateTime at) => now.difference(at) > const Duration(minutes: 2);
+    bool stale(String _, DateTime at) =>
+        now.difference(at) > const Duration(minutes: 2);
     _hiddenShelfItems.removeWhere(stale);
     _hiddenShelfSeries.removeWhere(stale);
-    if (_hiddenShelfItems.isEmpty && _hiddenShelfSeries.isEmpty) return sections;
+    if (_hiddenShelfItems.isEmpty && _hiddenShelfSeries.isEmpty)
+      return sections;
     bool hidden(String shelf, Object? e) {
       if (e is! Map) return false;
-      if (shelf != 'continue-series') return _hiddenShelfItems.containsKey(e['id']);
+      if (shelf != 'continue-series')
+        return _hiddenShelfItems.containsKey(e['id']);
       final series = [
         ((e['media'] as Map?)?['metadata'] as Map?)?['series'],
         e['series'],
       ].expand((s) => s is List ? s : [s]);
-      return series.any((s) => s is Map && _hiddenShelfSeries.containsKey(s['id']));
+      return series.any(
+        (s) => s is Map && _hiddenShelfSeries.containsKey(s['id']),
+      );
     }
 
     return [
       for (final section in sections)
         if (section is Map<String, dynamic> &&
-            const {'continue-listening', 'continue-reading', 'continue-series'}.contains(section['id']))
+            const {
+              'continue-listening',
+              'continue-reading',
+              'continue-series',
+            }.contains(section['id']))
           {
             ...section,
             'entities': [
-              for (final e in (section['entities'] as List<dynamic>? ?? const []))
+              for (final e
+                  in (section['entities'] as List<dynamic>? ?? const []))
                 if (!hidden(section['id'] as String, e)) e,
             ],
           }
@@ -1022,7 +1096,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// libraryFilters.getLibraryItemsContinueSeries) - so we read the id from
   /// there, not from the entity (book) id.
   String? continueSeriesShelfMatch(Iterable<String> seriesIds) {
-    final wanted = {for (final s in seriesIds) if (s.isNotEmpty) s};
+    final wanted = {
+      for (final s in seriesIds)
+        if (s.isNotEmpty) s,
+    };
     if (wanted.isEmpty) return null;
     String? idFrom(dynamic raw) {
       if (raw is Map<String, dynamic>) {
@@ -1043,7 +1120,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       for (final e in (section['entities'] as List<dynamic>? ?? const [])) {
         if (e is! Map<String, dynamic>) continue;
         final metadata =
-            (e['media'] as Map<String, dynamic>?)?['metadata'] as Map<String, dynamic>?;
+            (e['media'] as Map<String, dynamic>?)?['metadata']
+                as Map<String, dynamic>?;
         final match = idFrom(metadata?['series']) ?? idFrom(e['series']);
         if (match != null) return match;
       }
@@ -1052,7 +1130,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   }
 
   Map<String, dynamic>? getEpisodeProgressData(
-      String itemId, String episodeId) {
+    String itemId,
+    String episodeId,
+  ) {
     final key = '$itemId-$episodeId';
     if (_resetItems.contains(key)) return null;
     final data = _progressMap[key];
@@ -1090,7 +1170,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final media = show['media'] as Map<String, dynamic>? ?? const {};
     final itemId = show['id'] as String? ?? '';
     // Try the server-provided count first.
-    final serverCount = show['numEpisodesIncomplete'] as int? ??
+    final serverCount =
+        show['numEpisodesIncomplete'] as int? ??
         media['numEpisodesIncomplete'] as int?;
     if (serverCount != null) {
       return _adjustedUnfinishedCount(itemId, serverCount);
@@ -1122,9 +1203,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final pending = _pendingUnfinishedDeltas.remove(showId);
     if (pending != null) {
       final prior = _unfinishedCountAdjustments[showId];
-      final from = (prior != null && prior.$1 == serverCount) ? prior.$2 : serverCount;
-      _unfinishedCountAdjustments[showId] =
-          (serverCount, (from + pending).clamp(0, 1 << 30));
+      final from = (prior != null && prior.$1 == serverCount)
+          ? prior.$2
+          : serverCount;
+      _unfinishedCountAdjustments[showId] = (
+        serverCount,
+        (from + pending).clamp(0, 1 << 30),
+      );
     }
     final adj = _unfinishedCountAdjustments[showId];
     if (adj == null) return serverCount;
@@ -1208,10 +1293,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     // The widget stash is a third copy of the position, outside the scoped
     // prefs. Left alone it wins the resume race and the first sync writes the
     // old spot back to the server.
-    unawaited(HomeWidgetService().clearStashedNowPlayingPosition(
-      itemId.length > 36 ? itemId.substring(0, 36) : itemId,
-      itemId.length > 36 ? itemId.substring(37) : null,
-    ));
+    unawaited(
+      HomeWidgetService().clearStashedNowPlayingPosition(
+        itemId.length > 36 ? itemId.substring(0, 36) : itemId,
+        itemId.length > 36 ? itemId.substring(37) : null,
+      ),
+    );
     _progressMap.remove(itemId);
     _localProgressOverrides.remove(itemId);
     _locallyFinishedItems.remove(itemId);
@@ -1226,8 +1313,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _progressMap = {};
     final progressList = auth.userJson?['mediaProgress'] as List<dynamic>?;
     if (progressList != null) {
-      unawaited(ProgressSyncService()
-          .rememberServerProgress(progressList.whereType<Map<String, dynamic>>()));
+      unawaited(
+        ProgressSyncService().rememberServerProgress(
+          progressList.whereType<Map<String, dynamic>>(),
+        ),
+      );
       for (final mp in progressList) {
         if (mp is Map<String, dynamic>) {
           final itemId = mp['libraryItemId'] as String?;
@@ -1251,9 +1341,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (fromServer) _scheduleEbookSpotsSave();
     // Load per-version ebook positions so [getEbookProgress] can report the
     // version last read on this device; rebuild once they're in.
-    unawaited(EbookProgressStore.instance.ensureLoaded().then((_) {
-      notifyListeners();
-    }));
+    unawaited(
+      EbookProgressStore.instance.ensureLoaded().then((_) {
+        notifyListeners();
+      }),
+    );
   }
 
   // Once overlaid here, the position lives in _progressMap like any local
@@ -1286,7 +1378,28 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// path both call this in the same tick, and a finished item can trigger it
   /// again via the stats widget. Without this guard each call hit
   /// `getAllProgress` separately.
-  Future<void> _refreshProgress() {
+  static String _progressEntrySignature(Map<String, dynamic> mp) {
+    return '${mp['currentTime']}|${mp['duration']}|${mp['progress']}|'
+        '${mp['isFinished']}|${mp['lastUpdate']}|${mp['episodeId']}|'
+        '${mp['ebookLocation']}|${mp['ebookProgress']}';
+  }
+
+  static bool _progressMapsDiffer(
+    Map<String, Map<String, dynamic>> before,
+    Map<String, Map<String, dynamic>> after,
+  ) {
+    if (before.length != after.length) return true;
+    for (final entry in after.entries) {
+      final old = before[entry.key];
+      if (old == null) return true;
+      if (_progressEntrySignature(old) != _progressEntrySignature(entry.value)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<bool> _refreshProgress() {
     final existing = _refreshProgressInFlight;
     if (existing != null) return existing;
     final inFlight = _doRefreshProgress();
@@ -1309,8 +1422,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     }
   }
 
-  Future<void> _doRefreshProgress() async {
-    if (_api == null) return;
+  Future<bool> _doRefreshProgress() async {
+    if (_api == null) return false;
     final accountGen = (this as LibraryProvider)._accountLoadGeneration;
     // Cold start: paint progress from the on-disk snapshot before the first
     // network pull lands, so progress bars and shelf membership don't sit
@@ -1319,141 +1432,168 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       _progressCacheRestored = true;
       final cached = await JsonFileCache.readMap(_progressCacheKey());
       if (accountGen != (this as LibraryProvider)._accountLoadGeneration) {
-        return;
+        return false;
       }
       if (cached != null && cached.isNotEmpty) {
-        _progressMap =
-            cached.map((k, v) => MapEntry(k, Map<String, dynamic>.from(v as Map)));
+        _progressMap = cached.map(
+          (k, v) => MapEntry(k, Map<String, dynamic>.from(v as Map)),
+        );
         notifyListeners();
       }
     }
     await _yieldToPlaybackStart();
     try {
-      final pendingSyncs =
-          (await ScopedPrefs.getStringList('pending_syncs')).toSet();
+      final pendingSyncs = (await ScopedPrefs.getStringList(
+        'pending_syncs',
+      )).toSet();
       final progressList = await _api!.getAllProgress();
       if (accountGen != (this as LibraryProvider)._accountLoadGeneration) {
-        return;
+        return false;
       }
+      var changed = false;
       if (progressList != null) {
-          unawaited(ProgressSyncService().rememberServerProgress(progressList));
-          final localFinished = <String, Map<String, dynamic>>{};
-          if (_lastFinishedItemId != null &&
-              _progressMap.containsKey(_lastFinishedItemId!)) {
-            localFinished[_lastFinishedItemId!] =
-                _progressMap[_lastFinishedItemId!]!;
+        unawaited(ProgressSyncService().rememberServerProgress(progressList));
+        final beforeMap = Map<String, Map<String, dynamic>>.of(_progressMap);
+        final overridesBeforeForChange = _localProgressOverrides.length;
+        final finishedBeforeForChange = _locallyFinishedItems.length;
+        final localFinished = <String, Map<String, dynamic>>{};
+        if (_lastFinishedItemId != null &&
+            _progressMap.containsKey(_lastFinishedItemId!)) {
+          localFinished[_lastFinishedItemId!] =
+              _progressMap[_lastFinishedItemId!]!;
+        }
+        // Snapshot local ebook positions: the just-read page is saved locally
+        // (applyLocalEbookProgress) but its server PATCH may not have landed,
+        // and this rebuild would otherwise replace it with the server's older
+        // location - resuming the reader a page behind. Re-applied below when
+        // still at/ahead of the server.
+        final localEbook = <String, Map<String, dynamic>>{};
+        for (final e in _progressMap.entries) {
+          if (e.value['ebookLocation'] != null) {
+            localEbook[e.key] = {
+              'ebookLocation': e.value['ebookLocation'],
+              'ebookProgress': e.value['ebookProgress'],
+            };
           }
-          // Snapshot local ebook positions: the just-read page is saved locally
-          // (applyLocalEbookProgress) but its server PATCH may not have landed,
-          // and this rebuild would otherwise replace it with the server's older
-          // location - resuming the reader a page behind. Re-applied below when
-          // still at/ahead of the server.
-          final localEbook = <String, Map<String, dynamic>>{};
-          for (final e in _progressMap.entries) {
-            if (e.value['ebookLocation'] != null) {
-              localEbook[e.key] = {
-                'ebookLocation': e.value['ebookLocation'],
-                'ebookProgress': e.value['ebookProgress'],
-              };
-            }
+        }
+        _progressMap = {};
+        for (final mp in progressList) {
+          final itemId = mp['libraryItemId'] as String?;
+          final episodeId = mp['episodeId'] as String?;
+          if (itemId != null) {
+            final key = episodeId != null ? '$itemId-$episodeId' : itemId;
+            _progressMap[key] = mp;
           }
-          _progressMap = {};
-          for (final mp in progressList) {
-            final itemId = mp['libraryItemId'] as String?;
-            final episodeId = mp['episodeId'] as String?;
-            if (itemId != null) {
-              final key = episodeId != null ? '$itemId-$episodeId' : itemId;
-              _progressMap[key] = mp;
-            }
+        }
+        for (final entry in localFinished.entries) {
+          final serverEntry = _progressMap[entry.key];
+          final serverHasFinished = serverEntry?['isFinished'] == true;
+          if (serverEntry == null || !serverHasFinished) {
+            _progressMap[entry.key] = {...?serverEntry, ...entry.value};
           }
-          for (final entry in localFinished.entries) {
-            final serverEntry = _progressMap[entry.key];
-            final serverHasFinished = serverEntry?['isFinished'] == true;
-            if (serverEntry == null || !serverHasFinished) {
-              _progressMap[entry.key] = {...?serverEntry, ...entry.value};
-            }
+        }
+        // Keep the furthest-read ebook position (local vs server), so a stale
+        // server pull can't rewind the reader's saved page.
+        for (final entry in localEbook.entries) {
+          final serverProg =
+              (_progressMap[entry.key]?['ebookProgress'] as num?)?.toDouble() ??
+              -1;
+          final localProg =
+              (entry.value['ebookProgress'] as num?)?.toDouble() ?? 0;
+          if (localProg >= serverProg) {
+            _progressMap[entry.key] = {
+              ...?_progressMap[entry.key],
+              'ebookLocation': entry.value['ebookLocation'],
+              'ebookProgress': entry.value['ebookProgress'],
+            };
           }
-          // Keep the furthest-read ebook position (local vs server), so a stale
-          // server pull can't rewind the reader's saved page.
-          for (final entry in localEbook.entries) {
-            final serverProg =
-                (_progressMap[entry.key]?['ebookProgress'] as num?)?.toDouble() ?? -1;
-            final localProg = (entry.value['ebookProgress'] as num?)?.toDouble() ?? 0;
-            if (localProg >= serverProg) {
-              _progressMap[entry.key] = {
-                ...?_progressMap[entry.key],
-                'ebookLocation': entry.value['ebookLocation'],
-                'ebookProgress': entry.value['ebookProgress'],
-              };
-            }
+        }
+        if (_locallyFinishedItems.isNotEmpty) {
+          debugPrint(
+            '[Progress] locallyFinished before cleanup: $_locallyFinishedItems',
+          );
+        }
+        if (_localProgressOverrides.isNotEmpty) {
+          final overrides = _localProgressOverrides.keys.toList();
+          // Count + a sample instead of the whole list: this fires on every
+          // foreground and the full form is 20+ UUIDs (~600 chars). What the
+          // line is for is "did cleanup leak / is the set growing", which the
+          // count answers; every id only when it looks abnormal.
+          debugPrint(
+            '[Progress] localOverrides ${overrides.length}: '
+            '${overrides.take(3).join(', ')}'
+            '${overrides.length > 3 ? ', …' : ''}',
+          );
+          if (overrides.length > 40) {
+            debugPrint('[Progress] localOverrides FULL: $overrides');
           }
-          if (_locallyFinishedItems.isNotEmpty) {
-            debugPrint('[Progress] locallyFinished before cleanup: $_locallyFinishedItems');
-          }
-          if (_localProgressOverrides.isNotEmpty) {
-            final overrides = _localProgressOverrides.keys.toList();
-            // Count + a sample instead of the whole list: this fires on every
-            // foreground and the full form is 20+ UUIDs (~600 chars). What the
-            // line is for is "did cleanup leak / is the set growing", which the
-            // count answers; every id only when it looks abnormal.
+        }
+        _locallyFinishedItems.removeWhere((key) {
+          final serverData = _progressMap[key];
+          if (serverData?['isFinished'] == true) {
             debugPrint(
-              '[Progress] localOverrides ${overrides.length}: '
-              '${overrides.take(3).join(', ')}'
-              '${overrides.length > 3 ? ', …' : ''}',
+              '[Progress] Clearing local finished (server confirmed): $key',
             );
-            if (overrides.length > 40) {
-              debugPrint('[Progress] localOverrides FULL: $overrides');
-            }
-          }
-          _locallyFinishedItems.removeWhere((key) {
-            final serverData = _progressMap[key];
-            if (serverData?['isFinished'] == true) {
-              debugPrint('[Progress] Clearing local finished (server confirmed): $key');
-              return true;
-            }
-            if (serverData != null && serverData['isFinished'] == false) {
-              if (pendingSyncs.contains(key)) {
-                debugPrint('[Progress] Keeping local finished (sync pending): $key');
-                return false;
-              }
-              debugPrint('[Progress] Clearing local finished (server says not finished): $key');
-              return true;
-            }
-            debugPrint('[Progress] Keeping local finished (no server data): $key');
-            return false;
-          });
-          final overridesBefore = _localProgressOverrides.length;
-          _localProgressOverrides.removeWhere((key, localProgress) {
-            if (pendingSyncs.contains(key)) return false;
-            if (_locallyFinishedItems.contains(key)) return false;
-            // Keep the override if local progress is ahead of server
-            final serverProgress = ((_progressMap[key]?['progress'] as num?)?.toDouble()) ?? 0;
-            if (localProgress > serverProgress + 0.001) return false;
             return true;
-          });
-          final cleared = overridesBefore - _localProgressOverrides.length;
-          if (cleared > 0) {
-            debugPrint('[Progress] Cleared $cleared overrides');
           }
-          (this as _AbsorbingMixin)
-              ._pruneRemotelyFinishedBooks(_progressMap.keys);
-          // The loaded book is never deleted, so it is let go first.
-          unawaited(() async {
-            final absorbing = this as _AbsorbingMixin;
-            await absorbing._letGoOfBookFinishedElsewhere();
-            await absorbing._deleteDownloadsFinishedElsewhere();
-          }());
-          _scheduleEbookSpotsSave();
-          final now = DateTime.now();
-          final lastWrite = _lastProgressCacheWriteAt;
-          if (lastWrite == null ||
-              now.difference(lastWrite) >=
-                  _StateMixin._progressCacheWriteCooldown) {
-            _lastProgressCacheWriteAt = now;
-            unawaited(JsonFileCache.write(_progressCacheKey(), _progressMap));
+          if (serverData != null && serverData['isFinished'] == false) {
+            if (pendingSyncs.contains(key)) {
+              debugPrint(
+                '[Progress] Keeping local finished (sync pending): $key',
+              );
+              return false;
+            }
+            debugPrint(
+              '[Progress] Clearing local finished (server says not finished): $key',
+            );
+            return true;
           }
+          debugPrint(
+            '[Progress] Keeping local finished (no server data): $key',
+          );
+          return false;
+        });
+        final overridesBefore = _localProgressOverrides.length;
+        _localProgressOverrides.removeWhere((key, localProgress) {
+          if (pendingSyncs.contains(key)) return false;
+          if (_locallyFinishedItems.contains(key)) return false;
+          // Keep the override if local progress is ahead of server
+          final serverProgress =
+              ((_progressMap[key]?['progress'] as num?)?.toDouble()) ?? 0;
+          if (localProgress > serverProgress + 0.001) return false;
+          return true;
+        });
+        final cleared = overridesBefore - _localProgressOverrides.length;
+        if (cleared > 0) {
+          debugPrint('[Progress] Cleared $cleared overrides');
+        }
+        (this as _AbsorbingMixin)._pruneRemotelyFinishedBooks(
+          _progressMap.keys,
+        );
+        // The loaded book is never deleted, so it is let go first.
+        unawaited(() async {
+          final absorbing = this as _AbsorbingMixin;
+          await absorbing._letGoOfBookFinishedElsewhere();
+          await absorbing._deleteDownloadsFinishedElsewhere();
+        }());
+        changed = _progressMapsDiffer(beforeMap, _progressMap) ||
+            cleared > 0 ||
+            _localProgressOverrides.length != overridesBeforeForChange ||
+            _locallyFinishedItems.length != finishedBeforeForChange;
+        _scheduleEbookSpotsSave();
+        final now = DateTime.now();
+        final lastWrite = _lastProgressCacheWriteAt;
+        if (lastWrite == null ||
+            now.difference(lastWrite) >=
+                _StateMixin._progressCacheWriteCooldown) {
+          _lastProgressCacheWriteAt = now;
+          unawaited(JsonFileCache.write(_progressCacheKey(), _progressMap));
+        }
       }
-    } catch (_) {}
+      return changed;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Cache key for the account-wide progress snapshot.
@@ -1514,7 +1654,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         _startLocalProbeTimer();
       }
     });
-    _connectivitySub = Connectivity().onConnectivityChanged.listen((result) async {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((
+      result,
+    ) async {
       final hasConnectivity = !result.contains(ConnectivityResult.none);
       _deviceHasConnectivity = hasConnectivity;
       if (!hasConnectivity) {
@@ -1548,7 +1690,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         // We pick the active server based on actual reachability, not on
         // whether the connectivity list happens to contain wifi this tick.
         final reachable =
-            await _pingActiveServerWithFallback(const Duration(seconds: 5)) != null;
+            await _pingActiveServerWithFallback(const Duration(seconds: 5)) !=
+            null;
         if (reachable || _serverAnsweredRecently()) {
           setNetworkOffline(false);
           if (_rollingDownloadSeries.isNotEmpty) _catchUpRollingDownloads();
@@ -1562,7 +1705,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           // Hysteresis like the health check: one lost ping on a saturated
           // link is congestion, not an outage. Flip only after two misses.
           _connectivityPingMisses++;
-          debugPrint('[Library] Connectivity ping miss $_connectivityPingMisses/2');
+          debugPrint(
+            '[Library] Connectivity ping miss $_connectivityPingMisses/2',
+          );
           if (_networkOffline) {
             _startServerPingTimer();
           } else if (_connectivityPingMisses >= 2) {
@@ -1605,7 +1750,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       customHeaders: auth.customHeaders,
     ).timeout(timeout, onTimeout: () => false);
     if (!remoteReachable) return null;
-    debugPrint('[Library] Local server unreachable but remote responds - switching to remote');
+    debugPrint(
+      '[Library] Local server unreachable but remote responds - switching to remote',
+    );
     auth.clearLocalOverride();
     return remoteUrl;
   }
@@ -1686,8 +1833,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       // forever.
       final next = _offlinePingInterval * 2;
       _offlinePingInterval = next > _offlinePingMax ? _offlinePingMax : next;
-      debugPrint('[Library] Server ping failed — backoff to '
-          '${_offlinePingInterval.inSeconds}s');
+      debugPrint(
+        '[Library] Server ping failed — backoff to '
+        '${_offlinePingInterval.inSeconds}s',
+      );
       _scheduleServerPing();
     }
   }
@@ -1737,7 +1886,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _nextRemoteProbeAt = null;
     if (_localProbeTimer != null) return;
     _localProbeFailures = 0;
-    _localProbeTimer = Timer.periodic(_localProbeInterval, (_) => _probeLocalServer());
+    _localProbeTimer = Timer.periodic(
+      _localProbeInterval,
+      (_) => _probeLocalServer(),
+    );
   }
 
   void _stopLocalProbeTimer() {
@@ -1768,7 +1920,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     }
     // Piggy-back: skip if another path proved reachability recently.
     final last = _localLastReachableAt;
-    if (auth.useLocalServer && last != null &&
+    if (auth.useLocalServer &&
+        last != null &&
         DateTime.now().difference(last) < _localProbePiggybackWindow) {
       return;
     }
@@ -1779,13 +1932,19 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       return;
     }
 
-    final probe = await ApiService.pingServerDetailed(
-      auth.localServerUrl,
-      customHeaders: auth.customHeaders,
-    ).timeout(
-      const Duration(seconds: 6),
-      onTimeout: () => (ok: false, failure: PingFailure.timeout, statusCode: null, raw: 'no answer within 6s'),
-    );
+    final probe =
+        await ApiService.pingServerDetailed(
+          auth.localServerUrl,
+          customHeaders: auth.customHeaders,
+        ).timeout(
+          const Duration(seconds: 6),
+          onTimeout: () => (
+            ok: false,
+            failure: PingFailure.timeout,
+            statusCode: null,
+            raw: 'no answer within 6s',
+          ),
+        );
     final reachable = probe.ok;
 
     if (auth.useLocalServer) {
@@ -1795,11 +1954,15 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       } else {
         _localProbeFailures++;
         if (_localProbeFailures >= _localProbeFailuresToFlip) {
-          debugPrint('[Library] Local probe failed ${_localProbeFailures}x — switching to remote (${probe.raw ?? probe.failure.name})');
+          debugPrint(
+            '[Library] Local probe failed ${_localProbeFailures}x — switching to remote (${probe.raw ?? probe.failure.name})',
+          );
           auth.clearLocalOverride();
           _localProbeFailures = 0;
         } else {
-          debugPrint('[Library] Local probe miss $_localProbeFailures/$_localProbeFailuresToFlip (${probe.raw ?? probe.failure.name})');
+          debugPrint(
+            '[Library] Local probe miss $_localProbeFailures/$_localProbeFailuresToFlip (${probe.raw ?? probe.failure.name})',
+          );
         }
       }
     } else if (reachable) {
@@ -1816,9 +1979,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         final gap = _localProbeInterval * (1 << steps.clamp(0, 4));
         final wait = gap < _remoteProbeMaxGap ? gap : _remoteProbeMaxGap;
         _nextRemoteProbeAt = DateTime.now().add(wait);
-        debugPrint('[Library] Local probe miss while on remote (${probe.raw ?? probe.failure.name}), next in ${wait.inSeconds}s');
+        debugPrint(
+          '[Library] Local probe miss while on remote (${probe.raw ?? probe.failure.name}), next in ${wait.inSeconds}s',
+        );
       } else {
-        debugPrint('[Library] Local probe miss while on remote (${probe.raw ?? probe.failure.name})');
+        debugPrint(
+          '[Library] Local probe miss while on remote (${probe.raw ?? probe.failure.name})',
+        );
       }
     }
   }
@@ -1837,8 +2004,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _healthCheckTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
       if (_networkOffline || _manualOffline || !_deviceHasConnectivity) return;
       if ((_auth?.activeServerUrl ?? _auth?.serverUrl ?? '').isEmpty) return;
-      final reachableUrl =
-          await _pingActiveServerWithFallback(const Duration(seconds: 10));
+      final reachableUrl = await _pingActiveServerWithFallback(
+        const Duration(seconds: 10),
+      );
       if (reachableUrl == null) {
         // Hysteresis: a single slow/lost ping on a weak link must not flip the
         // whole library to its offline view. Require two consecutive misses
@@ -1851,7 +2019,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           _healthCheckMisses++;
         }
         if (_healthCheckMisses >= 2) {
-          debugPrint('[Library] Health check failed twice — server unreachable, going offline');
+          debugPrint(
+            '[Library] Health check failed twice — server unreachable, going offline',
+          );
           _healthCheckMisses = 0;
           setNetworkOffline(true, reason: 'server');
         }
@@ -1880,13 +2050,18 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _bookOrbitPollTimer?.cancel();
     _bookOrbitPollTimer = null;
     final api = _api;
-    if (_auth?.isBookOrbit != true || api == null ||
-        _isBackgrounded || _readerQuiet || PlayerSettings.einkMode) {
+    if (_auth?.isBookOrbit != true ||
+        api == null ||
+        _isBackgrounded ||
+        _readerQuiet ||
+        PlayerSettings.einkMode) {
       BookOrbitNotificationSocket.instance.stop();
       return;
     }
     _bookOrbitPollTimer = Timer.periodic(
-        const Duration(seconds: 30), (_) => _pollPausedBookProgress());
+      const Duration(seconds: 30),
+      (_) => _pollPausedBookProgress(),
+    );
     unawaited(BookOrbitNotificationSocket.instance.start(api));
   }
 
@@ -1906,9 +2081,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final key = episodeId != null ? '$itemId-$episodeId' : itemId;
     try {
       final mp = await api.getItemProgress(itemId);
-      if (mp == null || player.isPlaying || player.currentItemId != itemId) return;
+      if (mp == null || player.isPlaying || player.currentItemId != itemId)
+        return;
       final serverUpd = (mp['lastUpdate'] as num?)?.toInt() ?? 0;
-      if (serverUpd <= await ProgressSyncService().getSavedTimestamp(itemId)) return;
+      if (serverUpd <= await ProgressSyncService().getSavedTimestamp(itemId))
+        return;
       // A chapter picked or a start still loading moved the player after the
       // server's save, without saving yet.
       if (serverUpd <= (player.lastSeekAt?.millisecondsSinceEpoch ?? 0)) return;
@@ -1942,15 +2119,15 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   // just ping frames, and live updates (progress sync, scan results) are worth
   // it. The old 5-minute foreground idle disconnect is gone; backgrounding
   // still tears the socket down.
-  void onAppForegrounded() {
+  bool onAppForegrounded() {
     _isBackgrounded = false;
     // Coming back to a book that's still open: stay quiet, the reader will say
     // when it closes.
     if (_readerQuiet) {
       debugPrint('[Library] Foregrounded into the reader - staying quiet');
-      return;
+      return false;
     }
-    _resumeLiveWork(quietSince: _backgroundedAt);
+    return _resumeLiveWork(quietSince: _backgroundedAt);
   }
 
   /// The ebook reader keeps the app foregrounded with nothing on screen that
@@ -2002,8 +2179,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
   /// Bring back the socket and the polling this app does while it's visible
   /// and awake. [quietSince] is when live work stopped, so a long gap can
-  /// replay what the socket would have delivered.
-  void _resumeLiveWork({DateTime? quietSince}) {
+  /// replay what the socket would have delivered. Returns whether a
+  /// background catch-up refresh was started.
+  bool _resumeLiveWork({DateTime? quietSince}) {
+    var catchingUp = false;
     if (_auth?.isBookOrbit == true) unawaited(_api?.ensureMediaReady());
     _ensureSocketConnected();
     _startBookOrbitPoll();
@@ -2023,12 +2202,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           : DateTime.now().difference(quietSince);
       if (away != null && away > const Duration(seconds: 30)) {
         _catchUpAfterBackground();
+        catchingUp = true;
         if (_auth?.isBookOrbit == true) {
           unawaited(_pollPausedBookProgress());
           unawaited(_catchUpRemoteProgress());
         }
       }
     }
+    return catchingUp;
   }
 
   /// Re-sync what the missed socket events would have delivered: reload the
@@ -2039,9 +2220,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final api = _api;
     final libId = _selectedLibraryId;
     if (api == null || libId == null) return;
+    unawaited(ProgressSyncService().flushPendingSync(api: api));
     try {
-      final data = await api.getLibraryItems(libId,
-          sort: 'updatedAt', desc: 1, limit: 50);
+      final data = await api.getLibraryItems(
+        libId,
+        sort: 'updatedAt',
+        desc: 1,
+        limit: 50,
+      );
       final results = data?['results'] as List? ?? const [];
       var changed = false;
       for (final r in results) {
@@ -2054,7 +2240,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         if (id == null || ts == null) continue;
         final cur = _itemUpdatedAt[id];
         if (cur == null || ts.toInt() > cur) {
-          registerUpdatedAt(id, ts.toInt(), item: item);
+          registerUpdatedAt(id, ts.toInt(), item: item, notify: false);
           changed = true;
         }
         // This routine exists to repair socket events the app missed, and the
@@ -2063,7 +2249,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         // cache-buster got repaired but the cover-presence flag never did, so
         // the grid kept rendering a text placeholder until a manual refresh
         // refetched the page.
-        registerHasCoverFromItem(id, item);
+        if (registerHasCoverFromItem(id, item, notify: false)) changed = true;
         BookSearchIndex().patchItem(item);
       }
       if (changed) notifyListeners();
@@ -2136,7 +2322,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     // Never connected this session (loadAccount bailed before wiring the
     // socket). Callbacks AND credentials are both missing, so wire everything
     // and do a full connect() — there is nothing to softReconnect.
-    debugPrint('[Library] Back online — establishing socket for the first time');
+    debugPrint(
+      '[Library] Back online — establishing socket for the first time',
+    );
     _wireSocketCallbacks();
     socket.connect(url, token, customHeaders: auth.customHeaders);
   }
@@ -2164,7 +2352,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           customHeaders: auth.customHeaders,
         ).timeout(const Duration(seconds: 10), onTimeout: () => false);
         if (reachable) {
-          debugPrint('[Library] Socket reconnect failed but server pings OK — reconnecting socket');
+          debugPrint(
+            '[Library] Socket reconnect failed but server pings OK — reconnecting socket',
+          );
           _softReconnectSocket();
           return;
         }
@@ -2188,7 +2378,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// The server answered a real request recently (any status). Means the link
   /// is alive but possibly saturated — a lost ping is then a symptom of the
   /// congestion, not a reason to flip the whole library offline.
-  bool _serverAnsweredRecently([Duration within = const Duration(seconds: 30)]) {
+  bool _serverAnsweredRecently([
+    Duration within = const Duration(seconds: 30),
+  ]) {
     final t = ApiService.lastServerAnswerAt;
     if (t == null) return false;
     return DateTime.now().difference(t) <= within;
@@ -2223,7 +2415,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// timed check (GH #553).
   void _onSocketAuthenticated() {
     if (_networkOffline && !_manualOffline) {
-      debugPrint('[Library] Socket signed in while offline - checking the server');
+      debugPrint(
+        '[Library] Socket signed in while offline - checking the server',
+      );
       unawaited(tryReconnect());
     }
     unawaited(_catchUpRemoteProgress());
@@ -2276,7 +2470,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// even though its newer position already arrived here. Store it where
   /// the start looks, but only when it's newer than this phone's own save.
   Future<void> _storeNewerServerPosition(
-      String key, Map<String, dynamic> mp) async {
+    String key,
+    Map<String, dynamic> mp,
+  ) async {
     if (mp['isFinished'] == true) return;
     // BookOrbit's list carries only a percent for some books, with a
     // currentTime of 0 that is no place at all: storing it sent the next
@@ -2290,7 +2486,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final local = await sync.getLocal(key);
     final localTime = (local?['currentTime'] as num?)?.toDouble();
     if (localTime != null && (localTime - serverTime).abs() < 1.0) return;
-    final duration = (mp['duration'] as num?)?.toDouble() ??
+    final duration =
+        (mp['duration'] as num?)?.toDouble() ??
         (local?['duration'] as num?)?.toDouble() ??
         0;
     await sync.cacheServerProgress(
@@ -2299,8 +2496,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       duration: duration,
       overridePending: true,
     );
-    debugPrint('[Sync] Stored newer server position for $key: '
-        '${localTime?.toStringAsFixed(1) ?? '-'}s -> ${serverTime.toStringAsFixed(1)}s');
+    debugPrint(
+      '[Sync] Stored newer server position for $key: '
+      '${localTime?.toStringAsFixed(1) ?? '-'}s -> ${serverTime.toStringAsFixed(1)}s',
+    );
   }
 
   void _onRemoteProgressUpdated(Map<String, dynamic> mp) {
@@ -2340,7 +2539,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           }());
         }
       } else if (mp['isFinished'] != true) {
-        final prevUpd = ((_progressMap[key]?['lastUpdate']) as num?)?.toInt() ?? 0;
+        final prevUpd =
+            ((_progressMap[key]?['lastUpdate']) as num?)?.toInt() ?? 0;
         final newUpd = (mp['lastUpdate'] as num?)?.toInt() ?? 0;
         _progressMap[key] = mp;
         _localProgressOverrides.remove(key);
@@ -2371,32 +2571,40 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
             // is now (GH #440), whatever the clocks say.
             final from = mp['fromSession'];
             if (from != null && from == player.playbackSessionId) {
-              debugPrint('[Sync] Ignoring remote position for paused player: '
-                  "it is this phone's own sync ($from)");
+              debugPrint(
+                '[Sync] Ignoring remote position for paused player: '
+                "it is this phone's own sync ($from)",
+              );
               return;
             }
-            final savedAt =
-                await ProgressSyncService().getSavedTimestamp(key);
+            final savedAt = await ProgressSyncService().getSavedTimestamp(key);
             if (newUpd <= savedAt) {
-              debugPrint('[Sync] Ignoring remote position for paused player: '
-                  'server ${serverTime.toStringAsFixed(1)}s ($newUpd) is older '
-                  'than what this phone saved ($savedAt)');
+              debugPrint(
+                '[Sync] Ignoring remote position for paused player: '
+                'server ${serverTime.toStringAsFixed(1)}s ($newUpd) is older '
+                'than what this phone saved ($savedAt)',
+              );
               return;
             }
             final movedAt = player.lastSeekAt?.millisecondsSinceEpoch ?? 0;
             if (newUpd <= movedAt) {
-              debugPrint('[Sync] Ignoring remote position for paused player: '
-                  'server ${serverTime.toStringAsFixed(1)}s ($newUpd) is older '
-                  'than the last move here ($movedAt)');
+              debugPrint(
+                '[Sync] Ignoring remote position for paused player: '
+                'server ${serverTime.toStringAsFixed(1)}s ($newUpd) is older '
+                'than the last move here ($movedAt)',
+              );
               return;
             }
             if (player.isPlaying) return;
             final posS = player.position.inMilliseconds / 1000.0;
             if ((serverTime - posS).abs() > 5.0) {
-              debugPrint('[Sync] Adopting newer remote position for paused player: '
-                  '${posS.toStringAsFixed(1)}s -> ${serverTime.toStringAsFixed(1)}s');
+              debugPrint(
+                '[Sync] Adopting newer remote position for paused player: '
+                '${posS.toStringAsFixed(1)}s -> ${serverTime.toStringAsFixed(1)}s',
+              );
               await player.seekTo(
-                  Duration(milliseconds: (serverTime * 1000).round()));
+                Duration(milliseconds: (serverTime * 1000).round()),
+              );
             }
           }());
         }
@@ -2423,17 +2631,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _progressRefreshDebounce?.cancel();
     // Merge across the debounce: a finish event followed by an ordinary
     // progress tick must not downgrade the queued refresh back to cooldown.
-    _remoteProgressShelfForce =
-        _remoteProgressShelfForce || finishChanged;
+    _remoteProgressShelfForce = _remoteProgressShelfForce || finishChanged;
     _progressRefreshDebounce = Timer(const Duration(seconds: 2), () {
       final force = _remoteProgressShelfForce;
       _remoteProgressShelfForce = false;
       // A remote finish/unfinish changes shelf membership, so it must not
       // wait out the 20s cooldown; ordinary remote progress ticks can.
-      refreshProgressShelves(
-        force: force,
-        reason: 'remote-progress',
-      );
+      refreshProgressShelves(force: force, reason: 'remote-progress');
     });
     _invalidatePayloadCaches();
   }
@@ -2478,13 +2682,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     loadPersonalizedView(force: true);
     _checkSubscribedPodcastUpdate(data);
     if (id != null) {
+      unawaited((this as LibraryProvider)._reconcileItemRevisionCaches(id));
       unawaited(
-          (this as LibraryProvider)._reconcileItemRevisionCaches(id));
-      unawaited(_reevaluateFinishedAfterItemUpdate(
-        id,
-        oldItemSnapshot,
-        oldChaptersSnapshot,
-      ));
+        _reevaluateFinishedAfterItemUpdate(
+          id,
+          oldItemSnapshot,
+          oldChaptersSnapshot,
+        ),
+      );
       // The server just touched THIS item's media — if it is the book playing
       // right now, refresh its live chapter list (the refresh maps the new
       // chapters onto the live timeline when the current files can be
@@ -2508,7 +2713,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final api = _api;
     if (api == null) return;
     unawaited(
-        AudioPlayerService().alignChaptersFromWatcherItem(data, api: api));
+      AudioPlayerService().alignChaptersFromWatcherItem(data, api: api),
+    );
   }
 
   /// A server-side media update landed for an item this device marks
@@ -2529,7 +2735,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   /// media shape so metadata-only edits do not raise an update badge.
   void _scheduleSerialStructureCheck(String itemId) {
     if (itemId.length > 36) return;
-    final finished = _locallyFinishedItems.contains(itemId) ||
+    final finished =
+        _locallyFinishedItems.contains(itemId) ||
         _progressMap[itemId]?['isFinished'] == true ||
         ((_localProgressOverrides[itemId] ?? 0) >= 0.999);
     if (finished) return;
@@ -2537,8 +2744,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final player = AudioPlayerService();
     // The current book is observed by refreshChaptersFromServerIfCurrent.
     if (player.currentItemId == itemId && player.hasBook) return;
-    final eligible = serial.isFollowed(itemId) ||
-        _absorbingBookIds.contains(itemId);
+    final eligible =
+        serial.isFollowed(itemId) || _absorbingBookIds.contains(itemId);
     if (!eligible) return;
     if (_serialCheckInFlight.contains(itemId)) return;
     final done = _serialCheckDoneAt[itemId];
@@ -2568,8 +2775,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final id = _serialCheckQueue.removeAt(0);
     final serial = SerialTrackingService.instance;
     final player = AudioPlayerService();
-    final eligible = serial.isFollowed(id) ||
-        _absorbingBookIds.contains(id);
+    final eligible = serial.isFollowed(id) || _absorbingBookIds.contains(id);
     if (!eligible) {
       _pumpSerialStructureChecks();
       return;
@@ -2591,8 +2797,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _serialCheckInFlight.add(id);
     () async {
       try {
-        final cachedFresh =
-            (this as LibraryProvider).recentItemForRevision(id);
+        final cachedFresh = (this as LibraryProvider).recentItemForRevision(id);
         var item = cachedFresh;
         if (item == null) {
           final cached = await JsonFileCache.readMap('library_item|$id');
@@ -2605,7 +2810,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           }
           item = await api.getLibraryItem(id, expanded: false);
         }
-        if (item != null) _applySerialObservedItem(id, item, source: 'revision');
+        if (item != null)
+          _applySerialObservedItem(id, item, source: 'revision');
       } catch (e) {
         debugPrint('[Serial] revision check for $id failed: $e');
       } finally {
@@ -2627,12 +2833,13 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   }) {
     final serial = SerialTrackingService.instance;
     final player = AudioPlayerService();
-    final finished = _locallyFinishedItems.contains(itemId) ||
+    final finished =
+        _locallyFinishedItems.contains(itemId) ||
         _progressMap[itemId]?['isFinished'] == true ||
         ((_localProgressOverrides[itemId] ?? 0) >= 0.999);
-    final pos =
-        (_progressMap[itemId]?['currentTime'] as num?)?.toDouble() ?? 0;
-    final hasProgress = finished ||
+    final pos = (_progressMap[itemId]?['currentTime'] as num?)?.toDouble() ?? 0;
+    final hasProgress =
+        finished ||
         pos > 0 ||
         player.currentItemId == itemId ||
         _absorbingBookIds.contains(itemId);
@@ -2659,23 +2866,24 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         return;
       }
       final resume = growth.resumeAt > 0 ? growth.resumeAt : pos;
-      unawaited(_clearFinishedForSerialGrowth(
-        itemId,
-        item,
-        resumeAt: resume,
-        contentEnd: contentEnd,
-      ));
+      unawaited(
+        _clearFinishedForSerialGrowth(
+          itemId,
+          item,
+          resumeAt: resume,
+          contentEnd: contentEnd,
+        ),
+      );
       return;
     }
     // A non-finished book whose saved spot sits at the old end should resume
     // at the first new chapter, not right at the old 100% mark.
-    final nearEnd = pos > 0 && growth.resumeAt > 0 && pos >= growth.resumeAt - 60;
+    final nearEnd =
+        pos > 0 && growth.resumeAt > 0 && pos >= growth.resumeAt - 60;
     if (nearEnd && player.currentItemId != itemId) {
       _applySerialResumeProgress(itemId, growth.resumeAt, growth.contentEnd);
     }
-    unawaited(
-      (this as LibraryProvider).retainSerialInAbsorbing(itemId, item),
-    );
+    unawaited((this as LibraryProvider).retainSerialInAbsorbing(itemId, item));
     _invalidatePayloadCaches();
     refreshProgressShelves(force: true, reason: 'serial-growth');
   }
@@ -2700,12 +2908,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _localProgressOverrides.remove(itemId);
     _resetItems.remove(itemId);
     if (dur > 0) {
-      unawaited(ProgressSyncService().cacheServerProgress(
-        itemId: itemId,
-        currentTime: pos,
-        duration: dur,
-        isFinished: false,
-      ));
+      unawaited(
+        ProgressSyncService().cacheServerProgress(
+          itemId: itemId,
+          currentTime: pos,
+          duration: dur,
+          isFinished: false,
+        ),
+      );
     }
     notifyListeners();
   }
@@ -2838,7 +3048,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   ) async {
     final api = _api;
     if (api == null) return;
-    final finished = _locallyFinishedItems.contains(itemId) ||
+    final finished =
+        _locallyFinishedItems.contains(itemId) ||
         _progressMap[itemId]?['isFinished'] == true ||
         ((_localProgressOverrides[itemId] ?? 0) >= 0.999);
     if (!finished) return;
@@ -2858,16 +3069,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     List<dynamic>? oldChapters;
     Map<String, dynamic>? oldItemSnapshot;
     try {
-      oldItemSnapshot =
-          oldItemFuture == null ? null : await oldItemFuture;
+      oldItemSnapshot = oldItemFuture == null ? null : await oldItemFuture;
       final oldMedia = oldItemSnapshot?['media'];
       if (oldMedia is Map<String, dynamic>) {
         oldDuration = (oldMedia['duration'] as num?)?.toDouble();
         final oe = oldMedia['numEpisodes'];
         if (oe is num) oldEpisodes = oe.toInt();
       }
-      oldChapters =
-          oldChaptersFuture == null ? null : await oldChaptersFuture;
+      oldChapters = oldChaptersFuture == null ? null : await oldChaptersFuture;
       final oldMediaChapters = oldMedia is Map ? oldMedia['chapters'] : null;
       if ((oldChapters == null || oldChapters.isEmpty) &&
           oldMediaChapters is List) {
@@ -2916,7 +3125,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     // decides whether the session tracks are still valid.
     Map<String, dynamic>? newItem;
     try {
-      newItem = (this as LibraryProvider).recentItemForRevision(itemId) ??
+      newItem =
+          (this as LibraryProvider).recentItemForRevision(itemId) ??
           await api.getLibraryItem(itemId);
     } catch (_) {}
     final newMedia = newItem?['media'];
@@ -2932,15 +3142,17 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final newEpisodes = neRaw is num ? neRaw.toInt() : null;
 
     final newChaptersRaw = newMedia['chapters'];
-    final newChapters =
-        newChaptersRaw is List ? newChaptersRaw : const <dynamic>[];
+    final newChapters = newChaptersRaw is List
+        ? newChaptersRaw
+        : const <dynamic>[];
     var oldChEnd = _chaptersLastEnd(oldChapters);
     if (oldChEnd <= 0 && serialInfo != null) oldChEnd = serialInfo.chaptersEnd;
     final newChEnd = _chaptersLastEnd(newChapters);
     final oldChapterCount = (oldChapters != null && oldChapters.isNotEmpty)
         ? oldChapters.length
         : (serialInfo?.chapterCount ?? 0);
-    final grewDuration = newDuration != null &&
+    final grewDuration =
+        newDuration != null &&
         oldDuration != null &&
         newDuration - oldDuration > 60.0;
     final grewEpisodes =
@@ -2948,7 +3160,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final grewChapters =
         (oldChapterCount > 0 && newChapters.length > oldChapterCount) ||
         (oldChEnd > 0 && newChEnd > oldChEnd + 30.0);
-    if (!grewDuration && !grewEpisodes && !grewChapters &&
+    if (!grewDuration &&
+        !grewEpisodes &&
+        !grewChapters &&
         serialGrowth == null) {
       debugPrint(
         '[FinishedReeval] $itemId: media size unchanged '
@@ -2964,10 +3178,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     // (a re-encode that grew a few seconds still counts as "heard").
     final mp = _progressMap[itemId];
     final currentTime = (mp?['currentTime'] as num?)?.toDouble() ?? 0;
-    final contentEnd = (newDuration ?? 0) > newChEnd ? (newDuration ?? 0) : newChEnd;
-    if (contentEnd > 0 &&
-        currentTime > 0 &&
-        currentTime >= contentEnd - 60.0) {
+    final contentEnd = (newDuration ?? 0) > newChEnd
+        ? (newDuration ?? 0)
+        : newChEnd;
+    if (contentEnd > 0 && currentTime > 0 && currentTime >= contentEnd - 60.0) {
       SerialTrackingService.instance.clearPending(itemId);
       debugPrint(
         '[FinishedReeval] $itemId: media grew but the saved position '
@@ -3059,8 +3273,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       final idsToSync = <String>{...byItem.keys};
       if (currentId != null) idsToSync.add(currentId);
       for (final itemId in idsToSync) {
-        BookmarkService().syncBookmarks(itemId, _api!,
-          preloadedServerBookmarks: byItem[itemId] ?? []);
+        BookmarkService().syncBookmarks(
+          itemId,
+          _api!,
+          preloadedServerBookmarks: byItem[itemId] ?? [],
+        );
       }
     }
 
@@ -3077,7 +3294,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           final episodeId = mp['episodeId'] as String?;
           if (itemId != null) {
             final key = episodeId != null ? '$itemId-$episodeId' : itemId;
-            if (_locallyFinishedItems.contains(key) && mp['isFinished'] != true) continue;
+            if (_locallyFinishedItems.contains(key) && mp['isFinished'] != true)
+              continue;
             if (key == playingKey && player.hasBook) continue;
             _progressMap[key] = mp;
             _localProgressOverrides.remove(key);
@@ -3130,7 +3348,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     // for a forced load; a duplicate 139 KB request at every cold start is
     // not worth protecting against an edit made in the first few seconds.
     // Later forced refreshes (metadata edits, server switches) bypass it.
-    final bypassCache = force &&
+    final bypassCache =
+        force &&
         _sectionsFetchedAt[_selectedLibraryId] != null &&
         DateTime.now().difference((this as LibraryProvider)._createdAt) >
             const Duration(seconds: 10);
@@ -3220,7 +3439,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
       final mergedEntities = <Map<String, dynamic>>[];
       final seenIds = <String>{};
-      for (final fetchedEntity in (fetchedSection['entities'] as List<dynamic>? ?? [])) {
+      for (final fetchedEntity
+          in (fetchedSection['entities'] as List<dynamic>? ?? [])) {
         if (fetchedEntity is! Map<String, dynamic>) continue;
         final id = fetchedEntity['id'] as String?;
         if (id == null) continue;
@@ -3251,17 +3471,16 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         }
       }
 
-      mergedSections.add({
-        ...fetchedSection,
-        'entities': mergedEntities,
-      });
+      mergedSections.add({...fetchedSection, 'entities': mergedEntities});
     }
 
     // Also include sections that existed locally but not in fetched
     for (final existingSection in existing) {
       if (existingSection is! Map<String, dynamic>) continue;
       final sectionId = existingSection['id'] as String? ?? '';
-      if (!fetched.any((s) => s is Map && (s['id'] as String? ?? '') == sectionId)) {
+      if (!fetched.any(
+        (s) => s is Map && (s['id'] as String? ?? '') == sectionId,
+      )) {
         mergedSections.add(existingSection);
       }
     }
@@ -3342,7 +3561,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         _sectionsRetryTimer?.cancel();
         _sectionsRetryTimer = null;
         _sectionsFetchMisses = 0;
-        unawaited(JsonFileCache.write(_sectionsCacheKey(libId), _personalizedSections));
+        unawaited(
+          JsonFileCache.write(_sectionsCacheKey(libId), _personalizedSections),
+        );
 
         if (isPodcastLibrary) {
           _hydrateRssFeedFieldsDeferred();
@@ -3412,12 +3633,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         final id = e['id'] as String?;
         final ts = e['updatedAt'] as num?;
         if (id == null) continue;
-        if (ts != null) registerUpdatedAt(id, ts.toInt(), item: e);
+        if (ts != null) {
+          registerUpdatedAt(id, ts.toInt(), item: e, notify: false);
+        }
         // Only assert "has no cover" when the entity actually carries a media
         // map. Series entities and partial shelf payloads omit it; pinning
         // their ids into _itemsWithoutCover would make getCoverUrl() return
         // null and hide a real cover until a full grid payload re-registers it.
-        registerHasCoverFromItem(id, e);
+        registerHasCoverFromItem(id, e, notify: false);
       }
     }
   }
@@ -3469,7 +3692,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final accountGen = (this as LibraryProvider)._accountLoadGeneration;
 
     try {
-      final sections = await api.getPersonalizedView(
+      final sections =
+          await api.getPersonalizedView(
             libraryId,
             include: const ['numEpisodesIncomplete'],
             shelves: _StateMixin._progressDrivenShelfIds,
@@ -3552,14 +3776,17 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final api = _api;
     if (api == null || api.isBookOrbit || isPodcastLibrary) return;
     final sections = _personalizedSections;
-    final ri = sections.indexWhere((s) => s is Map<String, dynamic> && s['id'] == 'continue-reading');
+    final ri = sections.indexWhere(
+      (s) => s is Map<String, dynamic> && s['id'] == 'continue-reading',
+    );
     if (ri < 0) return;
     final reading = sections[ri] as Map<String, dynamic>;
     final keep = <dynamic>[];
     final moved = <Map<String, dynamic>>[];
     for (final e in (reading['entities'] as List<dynamic>? ?? const [])) {
       final id = e is Map<String, dynamic> ? e['id'] as String? : null;
-      final listened = id != null &&
+      final listened =
+          id != null &&
           NarratedBooks.contains(id) &&
           _progressMap[id]?['isFinished'] != true &&
           (((_progressMap[id]?['currentTime'] as num?) ?? 0) > 0 ||
@@ -3572,16 +3799,22 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     }
     if (moved.isEmpty) return;
 
-    final li = sections.indexWhere((s) => s is Map<String, dynamic> && s['id'] == 'continue-listening');
+    final li = sections.indexWhere(
+      (s) => s is Map<String, dynamic> && s['id'] == 'continue-listening',
+    );
     final listening = li < 0 ? null : sections[li] as Map<String, dynamic>;
-    final entities = List<dynamic>.from(listening?['entities'] as List<dynamic>? ?? const []);
+    final entities = List<dynamic>.from(
+      listening?['entities'] as List<dynamic>? ?? const [],
+    );
     int at(dynamic e) {
       if (e is! Map<String, dynamic>) return 0;
       final v = e['progressLastUpdate'] ?? _progressMap[e['id']]?['lastUpdate'];
       return v is num ? v.toInt() : 0;
     }
+
     for (final m in moved) {
-      if (entities.any((e) => e is Map<String, dynamic> && e['id'] == m['id'])) continue;
+      if (entities.any((e) => e is Map<String, dynamic> && e['id'] == m['id']))
+        continue;
       final when = at(m);
       final i = entities.indexWhere((e) => at(e) < when);
       entities.insert(i < 0 ? entities.length : i, m);
@@ -3602,7 +3835,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       next[li] = shelf;
     }
     _personalizedSections = next;
-    debugPrint('[Narration] ${moved.length} narrated book(s) moved from Continue Reading to Continue Listening');
+    debugPrint(
+      '[Narration] ${moved.length} narrated book(s) moved from Continue Reading to Continue Listening',
+    );
   }
 
   void _hydrateRssFeedFieldsDeferred() {
@@ -3615,14 +3850,16 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final now = DateTime.now();
     if (_lastRssHydrationLibraryId == libraryId &&
         _lastRssHydrationAt != null &&
-        now.difference(_lastRssHydrationAt!) < _StateMixin._rssHydrationCooldown) {
+        now.difference(_lastRssHydrationAt!) <
+            _StateMixin._rssHydrationCooldown) {
       return;
     }
 
     _rssHydrationInFlight = true;
     unawaited(() async {
       try {
-        final sections = await api.getPersonalizedView(
+        final sections =
+            await api.getPersonalizedView(
               libraryId,
               include: const ['numEpisodesIncomplete', 'rssfeed'],
             ) ??
@@ -3725,7 +3962,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       if (loaded != null) {
         unawaited(_refreshSavedQueueSource('playlist', loaded, libId));
       }
-      debugPrint('[Library] playlists for $libId: ${loaded?.length ?? 'failed'}');
+      debugPrint(
+        '[Library] playlists for $libId: ${loaded?.length ?? 'failed'}',
+      );
     } catch (e) {
       debugPrint('[Library] playlists for $libId failed: $e');
     }
@@ -3753,7 +3992,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (_api == null) return false;
     if (_api!.isBookOrbit) return addToCollection(playlistId, libraryItemId);
     final updated = await _api!.addItemToPlaylist(
-      playlistId, libraryItemId, episodeId: episodeId,
+      playlistId,
+      libraryItemId,
+      episodeId: episodeId,
     );
     if (updated != null) {
       await _doLoadPlaylists();
@@ -3768,9 +4009,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     String? episodeId,
   }) async {
     if (_api == null) return false;
-    if (_api!.isBookOrbit) return removeFromCollection(playlistId, libraryItemId);
+    if (_api!.isBookOrbit)
+      return removeFromCollection(playlistId, libraryItemId);
     final updated = await _api!.removeItemFromPlaylist(
-      playlistId, libraryItemId, episodeId: episodeId,
+      playlistId,
+      libraryItemId,
+      episodeId: episodeId,
     );
     if (updated != null) {
       await _doLoadPlaylists();
@@ -3805,7 +4049,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (ok) {
       // A deleted playlist cannot stay the queue.
       unawaited(PlayerSettings.clearQueueModePlaylistIfActive(playlistId));
-      _playlists = _playlists.where((p) => (p as Map)['id'] != playlistId).toList();
+      _playlists = _playlists
+          .where((p) => (p as Map)['id'] != playlistId)
+          .toList();
       _hiddenSectionIds.remove('playlist:$playlistId');
       _sectionOrder.remove('playlist:$playlistId');
       await _saveSectionPrefs();
@@ -3864,7 +4110,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         .firstOrNull;
     if (c == null) return false;
     final total = ((c['bookOrbit'] as Map?)?['total'] as num?)?.toInt();
-    return total != null && ((c['books'] as List<dynamic>?)?.length ?? 0) < total;
+    return total != null &&
+        ((c['books'] as List<dynamic>?)?.length ?? 0) < total;
   }
 
   /// Loads the next page of such a collection's books. False when the page
@@ -3872,13 +4119,15 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   Future<bool> loadMoreCollectionBooks(String collectionId) async {
     final api = _api;
     if (api == null || !collectionHasMore(collectionId)) return true;
-    final before = _collections
-        .whereType<Map<String, dynamic>>()
-        .firstWhere((c) => c['id'] == collectionId);
+    final before = _collections.whereType<Map<String, dynamic>>().firstWhere(
+      (c) => c['id'] == collectionId,
+    );
     final have = (before['books'] as List<dynamic>?)?.length ?? 0;
     final page = await api.collectionBooksPage(collectionId, page: have ~/ 100);
     if (page == null) return false;
-    final at = _collections.indexWhere((c) => c is Map && c['id'] == collectionId);
+    final at = _collections.indexWhere(
+      (c) => c is Map && c['id'] == collectionId,
+    );
     if (at < 0) return true;
     final current = _collections[at] as Map<String, dynamic>;
     final books = [...(current['books'] as List<dynamic>? ?? const [])];
@@ -3886,28 +4135,45 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     for (final b in page) {
       if (seen.add(b['id'])) books.add(b);
     }
-    final bo = Map<String, dynamic>.from(current['bookOrbit'] as Map? ?? const {});
+    final bo = Map<String, dynamic>.from(
+      current['bookOrbit'] as Map? ?? const {},
+    );
     // Rules can match fewer books than when the list loaded; stop at the end.
-    if (books.length == (current['books'] as List<dynamic>? ?? const []).length) {
+    if (books.length ==
+        (current['books'] as List<dynamic>? ?? const []).length) {
       bo['total'] = books.length;
     }
-    _collections = [..._collections]..[at] = {...current, 'books': books, 'bookOrbit': bo};
+    _collections = [..._collections]
+      ..[at] = {...current, 'books': books, 'bookOrbit': bo};
     notifyListeners();
     return true;
   }
 
-  Future<Map<String, dynamic>?> createCollection(String name, {List<String> books = const []}) async {
+  Future<Map<String, dynamic>?> createCollection(
+    String name, {
+    List<String> books = const [],
+  }) async {
     if (_api == null || _selectedLibraryId == null) return null;
-    final result = await _api!.createCollection(_selectedLibraryId!, name, books: books);
+    final result = await _api!.createCollection(
+      _selectedLibraryId!,
+      name,
+      books: books,
+    );
     if (result != null) {
       await _doLoadCollections();
     }
     return result;
   }
 
-  Future<bool> addToCollection(String collectionId, String libraryItemId) async {
+  Future<bool> addToCollection(
+    String collectionId,
+    String libraryItemId,
+  ) async {
     if (_api == null) return false;
-    final updated = await _api!.addBookToCollection(collectionId, libraryItemId);
+    final updated = await _api!.addBookToCollection(
+      collectionId,
+      libraryItemId,
+    );
     if (updated != null) {
       await _doLoadCollections();
       return true;
@@ -3915,9 +4181,15 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     return false;
   }
 
-  Future<bool> removeFromCollection(String collectionId, String libraryItemId) async {
+  Future<bool> removeFromCollection(
+    String collectionId,
+    String libraryItemId,
+  ) async {
     if (_api == null) return false;
-    final updated = await _api!.removeBookFromCollection(collectionId, libraryItemId);
+    final updated = await _api!.removeBookFromCollection(
+      collectionId,
+      libraryItemId,
+    );
     if (updated != null) {
       await _doLoadCollections();
       return true;
@@ -3953,7 +4225,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (status == 200) {
       // A deleted collection cannot stay the queue.
       unawaited(PlayerSettings.clearQueueModeCollectionIfActive(collectionId));
-      _collections = _collections.where((c) => (c as Map)['id'] != collectionId).toList();
+      _collections = _collections
+          .where((c) => (c as Map)['id'] != collectionId)
+          .toList();
       _hiddenSectionIds.remove('collection:$collectionId');
       _sectionOrder.remove('collection:$collectionId');
       await _saveSectionPrefs();
@@ -3966,8 +4240,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
   Future<void> _loadSectionPrefs() async {
     final libId = _selectedLibraryId ?? '';
-    final orderJson = await ScopedPrefs.getStringList('home_section_order_$libId');
-    final hiddenJson = await ScopedPrefs.getStringList('home_hidden_sections_$libId');
+    final orderJson = await ScopedPrefs.getStringList(
+      'home_section_order_$libId',
+    );
+    final hiddenJson = await ScopedPrefs.getStringList(
+      'home_hidden_sections_$libId',
+    );
     _sectionOrder = orderJson.toList();
     if (hiddenJson.isEmpty && orderJson.isEmpty) {
       _hiddenSectionIds = Set<String>.from(_defaultHiddenSections);
@@ -3976,7 +4254,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     }
     _applyDefaultPlaylistCollectionHiding = false;
     // Load persisted genre sections
-    final genreJson = await ScopedPrefs.getStringList('home_genre_sections_$libId');
+    final genreJson = await ScopedPrefs.getStringList(
+      'home_genre_sections_$libId',
+    );
     _addedGenres = genreJson.toSet();
     _genreSections = {};
     // Fetch items for each added genre in background
@@ -3988,7 +4268,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   Future<void> _saveSectionPrefs() async {
     final libId = _selectedLibraryId ?? '';
     await ScopedPrefs.setStringList('home_section_order_$libId', _sectionOrder);
-    await ScopedPrefs.setStringList('home_hidden_sections_$libId', _hiddenSectionIds.toList());
+    await ScopedPrefs.setStringList(
+      'home_hidden_sections_$libId',
+      _hiddenSectionIds.toList(),
+    );
   }
 
   Future<void> saveSectionOrder(List<String> order) async {
@@ -4036,7 +4319,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (_addedGenres.contains(genre)) return;
     _addedGenres.add(genre);
     final libId = _selectedLibraryId ?? '';
-    await ScopedPrefs.setStringList('home_genre_sections_$libId', _addedGenres.toList());
+    await ScopedPrefs.setStringList(
+      'home_genre_sections_$libId',
+      _addedGenres.toList(),
+    );
     await _fetchGenreSectionItems(genre);
     notifyListeners();
   }
@@ -4048,7 +4334,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     _sectionOrder.remove(sectionId);
     _hiddenSectionIds.remove(sectionId);
     final libId = _selectedLibraryId ?? '';
-    await ScopedPrefs.setStringList('home_genre_sections_$libId', _addedGenres.toList());
+    await ScopedPrefs.setStringList(
+      'home_genre_sections_$libId',
+      _addedGenres.toList(),
+    );
     await _saveSectionPrefs();
     notifyListeners();
   }
@@ -4100,8 +4389,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
     allSections.removeWhere((id, _) => _hiddenSectionIds.contains(id));
     if (_applyDefaultPlaylistCollectionHiding) {
-      allSections.removeWhere((id, _) =>
-          id.startsWith('playlist:') || id.startsWith('collection:'));
+      allSections.removeWhere(
+        (id, _) => id.startsWith('playlist:') || id.startsWith('collection:'),
+      );
     }
 
     if (_sectionOrder.isEmpty) {
@@ -4145,7 +4435,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final reading = allSections.remove('continue-reading');
     result.addAll(allSections.values);
     if (reading != null) {
-      final listening = result.indexWhere((s) => s['id'] == 'continue-listening');
+      final listening = result.indexWhere(
+        (s) => s['id'] == 'continue-listening',
+      );
       result.insert(listening + 1, reading);
     }
     return result;
@@ -4177,10 +4469,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       });
     }
     for (final genre in _addedGenres) {
-      result.add({
-        'id': 'genre:$genre',
-        'label': genre,
-      });
+      result.add({'id': 'genre:$genre', 'label': genre});
     }
     return result;
   }
@@ -4194,7 +4483,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final name = cm['name'] as String? ?? 'Collection';
     final kind = cm['bookOrbit'] is! Map
         ? 'Server Collection'
-        : _isSmartScope(cm) ? 'Smart Scope' : 'Collection';
+        : _isSmartScope(cm)
+        ? 'Smart Scope'
+        : 'Collection';
     return '$kind - $name';
   }
 
@@ -4212,7 +4503,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   Future<void> _saveKnownEpisodeIds(String podcastId) async {
     final ids = _knownEpisodeIds[podcastId];
     if (ids != null) {
-      await ScopedPrefs.setStringList('known_episodes_$podcastId', ids.toList());
+      await ScopedPrefs.setStringList(
+        'known_episodes_$podcastId',
+        ids.toList(),
+      );
     } else {
       await ScopedPrefs.remove('known_episodes_$podcastId');
     }
@@ -4278,18 +4572,19 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         'listened to elsewhere - marking known, not announcing',
       );
       await _saveKnownEpisodeIds(itemId);
-      await EpisodeNotificationService.markAlreadySurfaced(
-        itemId,
-        knownIds,
-      );
+      await EpisodeNotificationService.markAlreadySurfaced(itemId, knownIds);
     }
 
     if (newEpisodes.isNotEmpty) {
-      debugPrint('[Subscription] ${newEpisodes.length} new episode(s) for $itemId');
+      debugPrint(
+        '[Subscription] ${newEpisodes.length} new episode(s) for $itemId',
+      );
       int queued = 0;
 
       // Per-show choice of where the new episode lands in the absorbing queue.
-      final position = await PlayerSettings.getPodcastNewEpisodePosition(itemId);
+      final position = await PlayerSettings.getPodcastNewEpisodePosition(
+        itemId,
+      );
       // 'second' means the 2nd item the user actually sees. With merge on the
       // queue is global, so that's index 1. With merge off the home view is
       // filtered to this podcast's library, so insert after the first entry from
@@ -4337,8 +4632,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
                 _absorbingIdsAdd(key, atIndex: 1);
               } else {
                 final firstSameLib = _absorbingBookIds.indexWhere(
-                    (k) => _absorbingItemCache[k]?['libraryId'] == libId);
-                _absorbingIdsAdd(key, atIndex: firstSameLib >= 0 ? firstSameLib + 1 : 0);
+                  (k) => _absorbingItemCache[k]?['libraryId'] == libId,
+                );
+                _absorbingIdsAdd(
+                  key,
+                  atIndex: firstSameLib >= 0 ? firstSameLib + 1 : 0,
+                );
               }
               break;
             default:
@@ -4350,7 +4649,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
               final activeKey = p.currentEpisodeId != null
                   ? '${p.currentItemId}-${p.currentEpisodeId}'
                   : p.currentItemId;
-              final frontIsActive = p.hasBook &&
+              final frontIsActive =
+                  p.hasBook &&
                   activeKey != null &&
                   _absorbingBookIds.isNotEmpty &&
                   _absorbingBookIds.first == activeKey;
@@ -4380,10 +4680,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           _saveKnownEpisodeIds(itemId);
           // The user is looking at these right now, queued and downloading, so
           // the background job must not announce them hours later as news.
-          unawaited(EpisodeNotificationService.markAlreadySurfaced(
-            itemId,
-            freshEpIds,
-          ));
+          unawaited(
+            EpisodeNotificationService.markAlreadySurfaced(itemId, freshEpIds),
+          );
           (this as _AbsorbingMixin)._saveManualAbsorbing();
           notifyListeners();
           _downloadSubscribedEpisodes(itemId, keys: freshKeys, meta: freshMeta);
@@ -4393,18 +4692,25 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           // download is actually enqueued - if it was deferred for WiFi,
           // leaving them unseen makes the next check retry instead of losing
           // the episode entirely.
-          final started = await _downloadSubscribedEpisodes(itemId,
-              keys: freshKeys, meta: freshMeta);
+          final started = await _downloadSubscribedEpisodes(
+            itemId,
+            keys: freshKeys,
+            meta: freshMeta,
+          );
           if (started) {
             knownIds.addAll(freshEpIds);
             _saveKnownEpisodeIds(itemId);
-            unawaited(EpisodeNotificationService.markAlreadySurfaced(
-              itemId,
-              freshEpIds,
-            ));
+            unawaited(
+              EpisodeNotificationService.markAlreadySurfaced(
+                itemId,
+                freshEpIds,
+              ),
+            );
           } else {
-            debugPrint('[Subscription] $itemId download deferred - leaving '
-                '${freshEpIds.length} episode(s) unseen so the next check retries');
+            debugPrint(
+              '[Subscription] $itemId download deferred - leaving '
+              '${freshEpIds.length} episode(s) unseen so the next check retries',
+            );
           }
         }
       }
@@ -4441,7 +4747,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (wifiOnly) {
       final connectivity = await Connectivity().checkConnectivity();
       if (!connectivity.contains(ConnectivityResult.wifi)) {
-        debugPrint('[Subscription] Skipping download (not on WiFi) - will retry on WiFi');
+        debugPrint(
+          '[Subscription] Skipping download (not on WiFi) - will retry on WiFi',
+        );
         return false;
       }
     }
@@ -4449,8 +4757,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final dl = DownloadService();
     int downloaded = 0;
 
-    final targets = keys ??
-        [for (final k in _absorbingBookIds) if (k.startsWith(podcastId)) k];
+    final targets =
+        keys ??
+        [
+          for (final k in _absorbingBookIds)
+            if (k.startsWith(podcastId)) k,
+        ];
 
     for (final key in targets) {
       if (dl.isDownloaded(key) || dl.isDownloading(key)) continue;
@@ -4479,7 +4791,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (downloaded > 0) {
       // A queue-less show has nothing in the absorbing cache, so fall back to
       // the metadata that came in with this batch.
-      final cached = meta?.values.firstOrNull ??
+      final cached =
+          meta?.values.firstOrNull ??
           _absorbingItemCache.values.firstWhere(
             (c) => (c['id'] as String?) == podcastId,
             orElse: () => {},
@@ -4487,33 +4800,41 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       final media = cached['media'] as Map<String, dynamic>? ?? {};
       final metadata = media['metadata'] as Map<String, dynamic>? ?? {};
       final showTitle = metadata['title'] as String? ?? 'Podcast';
-      final position = await PlayerSettings.getPodcastNewEpisodePosition(podcastId);
+      final position = await PlayerSettings.getPodcastNewEpisodePosition(
+        podcastId,
+      );
       final l = _l();
       final String message;
       switch (position) {
         case 'none':
-          message = l?.lpSubscribedEpisodeDownloaded(showTitle)
-              ?? 'New $showTitle episode downloaded';
+          message =
+              l?.lpSubscribedEpisodeDownloaded(showTitle) ??
+              'New $showTitle episode downloaded';
           break;
         case 'end':
-          message = l?.lpSubscribedEpisodeAddedEnd(showTitle)
-              ?? '$showTitle added to the end of your queue';
+          message =
+              l?.lpSubscribedEpisodeAddedEnd(showTitle) ??
+              '$showTitle added to the end of your queue';
           break;
         case 'second':
-          message = l?.lpSubscribedEpisodeAddedSecond(showTitle)
-              ?? '$showTitle added 2nd in your queue';
+          message =
+              l?.lpSubscribedEpisodeAddedSecond(showTitle) ??
+              '$showTitle added 2nd in your queue';
           break;
         default:
-          message = l?.lpSubscribedEpisodeAddedStart(showTitle)
-              ?? '$showTitle added to the top of your queue';
+          message =
+              l?.lpSubscribedEpisodeAddedStart(showTitle) ??
+              '$showTitle added to the top of your queue';
       }
       final ctx = rootNavigatorKey.currentContext;
       if (ctx != null) {
-        showOverlayToast(ctx,
-            message,
-            icon: position == 'none'
-                ? Icons.download_done_rounded
-                : Icons.playlist_add_rounded);
+        showOverlayToast(
+          ctx,
+          message,
+          icon: position == 'none'
+              ? Icons.download_done_rounded
+              : Icons.playlist_add_rounded,
+        );
       }
     }
     return true;
@@ -4617,10 +4938,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final activeQueueMode = activeKey == null
         ? 'off'
         : activeKey.length > 36
-            ? await PlayerSettings.getPodcastQueueMode()
-            : await PlayerSettings.getBookQueueMode();
-    final globalQueueAutoDownload =
-        await PlayerSettings.getQueueAutoDownload();
+        ? await PlayerSettings.getPodcastQueueMode()
+        : await PlayerSettings.getBookQueueMode();
+    final globalQueueAutoDownload = await PlayerSettings.getQueueAutoDownload();
     if (_rollingDownloadSeries.isEmpty && !autoSeriesDefault) return;
     final count = await PlayerSettings.getRollingDownloadCount();
     _checkListRollingDownloads(playingKey, count);
@@ -4640,12 +4960,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       // Only an auto_next queue follows this same show; playlist and
       // collection queues plan their own list's window instead, so they
       // must not suppress the show's rolling download.
-      final activeQueueOwnsWindow = activeQueueMode == 'auto_next' &&
+      final activeQueueOwnsWindow =
+          activeQueueMode == 'auto_next' &&
           resolveQueueAutoDownloadEnabled(
             queueMode: activeQueueMode,
             globalEnabled: globalQueueAutoDownload,
             activeSourceId: activeShowId,
-            activeSourceEnabled: activeShowId != null &&
+            activeSourceEnabled:
+                activeShowId != null &&
                 _rollingDownloadSeries.contains(activeShowId),
           );
       if (activeQueueOwnsWindow && activeShowId == showId) {
@@ -4657,7 +4979,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       }
     } else {
       var data = _itemDataWithSeries(playingKey);
-      var (seriesId, _) = data != null ? _StateMixin._extractSeries(data) : (null, null);
+      var (seriesId, _) = data != null
+          ? _StateMixin._extractSeries(data)
+          : (null, null);
       if (seriesId == null) {
         final fullItem = await api.getLibraryItem(playingKey);
         if (fullItem != null) {
@@ -4690,12 +5014,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           }
         }
       }
-      final activeQueueOwnsWindow = activeQueueMode == 'auto_next' &&
+      final activeQueueOwnsWindow =
+          activeQueueMode == 'auto_next' &&
           resolveQueueAutoDownloadEnabled(
             queueMode: activeQueueMode,
             globalEnabled: globalQueueAutoDownload,
             activeSourceId: activeSeriesId,
-            activeSourceEnabled: activeSeriesId != null &&
+            activeSourceEnabled:
+                activeSeriesId != null &&
                 _rollingDownloadSeries.contains(activeSeriesId),
           );
       if (activeQueueOwnsWindow && activeSeriesId == seriesId) {
@@ -4805,9 +5131,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
 
     for (final source in sources) {
       if (isStale()) return;
-      final activeId =
-          source.kind == 'playlist' ? activePlaylistId : activeCollectionId;
-      final queueOwnsWindow = activeQueueMode == source.kind &&
+      final activeId = source.kind == 'playlist'
+          ? activePlaylistId
+          : activeCollectionId;
+      final queueOwnsWindow =
+          activeQueueMode == source.kind &&
           activeId == source.id &&
           resolveQueueAutoDownloadEnabled(
             queueMode: activeQueueMode,
@@ -4817,7 +5145,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
           );
       if (queueOwnsWindow) {
         debugPrint(
-            '[QueueDL] ${source.kind} ${source.id}: active queue already covers this window');
+          '[QueueDL] ${source.kind} ${source.id}: active queue already covers this window',
+        );
         continue;
       }
       final window = queueTailFrom(
@@ -4827,7 +5156,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       );
       if (window.isEmpty) continue;
       debugPrint(
-          '[QueueDL] ${source.kind} ${source.id}: ${source.items.length} items, window=${window.length} from $playingKey');
+        '[QueueDL] ${source.kind} ${source.id}: ${source.items.length} items, window=${window.length} from $playingKey',
+      );
       await _downloadQueueWindow(
         items: window,
         count: count,
@@ -4857,8 +5187,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final playingKey = playingItemId == null
         ? null
         : player.currentEpisodeId == null
-            ? playingItemId
-            : '$playingItemId-${player.currentEpisodeId}';
+        ? playingItemId
+        : '$playingItemId-${player.currentEpisodeId}';
 
     final anchors = <String>{};
     void collectAnchor(String? id, List<Map<String, dynamic>> items) {
@@ -4887,10 +5217,11 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     for (final raw in _playlists) {
       if (raw is! Map<String, dynamic>) continue;
       collectAnchor(
-          raw['id'] as String?,
-          (raw['items'] as List<dynamic>? ?? const [])
-              .whereType<Map<String, dynamic>>()
-              .toList());
+        raw['id'] as String?,
+        (raw['items'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList(),
+      );
     }
     for (final raw in _collections) {
       if (raw is! Map<String, dynamic>) continue;
@@ -5027,27 +5358,32 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       final queueSourceId = queueMode == 'playlist'
           ? await PlayerSettings.getQueuePlaylistId()
           : queueMode == 'collection'
-              ? await PlayerSettings.getQueueCollectionId()
-              : null;
+          ? await PlayerSettings.getQueueCollectionId()
+          : null;
       if (stop('read queue source')) return;
       debugPrint(
-          '[QueueDL] mode=$queueMode sourceId=$queueSourceId merged=$merged');
+        '[QueueDL] mode=$queueMode sourceId=$queueSourceId merged=$merged',
+      );
 
-      final autoDownloadSourceId =
-          await _queueAutoDownloadSourceId(playingKey, queueMode, api);
+      final autoDownloadSourceId = await _queueAutoDownloadSourceId(
+        playingKey,
+        queueMode,
+        api,
+      );
       if (stop('resolve auto-download source')) return;
-      final globalAutoDownload =
-          await PlayerSettings.getQueueAutoDownload();
+      final globalAutoDownload = await PlayerSettings.getQueueAutoDownload();
       final enabled = resolveQueueAutoDownloadEnabled(
         queueMode: queueMode,
         globalEnabled: globalAutoDownload,
         activeSourceId: autoDownloadSourceId,
-        activeSourceEnabled: autoDownloadSourceId != null &&
+        activeSourceEnabled:
+            autoDownloadSourceId != null &&
             _rollingDownloadSeries.contains(autoDownloadSourceId),
       );
       if (!enabled) {
         debugPrint(
-            '[QueueDL] stop: auto-download disabled (mode=$queueMode global=$globalAutoDownload autoSourceId=$autoDownloadSourceId perSource=${autoDownloadSourceId != null && _rollingDownloadSeries.contains(autoDownloadSourceId)})');
+          '[QueueDL] stop: auto-download disabled (mode=$queueMode global=$globalAutoDownload autoSourceId=$autoDownloadSourceId perSource=${autoDownloadSourceId != null && _rollingDownloadSeries.contains(autoDownloadSourceId)})',
+        );
         return;
       }
       if (stop('resolve enabled')) return;
@@ -5059,7 +5395,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       if (stop('read keep-next count')) return;
       final podcastAdvanceDir = isPodcastKey && queueMode == 'auto_next'
           ? await PlayerSettings.getPodcastAdvanceDir(
-              playingKey.substring(0, 36))
+              playingKey.substring(0, 36),
+            )
           : null;
       if (stop('read podcast advance dir')) return;
 
@@ -5070,7 +5407,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         if (stop('check connectivity')) return;
         if (!connectivity.contains(ConnectivityResult.wifi)) {
           debugPrint(
-              '[QueueDL] stop: wifi-only downloads on, not on wifi ($connectivity)');
+            '[QueueDL] stop: wifi-only downloads on, not on wifi ($connectivity)',
+          );
           return;
         }
       }
@@ -5095,7 +5433,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
               queueMode: queueMode,
               globalEnabled: currentGlobalAutoDownload,
               activeSourceId: autoDownloadSourceId,
-              activeSourceEnabled: autoDownloadSourceId != null &&
+              activeSourceEnabled:
+                  autoDownloadSourceId != null &&
                   _rollingDownloadSeries.contains(autoDownloadSourceId),
             )) {
           return false;
@@ -5114,7 +5453,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
         }
         if (podcastAdvanceDir != null &&
             await PlayerSettings.getPodcastAdvanceDir(
-                    playingKey.substring(0, 36)) !=
+                  playingKey.substring(0, 36),
+                ) !=
                 podcastAdvanceDir) {
           return false;
         }
@@ -5135,12 +5475,14 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       );
       if (items.isEmpty) {
         debugPrint(
-            '[QueueDL] stop: queue tail is empty (mode=$queueMode sourceId=$queueSourceId key=$playingKey) - the window starts at the playing item, so this means it was not found in the queue');
+          '[QueueDL] stop: queue tail is empty (mode=$queueMode sourceId=$queueSourceId key=$playingKey) - the window starts at the playing item, so this means it was not found in the queue',
+        );
         return;
       }
       if (!await settingsStillMatch()) {
         debugPrint(
-            '[QueueDL] stop: settings changed while planning (${items.length} items found)');
+          '[QueueDL] stop: settings changed while planning (${items.length} items found)',
+        );
         return;
       }
 
@@ -5174,10 +5516,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     String keyOf(Map<String, dynamic> item) {
       final libraryItemId = item['libraryItemId'] as String? ?? '';
       final episodeId = item['episodeId'] as String?;
-      return queueItemKey(
-        libraryItemId: libraryItemId,
-        episodeId: episodeId,
-      );
+      return queueItemKey(libraryItemId: libraryItemId, episodeId: episodeId);
     }
 
     final pendingItems = queueItemsNeedingDownload(
@@ -5191,10 +5530,12 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       },
     );
     debugPrint(
-        '[QueueDL] plan ($logLabel): ${items.length} in window, keep-next=$count, ${pendingItems.length} need downloading -> ${pendingItems.map(keyOf).join(', ')}');
+      '[QueueDL] plan ($logLabel): ${items.length} in window, keep-next=$count, ${pendingItems.length} need downloading -> ${pendingItems.map(keyOf).join(', ')}',
+    );
     if (pendingItems.isEmpty) {
       debugPrint(
-          '[QueueDL] nothing to do ($logLabel) - the next $count are already downloaded or finished');
+        '[QueueDL] nothing to do ($logLabel) - the next $count are already downloaded or finished',
+      );
     }
 
     for (final item in pendingItems) {
@@ -5218,8 +5559,7 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       }
       if (!await settingsStillMatch()) return;
       final media = libraryItem['media'] as Map<String, dynamic>? ?? const {};
-      final metadata =
-          media['metadata'] as Map<String, dynamic>? ?? const {};
+      final metadata = media['metadata'] as Map<String, dynamic>? ?? const {};
       var episode = item['episode'] as Map<String, dynamic>?;
       if (episode == null && episodeId != null) {
         for (final candidate
@@ -5262,9 +5602,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (newDownloads > 0) {
       final l = _l();
       _showRollingToast(
-          l?.lpQueueDownloadingItems(newDownloads) ??
-              'Queue: downloading $newDownloads item${newDownloads == 1 ? '' : 's'}',
-          icon: Icons.download_rounded);
+        l?.lpQueueDownloadingItems(newDownloads) ??
+            'Queue: downloading $newDownloads item${newDownloads == 1 ? '' : 's'}',
+        icon: Icons.download_rounded,
+      );
     }
   }
 
@@ -5273,7 +5614,8 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     final itemId = AudioPlayerService().currentItemId;
     if (itemId == null) {
       debugPrint(
-          '[QueueDL] stop: nothing is playing, so there is no queue position to download from');
+        '[QueueDL] stop: nothing is playing, so there is no queue position to download from',
+      );
       _queueDownloadPlanGeneration++;
       return;
     }
@@ -5320,8 +5662,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   Future<void> _rollingDownloadBook(String bookId, int count) async {
     if (AppPlatform.lacksDownloads) return;
     var data = _itemDataWithSeries(bookId);
-    var (seriesId, currentSeq) =
-        data != null ? _StateMixin._extractSeries(data) : (null, null);
+    var (seriesId, currentSeq) = data != null
+        ? _StateMixin._extractSeries(data)
+        : (null, null);
     if (seriesId == null || currentSeq == null) {
       final fullItem = await _api!.getLibraryItem(bookId);
       if (fullItem == null) return;
@@ -5368,7 +5711,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
       final seriesRaw = metadata['series'];
       double? seq;
       if (seriesRaw is Map<String, dynamic> && seriesRaw['id'] == seriesId) {
-        seq = _StateMixin._parseSequence((seriesRaw['sequence'] ?? '').toString());
+        seq = _StateMixin._parseSequence(
+          (seriesRaw['sequence'] ?? '').toString(),
+        );
       } else if (seriesRaw is List) {
         for (final s in seriesRaw) {
           if (s is Map<String, dynamic> && s['id'] == seriesId) {
@@ -5403,9 +5748,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (newDownloads > 0 && await dl.autoDownloadsCanStart()) {
       final l = _l();
       _showRollingToast(
-          l?.lpDownloadingBooks(newDownloads)
-          ?? 'Downloading $newDownloads book${newDownloads == 1 ? '' : 's'}',
-          icon: Icons.download_rounded);
+        l?.lpDownloadingBooks(newDownloads) ??
+            'Downloading $newDownloads book${newDownloads == 1 ? '' : 's'}',
+        icon: Icons.download_rounded,
+      );
     }
   }
 
@@ -5418,8 +5764,9 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (fullItem == null) return;
     final media = fullItem['media'] as Map<String, dynamic>? ?? {};
     final libraryId = fullItem['libraryId'] as String? ?? _selectedLibraryId;
-    final episodes =
-        List<dynamic>.from(media['episodes'] as List<dynamic>? ?? []);
+    final episodes = List<dynamic>.from(
+      media['episodes'] as List<dynamic>? ?? [],
+    );
     if (episodes.isEmpty) return;
 
     final newestFirst =
@@ -5495,15 +5842,21 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
     if (newDownloads > 0 && await dl.autoDownloadsCanStart()) {
       final l = _l();
       _showRollingToast(
-          l?.lpDownloadingEpisodes(newDownloads)
-          ?? 'Downloading $newDownloads episode${newDownloads == 1 ? '' : 's'}',
-          icon: Icons.download_rounded);
+        l?.lpDownloadingEpisodes(newDownloads) ??
+            'Downloading $newDownloads episode${newDownloads == 1 ? '' : 's'}',
+        icon: Icons.download_rounded,
+      );
     }
   }
 
   // ── Absorbing helpers used by _CoreMixin ──
 
-  void _absorbingIdsAdd(String key, {String? afterKey, bool atFront = true, int? atIndex}) {
+  void _absorbingIdsAdd(
+    String key, {
+    String? afterKey,
+    bool atFront = true,
+    int? atIndex,
+  }) {
     if (_absorbingBookIds.contains(key) && afterKey == null) return;
 
     if (afterKey != null) {

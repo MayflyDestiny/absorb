@@ -1376,6 +1376,26 @@ class HomeWidgetService {
     }
   }
 
+  /// Whether any StatsWidget instance is placed on the launcher. Refreshing
+  /// fetches the ~95KB listening-stats payload and rewrites widget prefs; with
+  /// no widget placed that work is invisible.
+  Future<bool> _isStatsWidgetPlaced() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final installed = await HomeWidget.getInstalledWidgets();
+      for (final w in installed) {
+        final cls = w.androidClassName ?? '';
+        if (cls == _androidWidgetStatsName ||
+            cls.endsWith('.$_androidWidgetStatsName')) {
+          return true;
+        }
+      }
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<void> refreshStats({
     bool force = false,
     List<Map<String, dynamic>>? knownProgress,
@@ -1392,6 +1412,10 @@ class HomeWidgetService {
         );
         return;
       }
+    }
+    if (!await _isStatsWidgetPlaced()) {
+      debugPrint('[StatsWidget] Skipping refresh: no StatsWidget placed');
+      return;
     }
     _refreshingStats = true;
     try {
