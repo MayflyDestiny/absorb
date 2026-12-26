@@ -41,6 +41,7 @@ import 'playback_error_policy.dart';
 import 'player_settings.dart';
 import 'scoped_prefs.dart';
 import 'session_cache.dart';
+import 'track_url.dart';
 import 'home_widget_service.dart';
 import 'bookmark_service.dart';
 import 'review_service.dart';
@@ -707,13 +708,13 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   /// highlights the active chapter in the queue view.
   int? _safeCurrentChapterIndex() {
     try {
-      if (_service == null) return null;
-      final posSec = _player.position.inMilliseconds / 1000.0;
-      return ChapterLookup.indexAt(
-        _service!.chapters,
-        posSec,
-        _service!.totalDuration,
-      );
+      final service = _service;
+      if (service == null) return null;
+      // Absolute book position on the SAME resolver as the notification tick:
+      // _player.position is track-relative for multi-file books, and raw
+      // metadata containment maps a chapter's first frame to the previous
+      // chapter's tail (full-bar flash on a chapter-start seek).
+      return service.chapterBoundsAt(service.chapterResolvePosSec)?.index;
     } catch (e) {
       debugPrint('[Handler] _safeCurrentChapterIndex error: $e');
       return null;
@@ -726,10 +727,33 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   Duration _speedAdjustedPosition() {
     Duration pos;
     if (_service != null && _service!.notifChapterMode) {
-      final absPos = _service!.position;
-      final chStart = Duration(seconds: _service!.currentChapterStart.round());
-      final relative = absPos - chStart;
-      pos = relative.isNegative ? Duration.zero : relative;
+      // Report the pinned landing target while a seek settles instead of the
+      // stale pre-seek position: pairing an old late-chapter position with
+      // the chapter's start read as a 100% bar after dragging to 0. Resolve
+      // the bounds for that same position so a cross-chapter jump doesn't
+      // measure against the previous chapter's start either.
+      final seekTarget = _service!.activeSeekTarget;
+      final absPos = seekTarget != null
+          ? Duration(milliseconds: (seekTarget * 1000).round())
+          : _service!.position;
+      final bounds = _service!.chapterBoundsAt(
+        absPos.inMilliseconds / 1000.0,
+      );
+      final chStart = bounds?.start ?? _service!.currentChapterStart;
+      final chEnd = bounds?.end ?? _service!.currentChapterEnd;
+      final relative = absPos - Duration(milliseconds: (chStart * 1000).round());
+      // Chapter-relative progress must never exceed the chapter's own span.
+      // At a chapter start the resolved chapter can lag one boundary sample
+      // behind the landed position; without this clamp the leftover from the
+      // previous chapter reads as a 100% bar for a moment.
+      final spanMs = ((chEnd - chStart) * 1000).round();
+      if (relative.isNegative) {
+        pos = Duration.zero;
+      } else if (spanMs > 0 && relative.inMilliseconds > spanMs) {
+        pos = Duration(milliseconds: spanMs);
+      } else {
+        pos = relative;
+      }
     } else {
       pos = _service?.position ?? _player.position;
     }
@@ -843,7 +867,10 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
           ? Duration(milliseconds: (position.inMilliseconds * speed).round())
           : position;
       final absPos = _service!.notifChapterMode
-          ? realPos + Duration(seconds: _service!.currentChapterStart.round())
+          ? realPos +
+              Duration(
+                milliseconds: (_service!.currentChapterStart * 1000).round(),
+              )
           : realPos;
       await _service!.seekTo(absPos);
     } else {
@@ -865,6 +892,10 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       '(playing=${_player.playing}, processingState=${_player.processingState.name}, '
       'hasService=${_service != null})',
     );
+    // A queued transport skip must not fire after the session was stopped.
+    _skipBurstTimer?.cancel();
+    _skipBurstTimer = null;
+    _skipBurstSeconds = 0;
     _service?.clearShownPaused();
     try {
       await _player.stop();
@@ -982,9 +1013,52 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
     // the MediaSession and breaks BT media button routing on restart.
   }
 
+  void _queueTransportSkip({required bool forward, required int seconds}) {
+    if (_service == null || seconds <= 0) return;
+    if (_skipBurstSeconds == 0) {
+      _skipBurstForward = forward;
+      _skipBurstSeconds = seconds;
+    } else if (_skipBurstForward == forward) {
+      _skipBurstSeconds += seconds;
+    } else {
+      final net = _skipBurstSeconds - seconds;
+      if (net > 0) {
+        _skipBurstSeconds = net;
+      } else if (net < 0) {
+        _skipBurstSeconds = -net;
+        _skipBurstForward = forward;
+      } else {
+        _skipBurstSeconds = 0;
+      }
+    }
+    _skipBurstTimer?.cancel();
+    if (_skipBurstSeconds <= 0) {
+      _skipBurstTimer = null;
+      return;
+    }
+    _skipBurstTimer = Timer(const Duration(milliseconds: 140), () {
+      final total = _skipBurstSeconds;
+      final fwd = _skipBurstForward;
+      _skipBurstSeconds = 0;
+      _skipBurstTimer = null;
+      final service = _service;
+      if (total <= 0 || service == null) return;
+      if (fwd) {
+        unawaited(service.skipForward(total, false));
+      } else {
+        unawaited(service.skipBackward(total, false));
+      }
+    });
+  }
+
   @override
   Future<void> fastForward() async {
     debugPrint('[Handler] fastForward() - seeking forward');
+    // Transport controls reach onFastForward/onRewind without passing through
+    // click(), so their physical source (headset, notification, Wear, car) is
+    // invisible in the log. Snapshot the same native key/route diagnostics as
+    // click() - keyAgeMs tells whether a recent key press is plausible.
+    unawaited(_logAbsorbDiag('fastForward'));
     if (_service?.showsPausedOnly ?? false) return;
     if (_idleControlsLive) {
       final target = _service!._idleNotificationTarget!;
@@ -1003,7 +1077,8 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       '[SkipDebug] fastForward: lib=${_service?.currentLibraryId} amount=${skipAmount}s',
     );
     if (_service != null) {
-      await _service!.skipForward(skipAmount);
+      // The handler line above already captured the native snapshot.
+      _queueTransportSkip(forward: true, seconds: skipAmount);
     } else {
       // Content seconds: skip the configured amount of audio regardless of
       // playback speed, matching AudioPlayerService.skipForward.
@@ -1014,6 +1089,7 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> rewind() async {
     debugPrint('[Handler] rewind() - seeking back');
+    unawaited(_logAbsorbDiag('rewind'));
     if (_service?.showsPausedOnly ?? false) return;
     if (_idleControlsLive) {
       final target = _service!._idleNotificationTarget!;
@@ -1032,7 +1108,8 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
       '[SkipDebug] rewind: lib=${_service?.currentLibraryId} amount=${skipAmount}s',
     );
     if (_service != null) {
-      await _service!.skipBackward(skipAmount);
+      // The handler line above already captured the native snapshot.
+      _queueTransportSkip(forward: false, seconds: skipAmount);
     } else {
       // Content seconds, matching AudioPlayerService.skipBackward.
       var pos = _player.position - Duration(seconds: skipAmount);
@@ -1075,6 +1152,13 @@ class AudioPlayerHandler extends BaseAudioHandler with SeekHandler {
 
   // Custom click handler with proper multi-press detection
   Timer? _clickTimer;
+  // Rapid rewind/forward transport commands (held BT/car rocker) arrive every
+  // ~100ms. Issuing one engine seek each cancels and re-requests the range
+  // stream repeatedly, and on a slow tunnel the abandoned responses delay the
+  // final seek for seconds. Accumulate a short burst and seek once instead.
+  Timer? _skipBurstTimer;
+  int _skipBurstSeconds = 0;
+  bool _skipBurstForward = false;
   int _clickCount = 0;
   DateTime? _hardwareButtonTime; // cooldown after hardware next/prev
   DateTime? _noisyPauseAt; // suppress clicks for a window after BT disconnect
@@ -3155,6 +3239,20 @@ class AudioPlayerService extends ChangeNotifier {
     return false;
   }
 
+  /// Apply a repaired server item's track list and chapters to the live
+  /// player without restarting playback. Returns true only when the active
+  /// queue already matches the item or its inode timeline map was applied;
+  /// a mere chapter fallback for an unmappable source returns false so the
+  /// repair flow can stop the player instead of leaving stale tracks loaded.
+  bool applyRepairedItem(Map<String, dynamic> item) {
+    final media = item['media'];
+    final chapters = media is Map ? media['chapters'] : null;
+    if (chapters is List && chapters.isNotEmpty) {
+      return _applyLiveChaptersUpdate(item, chapters);
+    }
+    return false;
+  }
+
   /// Pull the fresh chapter list for [itemId] when it is the loaded book.
   /// Called when any list/pull-refresh/socket revision tick advances, so the
   /// live chapter sheet / notification / playback follow server chapter edits
@@ -4405,18 +4503,24 @@ class AudioPlayerService extends ChangeNotifier {
     ApiService api, {
     String? sessionId,
     int? playMethod,
+    bool preferPublicSession = true,
   }) {
     final urls = <String>[];
-    for (final t in audioTracks) {
-      final track = t as Map<String, dynamic>;
+    for (var i = 0; i < audioTracks.length; i++) {
+      final track = audioTracks[i] as Map<String, dynamic>;
       final contentUrl = track['contentUrl'] as String? ?? '';
       if (contentUrl.isEmpty) continue;
       urls.add(
         api.buildTrackUrl(
           contentUrl,
           sessionId: sessionId,
-          trackIndex: (track['index'] as num?)?.toInt(),
+          // Same index rule as _buildTrackSource, so the logged form is
+          // always the form the source actually uses.
+          trackIndex: sessionId == null
+              ? null
+              : (track['index'] as num?)?.toInt() ?? i,
           playMethod: playMethod,
+          preferPublicSession: preferPublicSession,
         ),
       );
     }
@@ -4425,8 +4529,25 @@ class AudioPlayerService extends ChangeNotifier {
       final form = u.path.contains('/public/session/')
           ? 'public session'
           : (u.queryParameters.containsKey('token') ? 'tokened' : 'other');
-      final api = u.path.indexOf('/api/');
-      debugPrint('[Player] Stream URL form: $form (${api > 0 ? u.path.substring(api) : u.path})');
+      final apiPos = u.path.indexOf('/api/');
+      final firstTrack = audioTracks.first as Map<String, dynamic>?;
+      final firstIndex = firstTrack == null
+          ? null
+          : (firstTrack['index'] as num?)?.toInt() ?? 0;
+      final why = form == 'tokened' && sessionId != null && playMethod == 0
+          ? api.publicSessionFallbackReason(
+              sessionId: sessionId,
+              trackIndex: firstIndex,
+              playMethod: playMethod,
+              preferPublicSession: preferPublicSession,
+              url: firstTrack?['contentUrl'] as String? ?? '',
+            )
+          : null;
+      debugPrint(
+        '[Player] Stream URL form: $form '
+        '(${apiPos > 0 ? u.path.substring(apiPos) : u.path})'
+        '${why == null ? '' : ' [tokenless fallback: $why]'}',
+      );
     }
     _activeStreamUrls = urls;
     _activeStreamHeaders = Map<String, String>.from(api.playbackSessionHeaders);
@@ -4855,13 +4976,21 @@ class AudioPlayerService extends ChangeNotifier {
         chapterJump: chapterJump,
       );
       if (resolved == null) return;
+      // The engine lands on THIS mapped file's start + clamped local offset
+      // (chapterJump can snap a sub-second local offset to 0). Pin the landing
+      // instead of the pre-snap request: a request sitting a hair before the
+      // file start would otherwise resolve to the previous chapter's tail.
+      final displayLanding =
+          (map.starts[resolved.mappedIndex] + resolved.localOffset)
+              .clamp(0.0, map.totalDuration)
+              .toDouble();
       final sourceIdx = map.sourceTrackForMapped(resolved.mappedIndex);
       if (sourceIdx == null) {
         final inserted = await _seekInsertedMappedTrack(
           map,
           resolved.mappedIndex,
           resolved.localOffset,
-          displayTarget,
+          displayLanding,
         );
         if (inserted) {
           if (Platform.isAndroid && _timelineItem != null) {
@@ -4874,15 +5003,16 @@ class AudioPlayerService extends ChangeNotifier {
         return;
       }
       if (_pausedAtS != null) {
-        _pausedAtS = displayTarget;
-        _resumeAnchorS = displayTarget;
+        _pausedAtS = displayLanding;
+        _resumeAnchorS = displayLanding;
       }
-      _lastSeekTargetSeconds = displayTarget;
+      _lastSeekTargetSeconds = displayLanding;
       _lastSeekTime = DateTime.now();
       debugPrint(
-        '[TimelineMap] Seek ${displayTarget.toStringAsFixed(1)}s -> '
+        '[TimelineMap] Seek ${displayLanding.toStringAsFixed(1)}s -> '
         'mapped track ${resolved.mappedIndex} (source track $sourceIdx) '
-        'at ${resolved.localOffset.toStringAsFixed(1)}s',
+        'at ${resolved.localOffset.toStringAsFixed(1)}s'
+        '${displayLanding == displayTarget ? '' : ' (requested ${displayTarget.toStringAsFixed(1)}s)'}',
       );
       _currentTrackIndex = sourceIdx;
       await _seekEngine(
@@ -4982,6 +5112,24 @@ class AudioPlayerService extends ChangeNotifier {
     );
     final target = resolved.index;
     final localOffset = resolved.localOffset;
+    // Canonical landing point in the file timeline: _resolveAbsolutePosition
+    // clamps a target that slightly precedes a file's first frame (metadata
+    // chapter start vs real file start drift) to offset 0 of the INTENDED
+    // file. Keeping the pre-clamp target as the pinned seek position made
+    // chapter lookup (file-timeline bounds) resolve the PREVIOUS chapter at
+    // ~100% while the engine was already on the next file — the brief
+    // full progress bar on a rewind/drag to a chapter start. Pin the landing
+    // the engine will report instead.
+    final landing =
+        (target >= 0 && target < _trackStartOffsets.length - 1)
+        ? (_trackStartOffsets[target] + localOffset).toDouble()
+        : absoluteSeconds;
+    if (landing != absoluteSeconds) {
+      _lastSeekTargetSec = landing;
+      _lastSeekTargetSeconds = landing;
+      if (_pausedAtS != null) _pausedAtS = landing;
+      if (_resumeAnchorS != null) _resumeAnchorS = landing;
+    }
     debugPrint(
       '[Player] Seek ${absoluteSeconds.toStringAsFixed(1)}s -> track $target '
       'at ${localOffset.toStringAsFixed(1)}s '
@@ -8432,7 +8580,10 @@ class AudioPlayerService extends ChangeNotifier {
       'audioTracks': [
         for (var i = 0; i < tracks.length; i++)
           {
-            'contentUrl': tracks[i].source,
+            // Canonical relative file path, never the host/token-bearing URL
+            // `buildFileUrl` mints: tracks handed to the player and the session
+            // cache must describe the file, not a moment's server address.
+            'contentUrl': canonicalAbsTrackUrl(tracks[i].source),
             // Same 1-based numbering as the manifest shape: `tracksFromItem`
             // sorts `audioFiles` by their own index, so the list position is
             // the server's session track number.
@@ -9760,6 +9911,7 @@ class AudioPlayerService extends ChangeNotifier {
         api,
         sessionId: _playbackSessionId,
         playMethod: sessionPlayMethod,
+        preferPublicSession: preferPublicSession,
       );
       final trackSources = <AudioSource>[];
       for (final t in audioTracks) {
@@ -10628,24 +10780,18 @@ class AudioPlayerService extends ChangeNotifier {
     if (_chapters.isEmpty) return null;
     if (_fileChapterBoundsUsable) {
       final bounds = _chapterBounds;
-      for (var i = 0; i < bounds.starts.length; i++) {
-        if (posSeconds >= bounds.starts[i] && posSeconds < bounds.ends[i]) {
-          return (index: i, start: bounds.starts[i], end: bounds.ends[i]);
-        }
-      }
-      final last = bounds.starts.length - 1;
-      final lastEnd = bounds.ends[last];
-      if (posSeconds >= lastEnd &&
-          posSeconds <= lastEnd + ChapterLookup.graceSeconds) {
-        return (index: last, start: bounds.starts[last], end: lastEnd);
-      }
-      return null;
+      return ChapterLookup.boundsAt(
+        starts: bounds.starts,
+        ends: bounds.ends,
+        posSec: posSeconds,
+      );
     }
     for (var i = 0; i < _chapters.length; i++) {
       final ch = _chapters[i] as Map<String, dynamic>;
       final start = (ch['start'] as num?)?.toDouble() ?? 0;
       final end = (ch['end'] as num?)?.toDouble() ?? _totalDuration;
-      if (posSeconds >= start && posSeconds < end) {
+      if (posSeconds >= start - ChapterLookup.boundaryEps &&
+          posSeconds < end - ChapterLookup.boundaryEps) {
         return (index: i, start: start, end: end);
       }
     }
@@ -10668,6 +10814,13 @@ class AudioPlayerService extends ChangeNotifier {
     }
     return null;
   }
+
+  /// Public form of [_chapterBoundsAt] for in-app chapter bars: the bar must
+  /// resolve chapters on the SAME timeline the player reports (file-timeline
+  /// bounds for multi-file books), or a seek landing on a chapter's first
+  /// frame resolves to the previous chapter's tail and paints a full bar.
+  ({int index, double start, double end})? chapterBoundsAt(double posSeconds) =>
+      _chapterBoundsAt(posSeconds);
 
   /// Returns the chapter title (or null) so _pushMediaItem can show it.
   String? _initChapterInfo(double posSeconds) {
@@ -11156,10 +11309,18 @@ class AudioPlayerService extends ChangeNotifier {
       episodeTitle: _loadedEpisodeTitle,
     );
     _lastNowPlayingTicker = _nowPlayingTicker(posSec, totalDuration);
-    // In chapter progress mode, show chapter duration instead of full book
-    final rawDuration = notifChapterMode
-        ? (_currentChapterEnd - _currentChapterStart)
-        : totalDuration;
+    // In chapter progress mode, show chapter duration instead of full book.
+    // Resolve the bounds for the target-aware position so a chapter jump's
+    // notification duration matches the chapter whose bar is being reported.
+    double rawDuration;
+    if (notifChapterMode) {
+      final bounds = _chapterBoundsAt(chapterResolvePosSec);
+      rawDuration = bounds != null
+          ? bounds.end - bounds.start
+          : _currentChapterEnd - _currentChapterStart;
+    } else {
+      rawDuration = totalDuration;
+    }
     // Divide by playback speed so Android Auto / WearOS / notification
     // show "real time remaining" instead of raw content duration.
     final speed = _player?.speed ?? 1.0;
@@ -13704,7 +13865,7 @@ class AudioPlayerService extends ChangeNotifier {
     _InodeTimelineMap map,
     int mappedIndex,
     double localOffset,
-    double displayTarget,
+    double landingSec,
   ) async {
     if (!Platform.isAndroid ||
         _queueAppendInFlight ||
@@ -13816,13 +13977,13 @@ class AudioPlayerService extends ChangeNotifier {
       _gapPrefetchKey = null;
       _pendingTrackAdvanceRefresh = true;
       if (_pausedAtS != null) {
-        _pausedAtS = displayTarget;
-        _resumeAnchorS = displayTarget;
+        _pausedAtS = landingSec;
+        _resumeAnchorS = landingSec;
       }
-      _lastSeekTargetSeconds = displayTarget;
+      _lastSeekTargetSeconds = landingSec;
       _lastSeekTime = DateTime.now();
       debugPrint(
-        '[TimelineMap] Seek ${displayTarget.toStringAsFixed(1)}s -> '
+        '[TimelineMap] Seek ${landingSec.toStringAsFixed(1)}s -> '
         'inserted mapped track $mappedIndex at queue child $p '
         '(${localOffset.toStringAsFixed(1)}s)',
       );
@@ -17632,7 +17793,7 @@ class AudioPlayerService extends ChangeNotifier {
     return true;
   }
 
-  Future<void> skipForward([int seconds = 30]) async {
+  Future<void> skipForward([int seconds = 30, bool logDiag = true]) async {
     if (_player == null) return;
     if (_offlineRemoteTransportBlocked('skipForward')) return;
     _resetStuckDetection();
@@ -17644,6 +17805,10 @@ class AudioPlayerService extends ChangeNotifier {
     debugPrint(
       '[Service] skipForward(${adjusted}s) — playing=${_player!.playing}',
     );
+    // Card/mini-player/reader-pill/widget forward buttons call this directly,
+    // bypassing AudioPlayerHandler.fastForward(). Snapshot the same native
+    // key/route diagnostics here so every forward jump has a source trace.
+    if (logDiag) unawaited(AudioPlayerHandler._logAbsorbDiag('skipForward'));
     final newPos = position + Duration(seconds: adjusted);
     final posS = position.inMilliseconds / 1000.0;
     var newPosS = newPos.inMilliseconds / 1000.0;
@@ -17735,7 +17900,7 @@ class AudioPlayerService extends ChangeNotifier {
     debugPrint('[Service] skipForward done — playing=${_player!.playing}');
   }
 
-  Future<void> skipBackward([int seconds = 10]) async {
+  Future<void> skipBackward([int seconds = 10, bool logDiag = true]) async {
     if (_player == null) return;
     if (_offlineRemoteTransportBlocked('skipBackward')) return;
     _resetStuckDetection();
@@ -17752,6 +17917,7 @@ class AudioPlayerService extends ChangeNotifier {
       '[Service] skipBackward(${adjusted}s) — playing=${_player!.playing} '
       'at ${position.inMilliseconds / 1000.0}s',
     );
+    if (logDiag) unawaited(AudioPlayerHandler._logAbsorbDiag('skipBackward'));
     final posS = position.inMilliseconds / 1000.0;
     final targetS = posS - adjusted;
 
@@ -19395,6 +19561,11 @@ class AudioPlayerService extends ChangeNotifier {
     // Keep the last downloaded chapter until the user navigates / plays on.
     final boundaryIdx = _boundaryChapterOverride(posSec);
     if (boundaryIdx != null) return boundaryIdx;
+    // Same resolver the notification and lock screen use: file-timeline
+    // bounds when usable. Raw metadata containment puts a chapter's first
+    // frame (or a seek landing on it) into the previous chapter's tail.
+    final resolved = _chapterBoundsAt(posSec);
+    if (resolved != null) return resolved.index;
     final plain = ChapterLookup.indexAt(_chapters, posSec, _totalDuration);
     if (plain != null) return plain;
     return ChapterLookup.indexAtWithGrace(_chapters, posSec, _totalDuration);

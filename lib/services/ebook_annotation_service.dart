@@ -163,6 +163,43 @@ class EbookAnnotationService {
     return {for (final e in ordered) e.key: e.value};
   }
 
+  /// Carry highlights / notes / ebook bookmarks over when a book item is
+  /// rebuilt under [newItemId]. CFIs point into the book file, which is the
+  /// same file after a rebuild, so they stay valid. Server ids belonged to the
+  /// old item and are cleared; the new item syncs its own. Returns how many
+  /// annotations were copied.
+  Future<int> migrateItem(String oldItemId, String newItemId) async {
+    if (oldItemId == newItemId) return 0;
+    final old = await getAnnotations(oldItemId);
+    if (old.isEmpty) {
+      await ScopedPrefs.remove('$_pendingPrefix$oldItemId');
+      return 0;
+    }
+    final out = await getAnnotations(newItemId);
+    var moved = 0;
+    for (final a in old) {
+      if (out.any((x) => x.type == a.type && x.cfi == a.cfi)) continue;
+      out.add(EbookAnnotation(
+        id: a.id,
+        type: a.type,
+        cfi: a.cfi,
+        selectedText: a.selectedText,
+        color: a.color,
+        note: a.note,
+        chapter: a.chapter,
+        serverId: null,
+        createdAt: a.createdAt,
+      ));
+      moved++;
+    }
+    if (moved > 0) await _save(newItemId, out);
+    await ScopedPrefs.remove(_key(oldItemId));
+    await ScopedPrefs.remove('$_pendingPrefix$oldItemId');
+    debugPrint('[EbookAnnotations] Migrated $moved annotation(s) '
+        '$oldItemId -> $newItemId');
+    return moved;
+  }
+
   Future<void> _save(String itemId, List<EbookAnnotation> annotations) async {
     final json = jsonEncode(annotations.map((a) => a.toJson()).toList());
     await ScopedPrefs.setString(_key(itemId), json);

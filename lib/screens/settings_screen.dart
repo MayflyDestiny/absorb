@@ -70,6 +70,7 @@ import '../screens/change_password_screen.dart';
 import '../screens/auth_sessions_screen.dart';
 import '../screens/read_along_settings_screen.dart';
 import '../screens/transcription_settings_screen.dart';
+import 'absorbing_repair_screen.dart';
 import '../main.dart' show applyThemeMode, applyTrustAllCerts, applyFlatBackground, applyTonalBackground, applyTonalStrength, applyColorSource, applyManualSeed, applyGradientIntensity, applyUseColorEverywhere, applyTrueCoverColors, applyEinkModeTheme, applyOrientationLock, localeNotifier, flatNotifier, snappyTransitionsNotifier;
 import '../services/wording.dart';
 import '../utils/app_platform.dart';
@@ -1448,7 +1449,7 @@ class SettingsScreenState extends State<SettingsScreen> {
 
     await showStackableSheet<void>(
       context: context,
-      initialChildSize: 0.6,
+      initialChildSize: 0.75,
       maxChildSize: 0.95,
       backgroundColor: cs0.surface,
       useSafeArea: true,
@@ -3760,7 +3761,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                                   color: auth.isRoot ? Colors.amber.withValues(alpha: 0.12) : cs.onSurface.withValues(alpha: 0.06),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                child: Text(auth.isRoot ? l.root : l.admin, style: tt.labelSmall?.copyWith(
+                                child: Text(auth.isRoot ? l.rootAdmin : l.admin, style: tt.labelSmall?.copyWith(
                                   color: auth.isRoot ? Colors.amber : cs.onSurfaceVariant, fontWeight: FontWeight.w600, fontSize: 9)),
                               ),
                             ],
@@ -7173,6 +7174,24 @@ class SettingsScreenState extends State<SettingsScreen> {
               onTap: () => BookRequestsScreen.open(context, openList: true),
             ),
           ],
+        ],
+      ),
+      SettingsGroup(
+        label: l.repairGroupLabel,
+        children: [
+          SettingsTile(
+            icon: Icons.build_circle_outlined,
+            title: l.repairTitle,
+            subtitle: l.repairSubtitle,
+            trailing: Icon(Icons.chevron_right_rounded,
+                color: cs.onSurfaceVariant.withValues(alpha: 0.5)),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const AbsorbingRepairScreen(),
+              ),
+            ),
+          ),
         ],
       ),
     ];

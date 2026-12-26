@@ -128,7 +128,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get betaLoggingTitle => '日志已开启';
 
   @override
-  String get betaLoggingContent => '这是测试版，Absorb 现在会记录日志以便排查问题。除非你主动分享，日志只保存在这台设备上。\n\n你可以在设置的“问题与支持”中发送它们或将其关闭。若选择关闭，之后的测试版也会保持关闭。';
+  String get betaLoggingContent =>
+      '这是测试版，Absorb 现在会记录日志以便排查问题。除非你主动分享，日志只保存在这台设备上。\n\n你可以在设置的“问题与支持”中发送它们或将其关闭。若选择关闭，之后的测试版也会保持关闭。';
 
   @override
   String get preview => '预览';
@@ -209,7 +210,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginServerHint => 'my.server.com';
 
   @override
-  String get loginServerHelper => 'IP 默认端口 13378；自定义端口请直接在地址后加 :端口（如 192.168.1.5:3000）';
+  String get loginServerHelper =>
+      'IP 默认端口 13378；自定义端口请直接在地址后加 :端口（如 192.168.1.5:3000）';
 
   @override
   String get loginCouldNotReachServer => '无法连接到服务器';
@@ -221,7 +223,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pingFailureDns => '无法解析域名（DNS）。请检查地址是否拼写正确。';
 
   @override
-  String get pingFailureTls => '安全连接（TLS）失败。如果你的服务器使用自签名证书，请打开上方的“信任所有证书”。否则可能是服务器拦截了非浏览器应用。';
+  String get pingFailureTls =>
+      '安全连接（TLS）失败。如果你的服务器使用自签名证书，请打开上方的“信任所有证书”。否则可能是服务器拦截了非浏览器应用。';
 
   @override
   String get pingFailureRefused => '连接被拒绝——该地址或端口上没有服务在监听。';
@@ -250,7 +253,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginCustomHttpHeaders => '自定义 HTTP 请求头';
 
   @override
-  String get loginCustomHeadersDescription => '用于需要额外请求头的 Cloudflare 隧道或反向代理。请在输入服务器 URL 之前添加请求头。';
+  String get loginCustomHeadersDescription =>
+      '用于需要额外请求头的 Cloudflare 隧道或反向代理。请在输入服务器 URL 之前添加请求头。';
 
   @override
   String get loginHeaderName => '请求头名称';
@@ -271,7 +275,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginApiKey => 'API 密钥';
 
   @override
-  String get loginApiKeyDescription => '使用管理员生成的 API 密钥代替用户名/密码。当账号的令牌刷新失败时很有用。';
+  String get loginApiKeyDescription =>
+      '使用管理员生成的 API 密钥代替用户名/密码。当账号的令牌刷新失败时很有用。';
 
   @override
   String get loginWaitingForSso => '正在等待单点登录(SSO)...';
@@ -319,7 +324,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get adminSetupFileServerUrl => '新用户将使用的服务器 URL';
 
   @override
-  String get adminSetupFileNoteWithHeaders => '将包含专用 API 密钥和您的自定义请求头，以便他们能够连接服务器。请将此链接视同密码。';
+  String get adminSetupFileNoteWithHeaders =>
+      '将包含专用 API 密钥和您的自定义请求头，以便他们能够连接服务器。请将此链接视同密码。';
 
   @override
   String get adminSetupFileNote => '将包含一个专用 API 密钥。请将此链接视同密码。';
@@ -668,7 +674,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serialFinishedDisabledToast => '连载中的书籍不能标记为已完成，请先取消追更';
 
   @override
-  String get serialCaughtUpActionTitle => '已追到最新时点击播放';
+  String get serialCaughtUpActionTitle => '追完后再点播放';
 
   @override
   String get serialCaughtUpReplayLast => '从最后一章开头重播';
@@ -689,10 +695,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get serialUpdateNoticeEveryStartTitle => '冷启动时重复显示新章节提示';
 
   @override
-  String get serialUpdateNoticeEveryStartOnSubtitle => '开启 - 每次冷启动都会再次显示未读的新增章节数';
+  String get serialUpdateNoticeEveryStartOnSubtitle =>
+      '开启 - 每次冷启动都会再次显示未读的新增章节数';
 
   @override
-  String get serialUpdateNoticeEveryStartOffSubtitle => '关闭 - 每次新增章节只显示一次，后续冷启动不再显示';
+  String get serialUpdateNoticeEveryStartOffSubtitle =>
+      '关闭 - 每次新增章节只显示一次，后续冷启动不再显示';
 
   @override
   String get serialSettingsTitle => '追更设置';
@@ -1648,7 +1656,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get useColorEverywhereLabel => '在所有地方使用此颜色';
 
   @override
-  String get useColorEverywhereSubtitle => '同时使用您设置的颜色为书籍详情页和播放器卡片着色，而不是使用每本书的封面颜色';
+  String get useColorEverywhereSubtitle =>
+      '同时使用您设置的颜色为书籍详情页和播放器卡片着色，而不是使用每本书的封面颜色';
 
   @override
   String get flatBackgroundLabel => '纯色背景';
@@ -1705,7 +1714,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get einkModeSubtitle => '高对比度黑白显示，无动画，专为电子墨水屏设计';
 
   @override
-  String get einkModeIntroBody => '专为电子墨水屏设计。应用会切换到高对比度的纯黑白外观，动画会被关闭，播放卡片失去背景，实时服务器连接保持关闭以节省电量。播放和进度仍会正常同步。您的显示设置会被保留，关闭此模式时恢复。';
+  String get einkModeIntroBody =>
+      '专为电子墨水屏设计。应用会切换到高对比度的纯黑白外观，动画会被关闭，播放卡片失去背景，实时服务器连接保持关闭以节省电量。播放和进度仍会正常同步。您的显示设置会被保留，关闭此模式时恢复。';
 
   @override
   String get einkModeIntroConfirm => '开启';
@@ -1885,7 +1895,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get whenAbsorbedInfoTitle => '当收听完成时';
 
   @override
-  String get whenAbsorbedInfoContent => '控制当您完成一本书或一集后收听卡片的行为。\n\n已完成的卡片会自动从从您的“正在收听”屏幕中移除。';
+  String get whenAbsorbedInfoContent =>
+      '控制当您完成一本书或一集后收听卡片的行为。\n\n已完成的卡片会自动从从您的“正在收听”屏幕中移除。';
 
   @override
   String get whenAbsorbedSubtitle => '听完一本书或或一集后收听卡片的处理方式';
@@ -1903,7 +1914,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mergeLibrariesInfoTitle => '合并媒体库';
 
   @override
-  String get mergeLibrariesInfoContent => '启用后，“正在收听”界面会将您所有媒体库中正在进行的书籍和播客集中显示在一个视图中。禁用时，仅显示您当前所选媒体库中的项目。';
+  String get mergeLibrariesInfoContent =>
+      '启用后，“正在收听”界面会将您所有媒体库中正在进行的书籍和播客集中显示在一个视图中。禁用时，仅显示您当前所选媒体库中的项目。';
 
   @override
   String get mergeLibrariesOnSubtitle => '正在收听页面显示来自所有媒体库的项目';
@@ -1927,7 +1939,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get queueModeInfoManual => '队列';
 
   @override
-  String get queueModeInfoManualDesc => '你的收听卡片将作为播放列表使用。当一个播放完成时，会自动播放下一个未完成的卡片。通过书籍或单集详情页的\"添加至正在收听\"按钮添加项目，并在收听界面重新排序。';
+  String get queueModeInfoManualDesc =>
+      '你的收听卡片将作为播放列表使用。当一个播放完成时，会自动播放下一个未完成的卡片。通过书籍或单集详情页的\"添加至正在收听\"按钮添加项目，并在收听界面重新排序。';
 
   @override
   String get queueModeOff => '关闭';
@@ -2041,7 +2054,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get skipForward => '快进';
 
   @override
-  String get iosLockScreenSkipHint => '锁屏只显示 iOS 有图标的数值（5、10、15、30、45、60、75、90）。其他数值会在按钮上显示 +，但仍按您设置的值快进/快退。';
+  String get iosLockScreenSkipHint =>
+      '锁屏只显示 iOS 有图标的数值（5、10、15、30、45、60、75、90）。其他数值会在按钮上显示 +，但仍按您设置的值快进/快退。';
 
   @override
   String get longSkipButtons => '长跳转按钮';
@@ -2144,7 +2158,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get currentLibrarySpeedOverride => '自定义默认速度';
 
   @override
-  String get currentLibrarySpeedOverrideOnSubtitle => '开启 - 该媒体库中的新项目以各自的默认速度开始';
+  String get currentLibrarySpeedOverrideOnSubtitle =>
+      '开启 - 该媒体库中的新项目以各自的默认速度开始';
 
   @override
   String get currentLibrarySpeedOverrideOffSubtitle => '关闭 - 该媒体库中的新项目使用全局默认速度';
@@ -3558,7 +3573,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get speedBookmarkOnSubtitle => '开启 - 通知显示速度和书签；章节跳转保留在 Android Auto 中';
 
   @override
-  String get speedBookmarkOffSubtitle => '关闭 - 通知显示章节跳转；速度和书签保留在 Android Auto 中';
+  String get speedBookmarkOffSubtitle =>
+      '关闭 - 通知显示章节跳转；速度和书签保留在 Android Auto 中';
 
   @override
   String get lockSeekBar => '锁定搜索栏';
@@ -3765,7 +3781,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get autoDownloadOnWifiInfoTitle => 'Wi-Fi 下自动下载';
 
   @override
-  String get autoDownloadOnWifiInfoContent => '当您开始在线播放书籍时，系统会在后台同步下载完整内容，无需手动操作即可实现离线收听。后台下载将严格遵循上方的“下载网络设置”，若您希望在移动网络下也能自动下载，请将其设置为“任意网络”。';
+  String get autoDownloadOnWifiInfoContent =>
+      '当您开始在线播放书籍时，系统会在后台同步下载完整内容，无需手动操作即可实现离线收听。后台下载将严格遵循上方的“下载网络设置”，若您希望在移动网络下也能自动下载，请将其设置为“任意网络”。';
 
   @override
   String get autoDownloadOnWifiOnSubtitle => '在 Wi-Fi 下开始流式播放时，书籍将在后台下载';
@@ -3798,7 +3815,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get keepNextInfoTitle => '保留接下来';
 
   @override
-  String get keepNextInfoContent => '要保留下载的项目数量，包括你当前正在收听的项目。例如，\"保留接下来3个\"意味着当前书籍加上系列或播客中的下2本将保持下载状态。';
+  String get keepNextInfoContent =>
+      '要保留下载的项目数量，包括你当前正在收听的项目。例如，\"保留接下来3个\"意味着当前书籍加上系列或播客中的下2本将保持下载状态。';
 
   @override
   String get deleteAbsorbedDownloads => '删除已完成的下载';
@@ -3807,7 +3825,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteAbsorbedDownloadsInfoTitle => '删除已完成的下载';
 
   @override
-  String get deleteAbsorbedDownloadsInfoContent => '启用后，在 Absorb 中听完的已下载书籍或剧集会自动从此设备删除。如果你在网页端或其他设备上听完，保存在此设备上的下载不会被删除。';
+  String get deleteAbsorbedDownloadsInfoContent =>
+      '启用后，在 Absorb 中听完的已下载书籍或剧集会自动从此设备删除。如果你在网页端或其他设备上听完，保存在此设备上的下载不会被删除。';
 
   @override
   String get deleteAbsorbedOnSubtitle => '已完成项目将被移除以节省空间';
@@ -3930,7 +3949,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get streamingCacheInfoTitle => '流式缓存';
 
   @override
-  String get streamingCacheInfoContent => '将流式播放的音频和电子书页面块缓存到磁盘，快退或回看时无需重新下载；达到大小限制时移除最旧文件。关闭时不保留，与完全下载的书籍分开。';
+  String get streamingCacheInfoContent =>
+      '将流式播放的音频和电子书页面块缓存到磁盘，快退或回看时无需重新下载；达到大小限制时移除最旧文件。关闭时不保留，与完全下载的书籍分开。';
 
   @override
   String get streamingCacheOff => '关闭';
@@ -4155,7 +4175,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localServerInfoTitle => '本地服务器';
 
   @override
-  String get localServerInfoContent => '如果你在家运行 Audiobookshelf 服务器，可以在此设置本地/局域网 URL。Absorb 在检测到您处于家庭网络时会自动切换到更快的本地连接，而在外出时则回退到远程 URL。';
+  String get localServerInfoContent =>
+      '如果你在家运行 Audiobookshelf 服务器，可以在此设置本地/局域网 URL。Absorb 在检测到您处于家庭网络时会自动切换到更快的本地连接，而在外出时则回退到远程 URL。';
 
   @override
   String get localServerOnConnectedSubtitle => '已连通本地服务器';
@@ -4188,7 +4209,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get disableAudioFocusInfoTitle => '音频焦点';
 
   @override
-  String get disableAudioFocusInfoContent => '默认情况下，Android 一次只给一个应用音频“焦点” - 当 Absorb 播放时，其他音频（音乐、视频）会暂停。禁用音频焦点可让 Absorb 与其他应用同时播放。无论此设置如何，来电时始终会暂停播放。';
+  String get disableAudioFocusInfoContent =>
+      '默认情况下，Android 一次只给一个应用音频“焦点” - 当 Absorb 播放时，其他音频（音乐、视频）会暂停。禁用音频焦点可让 Absorb 与其他应用同时播放。无论此设置如何，来电时始终会暂停播放。';
 
   @override
   String get disableAudioFocusOnSubtitle => '开启 - 与其他音频同时播放（来电时仍会暂停）';
@@ -4218,7 +4240,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get alignChaptersTracksInfoTitle => '对齐章节与音轨';
 
   @override
-  String get alignChaptersTracksInfoContent => '服务器的“自动检测媒体库变化”功能发现音频文件变化并更新音轨后不会重建章节：例如删除了一集音频，章节里仍会保留那一集，播放时就显示它的标题但播的是下一集的内容。开启后，应用收到该检测产生的对应书籍更新时，若章节数与音轨数不一致且章节时间线明显超出或不足，会按「每条音轨一章」在服务器上重建这本书的章节（标题取音频文件名；起止按该书的音轨时长累计），并更新本地缓存。只处理自动检测媒体库变化触发的更新，不响应手动编辑章节或其他更新。播放中若服务器章节或文件列表变化，只要能按文件 inode 对应到当前音轨，就会保持原音频继续播放并自动刷新本地章节列表、进度和正在播放标题；只有当前播放文件被删除、替换或无法对应时，才保留旧章节到下次起播。单个整文件内自动识别的章节永远不会被扁平化或覆盖。';
+  String get alignChaptersTracksInfoContent =>
+      '服务器的“自动检测媒体库变化”功能发现音频文件变化并更新音轨后不会重建章节：例如删除了一集音频，章节里仍会保留那一集，播放时就显示它的标题但播的是下一集的内容。开启后，应用收到该检测产生的对应书籍更新时，若章节数与音轨数不一致且章节时间线明显超出或不足，会按「每条音轨一章」在服务器上重建这本书的章节（标题取音频文件名；起止按该书的音轨时长累计），并更新本地缓存。只处理自动检测媒体库变化触发的更新，不响应手动编辑章节或其他更新。播放中若服务器章节或文件列表变化，只要能按文件 inode 对应到当前音轨，就会保持原音频继续播放并自动刷新本地章节列表、进度和正在播放标题；只有当前播放文件被删除、替换或无法对应时，才保留旧章节到下次起播。单个整文件内自动识别的章节永远不会被扁平化或覆盖。';
 
   @override
   String get alignChaptersTracksOnSubtitle => '开启 - 自动检测媒体库变化后按该书音轨重建章节';
@@ -4233,7 +4256,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mp3IndexSeekingInfoTitle => 'MP3 索引定位';
 
   @override
-  String get mp3IndexSeekingInfoContent => '仅当您的 MP3 文件无法定位到正确位置时才启用此选项。定位不准通常来自可变比特率（VBR）MP3。索引定位会在读取文件时建立精确的时间映射，因此跳转到大型 MP3 的末尾附近可能需要片刻 - 尤其是在流式播放时，因为需要读取文件到该位置。此设置在下次书籍或播客单集开始播放时生效。';
+  String get mp3IndexSeekingInfoContent =>
+      '仅当您的 MP3 文件无法定位到正确位置时才启用此选项。定位不准通常来自可变比特率（VBR）MP3。索引定位会在读取文件时建立精确的时间映射，因此跳转到大型 MP3 的末尾附近可能需要片刻 - 尤其是在流式播放时，因为需要读取文件到该位置。此设置在下次书籍或播客单集开始播放时生效。';
 
   @override
   String get mp3IndexSeekingOnSubtitle => '开启 - 对 VBR MP3 文件进行精确定位';
@@ -4242,7 +4266,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mp3IndexSeekingOffSubtitle => '关闭 - 常规定位';
 
   @override
-  String get trustAllCertificatesInfoContent => '如果你的 Audiobookshelf 服务器使用自签名证书或自定义根 CA，请启用此选项。启用后，Absorb 将跳过所有连接的 TLS 证书验证。仅在您信任当前网络环境时启用。';
+  String get trustAllCertificatesInfoContent =>
+      '如果你的 Audiobookshelf 服务器使用自签名证书或自定义根 CA，请启用此选项。启用后，Absorb 将跳过所有连接的 TLS 证书验证。仅在您信任当前网络环境时启用。';
 
   @override
   String get trustAllCertificatesOnSubtitle => '开启 - 接受所有证书';
@@ -4302,7 +4327,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get includeLoginInfoTitle => '包含登录信息？';
 
   @override
-  String get includeLoginInfoContent => '你是否希望在备份中包含所有已保存账号的登录凭据？\n\n这会让在新设备上恢复变得容易，但文件中将包含您的身份验证令牌。';
+  String get includeLoginInfoContent =>
+      '你是否希望在备份中包含所有已保存账号的登录凭据？\n\n这会让在新设备上恢复变得容易，但文件中将包含您的身份验证令牌。';
 
   @override
   String get noSettingsOnly => '否，仅设置';
@@ -4381,7 +4407,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get confirmNewPassword => '确认新密码';
 
   @override
-  String get passwordChangeEffect => '修改密码会使您的其他 Audiobookshelf 会话退出登录。本设备保持登录。';
+  String get passwordChangeEffect =>
+      '修改密码会使您的其他 Audiobookshelf 会话退出登录。本设备保持登录。';
 
   @override
   String get passwordFieldsRequired => '请填写所有密码字段';
@@ -4503,7 +4530,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get editServerConnectionFailed => '无法更新服务器连接';
 
   @override
-  String get editCustomHeadersDescription => '用于 Cloudflare 隧道或反向代理。这些请求头仅适用于此已保存的账户。';
+  String get editCustomHeadersDescription =>
+      '用于 Cloudflare 隧道或反向代理。这些请求头仅适用于此已保存的账户。';
 
   @override
   String get removeAccountAction => '移除账户';
@@ -4552,7 +4580,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get downloadLocationPromptTitle => '选择下载保存位置';
 
   @override
-  String get downloadLocationPromptBody => '下载内容默认保存在应用内部存储中。清理应用数据或卸载应用时,这些下载会被删除。\n\n建议选择手机上的公共文件夹(如「下载」目录)作为默认下载位置,这样即使清除应用数据,下载的文件也会保留。';
+  String get downloadLocationPromptBody =>
+      '下载内容默认保存在应用内部存储中。清理应用数据或卸载应用时,这些下载会被删除。\n\n建议选择手机上的公共文件夹(如「下载」目录)作为默认下载位置,这样即使清除应用数据,下载的文件也会保留。';
 
   @override
   String get keepDefaultDownloadLocation => '保持默认';
@@ -4632,7 +4661,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get migrateDownloadsTitle => '是否迁移已下载内容？';
 
   @override
-  String get migrateDownloadsHint => '迁移会把已有下载移动到新位置,之后继续在此播放使用。不迁移则保留在原位置,只有新下载使用新位置。';
+  String get migrateDownloadsHint =>
+      '迁移会把已有下载移动到新位置,之后继续在此播放使用。不迁移则保留在原位置,只有新下载使用新位置。';
 
   @override
   String get migratingDownloads => '正在迁移下载…';
@@ -4813,19 +4843,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get adminRmabAskAdmin => '请向您的服务器管理员获取登录 URL';
 
   @override
-  String get adminRmabUrlHelpUser => '请向您的服务器管理员获取登录 URL，管理员可在 RMAB 的管理 -> 用户中生成。';
+  String get adminRmabUrlHelpUser =>
+      '请向您的服务器管理员获取登录 URL，管理员可在 RMAB 的管理 -> 用户中生成。';
 
   @override
-  String get adminRmabSettingsInfo => 'ReadMeABook 是一个用于请求和下载有声书的自托管服务，需要由您的服务器管理员安装和设置。';
+  String get adminRmabSettingsInfo =>
+      'ReadMeABook 是一个用于请求和下载有声书的自托管服务，需要由您的服务器管理员安装和设置。';
 
   @override
   String get rmabConfigTitle => '连接 ReadMeABook';
 
   @override
-  String get rmabConfigExplainerAdmin => 'ReadMeABook 是一个用于请求有声读物的自托管服务。请在 RMAB 的“管理后台 > 设置 > API”下生成 API 令牌，然后粘贴服务器 URL 和令牌。Absorb 不托管或下载任何内容，它只是向您的服务器发送请求。';
+  String get rmabConfigExplainerAdmin =>
+      'ReadMeABook 是一个用于请求有声读物的自托管服务。请在 RMAB 的“管理后台 > 设置 > API”下生成 API 令牌，然后粘贴服务器 URL 和令牌。Absorb 不托管或下载任何内容，它只是向您的服务器发送请求。';
 
   @override
-  String get rmabConfigExplainerUser => 'ReadMeABook 是一个用于请求有声读物的自托管服务。请向您的服务器管理员索要 RMAB URL 和 API 令牌。Absorb 不托管或下载任何内容，它只是向您的服务器发送请求。';
+  String get rmabConfigExplainerUser =>
+      'ReadMeABook 是一个用于请求有声读物的自托管服务。请向您的服务器管理员索要 RMAB URL 和 API 令牌。Absorb 不托管或下载任何内容，它只是向您的服务器发送请求。';
 
   @override
   String get rmabConfigLearnMore => '了解更多关于 ReadMeABook 的信息';
@@ -4849,10 +4883,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rmabConfigLegacyUrlHint => 'https://rmab.example.com/?token=...';
 
   @override
-  String get rmabConfigLegacyUrlHelp => '粘贴您的自动登录 URL，以便“在浏览器视图中打开”能直接登录。留空则使用常规登录。';
+  String get rmabConfigLegacyUrlHelp =>
+      '粘贴您的自动登录 URL，以便“在浏览器视图中打开”能直接登录。留空则使用常规登录。';
 
   @override
-  String get rmabConfigHeadersHelp => '随每次 ReadMeABook 请求发送的额外请求头，适用于 Cloudflare Access 等反向代理。';
+  String get rmabConfigHeadersHelp =>
+      '随每次 ReadMeABook 请求发送的额外请求头，适用于 Cloudflare Access 等反向代理。';
 
   @override
   String get rmabConfigConnect => '连接';
@@ -4919,7 +4955,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get rmabBookDetailExplainer => '此请求将通过您的 ReadMeABook 服务器发送，由管理员审核并处理。您可以在 ReadMeABook 磁贴下的“我的请求”中跟踪进度。';
+  String get rmabBookDetailExplainer =>
+      '此请求将通过您的 ReadMeABook 服务器发送，由管理员审核并处理。您可以在 ReadMeABook 磁贴下的“我的请求”中跟踪进度。';
 
   @override
   String get rmabBookAlreadyAvailable => '已在您的媒体库中';
@@ -5789,7 +5826,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get castThroughPhoneLabel => '通过本手机投屏';
 
   @override
-  String get castThroughPhoneSubtitle => '适用于投屏设备无法直接访问的服务器。投屏期间手机需保持在同一 Wi-Fi 网络';
+  String get castThroughPhoneSubtitle =>
+      '适用于投屏设备无法直接访问的服务器。投屏期间手机需保持在同一 Wi-Fi 网络';
 
   @override
   String get castNarratedUnavailable => '由电子书朗读的图书无法投屏';
@@ -5837,13 +5875,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get welcomeGettingAroundTitle => '界面操作';
 
   @override
-  String get welcomeGettingAroundBody => '点击任意封面打开详情。继续收听卡片不一样 - 点击立即播放，长按打开详情。';
+  String get welcomeGettingAroundBody =>
+      '点击任意封面打开详情。继续收听卡片不一样 - 点击立即播放，长按打开详情。';
 
   @override
   String get welcomeMakeItYoursTitle => '个性化设置';
 
   @override
-  String get welcomeMakeItYoursBody => '在设置中自定义 Absorb 以符合你的喜好。其中的「技巧与隐藏功能」区块值得一看。';
+  String get welcomeMakeItYoursBody =>
+      '在设置中自定义 Absorb 以符合你的喜好。其中的「技巧与隐藏功能」区块值得一看。';
 
   @override
   String get getStarted => '开始使用';
@@ -6037,10 +6077,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chapterBarrierInfoTitle => '章节边界';
 
   @override
-  String get chapterBarrierInfoContent => '倒回和快进都会停在当前章节的开头或结尾，不会跨越到相邻章节。需要换章时请用上一章/下一章按钮。';
+  String get chapterBarrierInfoContent =>
+      '倒回和快进都会停在当前章节的开头或结尾，不会跨越到相邻章节。需要换章时请用上一章/下一章按钮。';
 
   @override
-  String get chapterBarrierOnRewindOnSubtitle => '开启 - 快进或倒回会停在当前章节的开头或结尾，不进入相邻章节';
+  String get chapterBarrierOnRewindOnSubtitle =>
+      '开启 - 快进或倒回会停在当前章节的开头或结尾，不进入相邻章节';
 
   @override
   String get chapterBarrierOnRewindOffSubtitle => '关闭 - 快进或倒回可以跨越到相邻章节';
@@ -6093,7 +6135,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rewindOnSessionStart => '会话开始时倒回';
 
   @override
-  String get rewindOnSessionStartInfoContent => '常规自动倒回会在活动会话中从暂停恢复时触发。此设置会在开始全新会话时额外倒回 - 例如应用被关闭、播放被停止，或您重新打开应用时。\n\n启用后，每次新会话开始播放时都会按最大倒回量倒回，以便您重新听到上次听到的位置。';
+  String get rewindOnSessionStartInfoContent =>
+      '常规自动倒回会在活动会话中从暂停恢复时触发。此设置会在开始全新会话时额外倒回 - 例如应用被关闭、播放被停止，或您重新打开应用时。\n\n启用后，每次新会话开始播放时都会按最大倒回量倒回，以便您重新听到上次听到的位置。';
 
   @override
   String rewindOnSessionStartOnSubtitle(String seconds) {
@@ -6166,7 +6209,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String autoSleepTimerEnabledSubtitle(String start, String end, String duration) {
+  String autoSleepTimerEnabledSubtitle(
+    String start,
+    String end,
+    String duration,
+  ) {
     return '$start – $end · $duration';
   }
 
@@ -6219,7 +6266,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get preReleaseUpdatesInfoTitle => '预发布更新';
 
   @override
-  String get preReleaseUpdatesInfoContent => '启用后，更新检查器还会通知您 GitHub 上的 alpha 和预发布版本。它们可能不太稳定，但包含最新的功能和修复。';
+  String get preReleaseUpdatesInfoContent =>
+      '启用后，更新检查器还会通知您 GitHub 上的 alpha 和预发布版本。它们可能不太稳定，但包含最新的功能和修复。';
 
   @override
   String get includePreReleases => '包含预发布版本';
@@ -6329,7 +6377,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateDownloading => '正在下载更新...';
 
   @override
-  String get updateInstallPermissionDenied => '安装权限被拒绝。请在系统设置中为 Absorb 启用“安装未知应用”。';
+  String get updateInstallPermissionDenied =>
+      '安装权限被拒绝。请在系统设置中为 Absorb 启用“安装未知应用”。';
 
   @override
   String get updateOpeningInBrowser => '应用内更新失败，正在打开浏览器';
@@ -6998,7 +7047,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get adminPodcastsCheckNewEpisodesTitle => '检查新单集';
 
   @override
-  String get adminPodcastsCheckNewEpisodesContent => '这将检查所有播客的 RSS 订阅源，并下载找到的任何新单集（如果已启用自动下载）。';
+  String get adminPodcastsCheckNewEpisodesContent =>
+      '这将检查所有播客的 RSS 订阅源，并下载找到的任何新单集（如果已启用自动下载）。';
 
   @override
   String get adminPodcastsCheckNewEpisodesSubtitle => '扫描 RSS 订阅源并下载新单集';
@@ -7306,7 +7356,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get adminPodcastsMaxEpisodesToKeep => '保留的最大单集数';
 
   @override
-  String get adminPodcastsMaxEpisodesToKeepHelp => '0 表示保留所有单集。当自动下载新单集后，如果节目超过此上限，Audiobookshelf 会移除最旧的单集。';
+  String get adminPodcastsMaxEpisodesToKeepHelp =>
+      '0 表示保留所有单集。当自动下载新单集后，如果节目超过此上限，Audiobookshelf 会移除最旧的单集。';
 
   @override
   String get adminPodcastsNoEpisodeLimit => '无限制';
@@ -7560,7 +7611,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get episodeDetailMarkAbsorbedContent => '这会将此单集的进度设置为 100%。';
 
   @override
-  String get episodeDetailResetProgressContent => '这将清除此单集的所有进度并将其重置到开头。此操作无法撤销。';
+  String get episodeDetailResetProgressContent =>
+      '这将清除此单集的所有进度并将其重置到开头。此操作无法撤销。';
 
   @override
   String get episodeDetailToday => '今天';
@@ -7621,7 +7673,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get seriesBooksFindMissingTitle => '扫描缺失书籍';
 
   @override
-  String get seriesBooksFindMissingContent => '此功能将检索 Audible以查找该系列中你的媒体库可能缺失的书籍。\n\n系统会优先通过 ASIN 进行匹配（取决于你的服务器中书籍是否包含 ASIN），若无则通过书名进行匹配。搜索结果可能不会完全准确。';
+  String get seriesBooksFindMissingContent =>
+      '此功能将检索 Audible以查找该系列中你的媒体库可能缺失的书籍。\n\n系统会优先通过 ASIN 进行匹配（取决于你的服务器中书籍是否包含 ASIN），若无则通过书名进行匹配。搜索结果可能不会完全准确。';
 
   @override
   String get seriesBooksCouldNotFindOnAudible => '在 Audible 上找不到此系列';
@@ -7878,7 +7931,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get statsScreenPmLabel => '下午';
 
   @override
-  String statsScreenDateAtTime(String month, int day, int year, int hour, String minute, String ampm) {
+  String statsScreenDateAtTime(
+    String month,
+    int day,
+    int year,
+    int hour,
+    String minute,
+    String ampm,
+  ) {
     return '$year年$month月$day日 $hour:$minute $ampm';
   }
 
@@ -8034,7 +8094,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get upcomingReleasesFinishedAfterTitle => '多长时间未出新作即视为系列完结';
 
   @override
-  String get upcomingReleasesFinishedAfterDesc => '最后一本书早于该时间的系列会在扫描时跳过，仅每一两个月重新检查一次。';
+  String get upcomingReleasesFinishedAfterDesc =>
+      '最后一本书早于该时间的系列会在扫描时跳过，仅每一两个月重新检查一次。';
 
   @override
   String upcomingReleasesFinishedAfterYears(int count) {
@@ -8138,7 +8199,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get upcomingReleasesScanDeepOptionDesc => '同时查找每个系列中缺失的书籍 - 耗时更长';
 
   @override
-  String get upcomingReleasesFirstScanNote => '首次扫描会检查 Audible 上的每个系列，可能需要几分钟。系列整理完成后，后续扫描会快得多。';
+  String get upcomingReleasesFirstScanNote =>
+      '首次扫描会检查 Audible 上的每个系列，可能需要几分钟。系列整理完成后，后续扫描会快得多。';
 
   @override
   String get upcomingReleasesLastScanReport => '上次扫描报告';
@@ -8169,7 +8231,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String upcomingReleasesReportFoundDeep(int upcoming, int recent, int missing) {
+  String upcomingReleasesReportFoundDeep(
+    int upcoming,
+    int recent,
+    int missing,
+  ) {
     return '发现 $upcoming 个即将发布，$recent 个近期发布，$missing 个缺失';
   }
 
@@ -8194,7 +8260,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get upcomingReleasesSetSeriesAsin => '设置系列 ASIN';
 
   @override
-  String get upcomingReleasesSetAsinInstructions => '在 audible.com 上找到该系列并复制页面链接 - ASIN 是以 B0 开头的 10 位代码（如 B08S2YN3YS）。粘贴完整链接也可以。';
+  String get upcomingReleasesSetAsinInstructions =>
+      '在 audible.com 上找到该系列并复制页面链接 - ASIN 是以 B0 开头的 10 位代码（如 B08S2YN3YS）。粘贴完整链接也可以。';
 
   @override
   String get upcomingReleasesSetAsinHint => 'B0… 或 audible.com 链接';
@@ -8743,7 +8810,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String audibleSeriesSummaryWithUpcoming(int total, int missing, int upcoming) {
+  String audibleSeriesSummaryWithUpcoming(
+    int total,
+    int missing,
+    int upcoming,
+  ) {
     return 'Audible 共 $total 本 · 缺失 $missing · 即将发布 $upcoming';
   }
 
@@ -9160,7 +9231,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetCoverPlayPauseTitle => '点击封面播放/暂停';
 
   @override
-  String get tipsSheetCoverPlayPauseDesc => '在设置的「播放」中开启「封面播放/暂停」，然后点击任意卡片的封面即可播放或暂停。下方控件会隐藏播放按钮以腾出空间。';
+  String get tipsSheetCoverPlayPauseDesc =>
+      '在设置的「播放」中开启「封面播放/暂停」，然后点击任意卡片的封面即可播放或暂停。下方控件会隐藏播放按钮以腾出空间。';
 
   @override
   String get tipsSheetFullScreenPlayerTitle => '全屏播放器';
@@ -9172,79 +9244,92 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetQuickAddAbsorbingTitle => '快速加入收听卡片';
 
   @override
-  String get tipsSheetQuickAddAbsorbingDesc => '在列表页（系列、作者、搜索结果）中向右滑动任意书籍，即可将其立即加入收听队列。';
+  String get tipsSheetQuickAddAbsorbingDesc =>
+      '在列表页（系列、作者、搜索结果）中向右滑动任意书籍，即可将其立即加入收听队列。';
 
   @override
   String get tipsSheetShakeExtendSleepTitle => '摇一摇延长睡眠定时';
 
   @override
-  String get tipsSheetShakeExtendSleepDesc => '如果睡眠定时器正在运行，摇动手机即可延长时间。可在设置中的“睡眠定时器”调整延长的分钟数。';
+  String get tipsSheetShakeExtendSleepDesc =>
+      '如果睡眠定时器正在运行，摇动手机即可延长时间。可在设置中的“睡眠定时器”调整延长的分钟数。';
 
   @override
   String get tipsSheetSeriesNavigationTitle => '系列导航';
 
   @override
-  String get tipsSheetSeriesNavigationDesc => '在任意书籍的详情弹窗中点击系列名称，即可查看该系列的所有书籍，并按阅读顺序排序，每本书的封面都会显示序号徽章。';
+  String get tipsSheetSeriesNavigationDesc =>
+      '在任意书籍的详情弹窗中点击系列名称，即可查看该系列的所有书籍，并按阅读顺序排序，每本书的封面都会显示序号徽章。';
 
   @override
   String get tipsSheetSwipeBetweenBooksTitle => '滑动切换书籍';
 
   @override
-  String get tipsSheetSwipeBetweenBooksDesc => '在收听界面左右滑动即可切换你正在收听的书籍。开启队列模式后，卡片也会作为你的队列使用，因此当前书籍播放结束时会自动播放下一本。';
+  String get tipsSheetSwipeBetweenBooksDesc =>
+      '在收听界面左右滑动即可切换你正在收听的书籍。开启队列模式后，卡片也会作为你的队列使用，因此当前书籍播放结束时会自动播放下一本。';
 
   @override
   String get tipsSheetTapToSeekTitle => '点击跳转';
 
   @override
-  String get tipsSheetTapToSeekDesc => '点击章节或书籍进度条的任意位置即可直接跳转到对应进度。你也可以拖动进度条以进行更精细的控制。';
+  String get tipsSheetTapToSeekDesc =>
+      '点击章节或书籍进度条的任意位置即可直接跳转到对应进度。你也可以拖动进度条以进行更精细的控制。';
 
   @override
   String get tipsSheetSpeedAdjustedTimeTitle => '实际播放时长';
 
   @override
-  String get tipsSheetSpeedAdjustedTimeDesc => '剩余时间和章节时长会根据你的播放速度自动调整。用 1.5×倍播放？界面显示的时间就是你实际需要的时长。';
+  String get tipsSheetSpeedAdjustedTimeDesc =>
+      '剩余时间和章节时长会根据你的播放速度自动调整。用 1.5×倍播放？界面显示的时间就是你实际需要的时长。';
 
   @override
   String get tipsSheetPlaybackHistoryTitle => '播放历史';
 
   @override
-  String get tipsSheetPlaybackHistoryDesc => '点击任意卡片上的历史按钮即可查看所有播放、暂停、跳转和倍速调整的时间线。点击任意事件即可跳回对应位置。';
+  String get tipsSheetPlaybackHistoryDesc =>
+      '点击任意卡片上的历史按钮即可查看所有播放、暂停、跳转和倍速调整的时间线。点击任意事件即可跳回对应位置。';
 
   @override
   String get tipsSheetAutoRewindTitle => '自动回退';
 
   @override
-  String get tipsSheetAutoRewindDesc => '暂停后恢复播放时，Absorb 会自动回退几秒，确保你不会错过内容。回退时长会根据你离开的时间自动调整。你可以在设置中进行修改。';
+  String get tipsSheetAutoRewindDesc =>
+      '暂停后恢复播放时，Absorb 会自动回退几秒，确保你不会错过内容。回退时长会根据你离开的时间自动调整。你可以在设置中进行修改。';
 
   @override
   String get tipsSheetSeriesQueueModeTitle => '系列连播模式';
 
   @override
-  String get tipsSheetSeriesQueueModeDesc => '当你听完某个系列中的一本书时，Absorb 可以自动播放下一本书。请在“设置”中将队列模式更改为“系列”。';
+  String get tipsSheetSeriesQueueModeDesc =>
+      '当你听完某个系列中的一本书时，Absorb 可以自动播放下一本书。请在“设置”中将队列模式更改为“系列”。';
 
   @override
   String get tipsSheetOfflineModeTitle => '离线模式';
 
   @override
-  String get tipsSheetOfflineModeDesc => '点击“正在收听”界面顶部的绿色云朵即可离线。同步会暂停，不再消耗流量，并且只显示你已下载的内容。离线时云朵为橙色，再点一次即可重新连接。红色云朵表示你已被登出：下载的内容仍可播放，重新登录后收听记录会同步。也可以在设置的“标签长按快捷方式”中让长按某个标签切换离线模式。';
+  String get tipsSheetOfflineModeDesc =>
+      '点击“正在收听”界面顶部的绿色云朵即可离线。同步会暂停，不再消耗流量，并且只显示你已下载的内容。离线时云朵为橙色，再点一次即可重新连接。红色云朵表示你已被登出：下载的内容仍可播放，重新登录后收听记录会同步。也可以在设置的“标签长按快捷方式”中让长按某个标签切换离线模式。';
 
   @override
   String get tipsSheetUpcomingReleasesTitle => '即将上架';
 
   @override
-  String get tipsSheetUpcomingReleasesDesc => '在“系列”标签页中，再次点击该标签即可打开其排序与筛选面板，然后选择“即将上架”，即可按出版日期查看当前系列中已推出和即将推出的新书。';
+  String get tipsSheetUpcomingReleasesDesc =>
+      '在“系列”标签页中，再次点击该标签即可打开其排序与筛选面板，然后选择“即将上架”，即可按出版日期查看当前系列中已推出和即将推出的新书。';
 
   @override
   String get tipsSheetPerBookEqTitle => '为每本书单独配置均衡器';
 
   @override
-  String get tipsSheetPerBookEqDesc => '每本书都会记住自己的均衡器设置。为一部科幻巨作调整一次均衡器，下次播放时它的声音依旧。';
+  String get tipsSheetPerBookEqDesc =>
+      '每本书都会记住自己的均衡器设置。为一部科幻巨作调整一次均衡器，下次播放时它的声音依旧。';
 
   @override
   String get tipsSheetPerBookSpeedTitle => '针对单本有声书的语速设置';
 
   @override
-  String get tipsSheetPerBookSpeedDesc => '播放速度支持书籍单独配置。非虚构内容 1.5x 效率拉满，有声剧 1.0x 原汁原味，省去频繁调整的麻烦。';
+  String get tipsSheetPerBookSpeedDesc =>
+      '播放速度支持书籍单独配置。非虚构内容 1.5x 效率拉满，有声剧 1.0x 原汁原味，省去频繁调整的麻烦。';
 
   @override
   String get tipsSheetAutoSleepWindowTitle => '自动睡眠时间段';
@@ -9256,7 +9341,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetSleepFadeChimeTitle => '睡眠淡出与提示音';
 
   @override
-  String get tipsSheetSleepFadeChimeDesc => '睡眠定时结束时，音频将逐渐淡出并伴有可选提示音，避免在听书时突然中断。';
+  String get tipsSheetSleepFadeChimeDesc =>
+      '睡眠定时结束时，音频将逐渐淡出并伴有可选提示音，避免在听书时突然中断。';
 
   @override
   String get tipsSheetCarModeTitle => '车载模式';
@@ -9268,49 +9354,57 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetAudibleSeriesTitle => '获取 Audible 系列信息';
 
   @override
-  String get tipsSheetAudibleSeriesDesc => '打开任意系列，点击右上角的“更多”图标（三个点），即可从 Audible 获取完整的系列清单，包含缺失以及您尚未开始阅读的书籍。';
+  String get tipsSheetAudibleSeriesDesc =>
+      '打开任意系列，点击右上角的“更多”图标（三个点），即可从 Audible 获取完整的系列清单，包含缺失以及您尚未开始阅读的书籍。';
 
   @override
   String get tipsSheetTranscribeBookmarkTitle => '转写书签';
 
   @override
-  String get tipsSheetTranscribeBookmarkDesc => '将任意书签处的音频转为文字，全程在您的设备上完成。在设置的“高级 > 转写”中启用并下载模型，然后点击书签上的“转写” - 文字会保存到其笔记中，方便整理或分享。';
+  String get tipsSheetTranscribeBookmarkDesc =>
+      '将任意书签处的音频转为文字，全程在您的设备上完成。在设置的“高级 > 转写”中启用并下载模型，然后点击书签上的“转写” - 文字会保存到其笔记中，方便整理或分享。';
 
   @override
   String get tipsSheetFindBetweenFormatsTitle => '在有声书和电子书之间跳转';
 
   @override
-  String get tipsSheetFindBetweenFormatsDesc => '开启转写并下载书籍后，暂停并点击播放器上的“在电子书中查找位置”，即可在电子书中定位到您刚刚听到的段落。在阅读器中选中一段文字并点击耳机图标，即可从该处开始播放有声书。';
+  String get tipsSheetFindBetweenFormatsDesc =>
+      '开启转写并下载书籍后，暂停并点击播放器上的“在电子书中查找位置”，即可在电子书中定位到您刚刚听到的段落。在阅读器中选中一段文字并点击耳机图标，即可从该处开始播放有声书。';
 
   @override
   String get tipsSheetShareQuoteTitle => '分享引用';
 
   @override
-  String get tipsSheetShareQuoteDesc => '将电子书划线或书签笔记以图片形式分享，引用覆盖在书籍封面上。在划线和书签面板中寻找分享选项。';
+  String get tipsSheetShareQuoteDesc =>
+      '将电子书划线或书签笔记以图片形式分享，引用覆盖在书籍封面上。在划线和书签面板中寻找分享选项。';
 
   @override
   String get tipsSheetClipExportTitle => '导出音频片段';
 
   @override
-  String get tipsSheetClipExportDesc => '打开一个书签并点击“导出片段”，即可剪辑并保存一段包含封面图的书籍音频片段 - 非常适合分享精彩片段。';
+  String get tipsSheetClipExportDesc =>
+      '打开一个书签并点击“导出片段”，即可剪辑并保存一段包含封面图的书籍音频片段 - 非常适合分享精彩片段。';
 
   @override
   String get tipsSheetAllHighlightsTitle => '所有划线集中一处';
 
   @override
-  String get tipsSheetAllHighlightsDesc => '“全部书签”页面有一个“划线”标签页，汇集了所有书籍的电子书划线。点击一条即可分享或跳回书中。';
+  String get tipsSheetAllHighlightsDesc =>
+      '“全部书签”页面有一个“划线”标签页，汇集了所有书籍的电子书划线。点击一条即可分享或跳回书中。';
 
   @override
   String get tipsSheetVolumeKeyPagesTitle => '音量键翻页';
 
   @override
-  String get tipsSheetVolumeKeyPagesDesc => '使用音量键翻阅电子书页面。在阅读器设置中启用 - 可正序或镜像方向，音频播放时也可继续使用。';
+  String get tipsSheetVolumeKeyPagesDesc =>
+      '使用音量键翻阅电子书页面。在阅读器设置中启用 - 可正序或镜像方向，音频播放时也可继续使用。';
 
   @override
   String get tipsSheetSettingsSyncTitle => '设置同步';
 
   @override
-  String get tipsSheetSettingsSyncDesc => '通过您自己的 WebDAV 服务器，在多台设备间保持设置、每本书的速度和收听顺序同步。在设置的“备份和同步”中配置。';
+  String get tipsSheetSettingsSyncDesc =>
+      '通过您自己的 WebDAV 服务器，在多台设备间保持设置、每本书的速度和收听顺序同步。在设置的“备份和同步”中配置。';
 
   @override
   String get tipsSheetNavLongPressTitle => '长按底部标签页';
@@ -9322,7 +9416,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetReadAlongTitle => '卡片上的伴读';
 
   @override
-  String get tipsSheetReadAlongDesc => '在卡片上点按“伴读”，封面就会让位给朗读的文字。朗读版 EPUB 可直接使用，其他有声书需要开启转写。大小、颜色和打开位置在设置 > 高级 中。';
+  String get tipsSheetReadAlongDesc =>
+      '在卡片上点按“伴读”，封面就会让位给朗读的文字。朗读版 EPUB 可直接使用，其他有声书需要开启转写。大小、颜色和打开位置在设置 > 高级 中。';
 
   @override
   String get tipsSheetJumpUndoTitle => '撤销跳转';
@@ -9334,7 +9429,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetReaderSwipeTitle => '滑动阅读器播放器';
 
   @override
-  String get tipsSheetReaderSwipeDesc => '在阅读器中播放时，向右或向左滑动小播放器可以跳转，向上滑动可显示其余控制。';
+  String get tipsSheetReaderSwipeDesc =>
+      '在阅读器中播放时，向右或向左滑动小播放器可以跳转，向上滑动可显示其余控制。';
 
   @override
   String get tipsSheetSentenceModeTitle => '句子模式';
@@ -9346,13 +9442,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetTapZonesTitle => '自定义点按区';
 
   @override
-  String get tipsSheetTapZonesDesc => '选择点按页面各区域时执行的操作，拖动分隔线可调整方格大小。在阅读器设置中查找“点按区”。';
+  String get tipsSheetTapZonesDesc =>
+      '选择点按页面各区域时执行的操作，拖动分隔线可调整方格大小。在阅读器设置中查找“点按区”。';
 
   @override
   String get tipsSheetAutoScrollTitle => '自动滚动';
 
   @override
-  String get tipsSheetAutoScrollDesc => '在阅读器中点按“自动滚动”，页面会自动翻动。拖动屏幕中部可调整速度，点按可停止。长按按钮可为它设置睡眠定时器。';
+  String get tipsSheetAutoScrollDesc =>
+      '在阅读器中点按“自动滚动”，页面会自动翻动。拖动屏幕中部可调整速度，点按可停止。长按按钮可为它设置睡眠定时器。';
 
   @override
   String get tipsSheetQuickMenuTitle => '长按书籍';
@@ -9364,13 +9462,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetShareStatsTitle => '分享你的统计';
 
   @override
-  String get tipsSheetShareStatsDesc => '点按统计页上的分享按钮，把一周、一月或一年的听读记录变成图片。内容由你选择。';
+  String get tipsSheetShareStatsDesc =>
+      '点按统计页上的分享按钮，把一周、一月或一年的听读记录变成图片。内容由你选择。';
 
   @override
   String get tipsSheetLibrarySpeedTitle => '每个媒体库独立速度';
 
   @override
-  String get tipsSheetLibrarySpeedDesc => '为每个媒体库设置默认速度和跳过时长，让播客比有声书起播更快。可在设置 > 媒体库 中找到。';
+  String get tipsSheetLibrarySpeedDesc =>
+      '为每个媒体库设置默认速度和跳过时长，让播客比有声书起播更快。可在设置 > 媒体库 中找到。';
 
   @override
   String get tipsSheetEditLayoutTitle => '调整卡片按钮';
@@ -9382,7 +9482,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get tipsSheetAppLookTitle => '封面取色';
 
   @override
-  String get tipsSheetAppLookDesc => '在设置 > 外观 中让应用从正在播放的书籍汲取颜色。“色调”风格会把该颜色贯穿到每个页面。';
+  String get tipsSheetAppLookDesc =>
+      '在设置 > 外观 中让应用从正在播放的书籍汲取颜色。“色调”风格会把该颜色贯穿到每个页面。';
 
   @override
   String get tipsSectionListening => '收听';
@@ -9762,7 +9863,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get upcomingNotifStartingScan => '正在开始扫描…';
 
   @override
-  String upcomingNotifCheckingSeries(String seriesName, int current, int total) {
+  String upcomingNotifCheckingSeries(
+    String seriesName,
+    int current,
+    int total,
+  ) {
     return '正在检查 $seriesName… ($current/$total)';
   }
 
@@ -9838,10 +9943,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get siriThingsToSay => '可以这样说';
 
   @override
-  String get siriExamples => '\"在 Absorb 中播放 [book title]\"\n\"在 Absorb 中播放 [series name]\"\n\"在 Absorb 中播放 [author] 的作品\"\n\"在 Absorb 中播放 [podcast] 的最新一集\"\n\"继续播放 Absorb\"\n\"在 Absorb 中快退\"\n\"在 Absorb 中播放下一章\"\n\"在 Absorb 中设置睡眠定时器\"\n\"在 Absorb 中添加书签\"\n\"我正在 Absorb 里听什么\"';
+  String get siriExamples =>
+      '\"在 Absorb 中播放 [book title]\"\n\"在 Absorb 中播放 [series name]\"\n\"在 Absorb 中播放 [author] 的作品\"\n\"在 Absorb 中播放 [podcast] 的最新一集\"\n\"继续播放 Absorb\"\n\"在 Absorb 中快退\"\n\"在 Absorb 中播放下一章\"\n\"在 Absorb 中设置睡眠定时器\"\n\"在 Absorb 中添加书签\"\n\"我正在 Absorb 里听什么\"';
 
   @override
-  String get siriShortcutsNote => '继续、暂停、跳转、章节、睡眠定时器、书签以及正在播放的内容，即使没有这项权限也能使用。它们同样出现在「快捷指令」App 中，可用于自动化操作和操作按钮。';
+  String get siriShortcutsNote =>
+      '继续、暂停、跳转、章节、睡眠定时器、书签以及正在播放的内容，即使没有这项权限也能使用。它们同样出现在「快捷指令」App 中，可用于自动化操作和操作按钮。';
 
   @override
   String get carBookOrder => '车内的书籍顺序';
@@ -10892,7 +10999,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authSetRedirectUris => '允许的移动端重定向 URI';
 
   @override
-  String get authSetRedirectUrisInfo => '登录后应用只能返回到这些地址。Absorb 使用 absorb://oauth。仅填写星号（*）时允许任意地址。';
+  String get authSetRedirectUrisInfo =>
+      '登录后应用只能返回到这些地址。Absorb 使用 absorb://oauth。仅填写星号（*）时允许任意地址。';
 
   @override
   String get authSetAddRedirectUri => '添加 URI';
@@ -10931,7 +11039,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authSetAutoLaunch => '自动启动';
 
   @override
-  String get authSetAutoLaunchInfo => '从 Web 登录页自动打开提供方。/login?autoLaunch=0 可跳过。';
+  String get authSetAutoLaunchInfo =>
+      '从 Web 登录页自动打开提供方。/login?autoLaunch=0 可跳过。';
 
   @override
   String get authSetAutoRegister => '自动注册';
@@ -10946,13 +11055,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authSetGroupClaim => '组声明';
 
   @override
-  String get authSetGroupClaimInfo => '列出用户所属组的声明，通常为 groups。名为 admin、user 或 guest 的组会设置角色，取其中最高者。若没有匹配的组，将拒绝登录。';
+  String get authSetGroupClaimInfo =>
+      '列出用户所属组的声明，通常为 groups。名为 admin、user 或 guest 的组会设置角色，取其中最高者。若没有匹配的组，将拒绝登录。';
 
   @override
   String get authSetPermsClaim => '高级权限声明';
 
   @override
-  String get authSetPermsClaimInfo => '包含非管理员用户权限的声明。若缺少该声明将拒绝登录，未列出的选项视为关闭。预期格式:';
+  String get authSetPermsClaimInfo =>
+      '包含非管理员用户权限的声明。若缺少该声明将拒绝登录，未列出的选项视为关闭。预期格式:';
 
   @override
   String get authSetRestartNote => '保存后请重启服务器以应用 OpenID Connect 更改。';
@@ -11346,7 +11457,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get classicMergeLibrariesInfoTitle => '统一正在播放';
 
   @override
-  String get classicMergeLibrariesInfoContent => '启用后，“正在播放”页面会将所有媒体库中的书籍和播客集中显示、统一排队。禁用时，该页面和手动队列仅限当前媒体库或媒体类型。';
+  String get classicMergeLibrariesInfoContent =>
+      '启用后，“正在播放”页面会将所有媒体库中的书籍和播客集中显示、统一排队。禁用时，该页面和手动队列仅限当前媒体库或媒体类型。';
 
   @override
   String get classicMergeLibrariesOnSubtitle => '正在播放页面显示来自所有媒体库的项目';
@@ -11385,13 +11497,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get classicTipsSheetQuickAddAbsorbingTitle => '快速加入正在播放';
 
   @override
-  String get classicTipsSheetQuickAddAbsorbingDesc => '在列表页（系列、作者、搜索结果）中向右滑动任意书籍，即可将其立即加入正在播放队列。';
+  String get classicTipsSheetQuickAddAbsorbingDesc =>
+      '在列表页（系列、作者、搜索结果）中向右滑动任意书籍，即可将其立即加入正在播放队列。';
 
   @override
-  String get classicQueueModeInfoManualDesc => '正在播放中的项目就是你的手动队列。一项播放完成后，会自动播放下一个未完成的项目。在书籍或单集上使用“添加到正在播放”，然后在队列面板中调整顺序。';
+  String get classicQueueModeInfoManualDesc =>
+      '正在播放中的项目就是你的手动队列。一项播放完成后，会自动播放下一个未完成的项目。在书籍或单集上使用“添加到正在播放”，然后在队列面板中调整顺序。';
 
   @override
-  String get classicDesktopManualQueueHint => '在书籍或单集上使用“添加到正在播放”即可加入这里，按此顺序播放。';
+  String get classicDesktopManualQueueHint =>
+      '在书籍或单集上使用“添加到正在播放”即可加入这里，按此顺序播放。';
 
   @override
   String get rotationLockTitle => '锁定屏幕旋转';
@@ -11490,7 +11605,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ebookSaveToDeviceTitle => '导出电子书？';
 
   @override
-  String get ebookSaveToDeviceBody => '这会在您的下载位置下的 ebooks 文件夹中导出一份电子书文件副本。它不会让这本书在阅读器中离线可用 - 如需离线，请使用“下载”。';
+  String get ebookSaveToDeviceBody =>
+      '这会在您的下载位置下的 ebooks 文件夹中导出一份电子书文件副本。它不会让这本书在阅读器中离线可用 - 如需离线，请使用“下载”。';
 
   @override
   String ebookExportedToFolder(Object filename) {
@@ -11513,7 +11629,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ebookExportDeleted => '已删除导出的电子书副本';
 
   @override
-  String get downloadLocationStructureNote => '下载的有声书存放在 audiobooks/ 文件夹，导出的电子书副本存放在 ebooks/ 文件夹。';
+  String get downloadLocationStructureNote =>
+      '下载的有声书存放在 audiobooks/ 文件夹，导出的电子书副本存放在 ebooks/ 文件夹。';
 
   @override
   String get readerFormatUnsupported => '阅读器暂不支持打开此电子书格式';
@@ -11653,7 +11770,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get playerDownloadStreamingInstead => '此下载无法直接播放，正在从服务器流式传输。重新下载一次可能解决。';
+  String get playerDownloadStreamingInstead =>
+      '此下载无法直接播放，正在从服务器流式传输。重新下载一次可能解决。';
 
   @override
   String get readerPageTurn => '翻页效果';
@@ -11769,7 +11887,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerAutoScrollLook => '自动滚动样式';
 
   @override
-  String get readerAutoScrollLookHint => '滚动遮帘会从上到下将下一页覆盖到当前页。消隐墨迹会按你的阅读速度写入页面并在后方淡出。';
+  String get readerAutoScrollLookHint =>
+      '滚动遮帘会从上到下将下一页覆盖到当前页。消隐墨迹会按你的阅读速度写入页面并在后方淡出。';
 
   @override
   String get readerAutoScrollLookBlind => '滚动遮帘';
@@ -11968,7 +12087,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerLogReading => '在统计中计入阅读时长';
 
   @override
-  String get readerLogReadingHint => '将你在阅读器中的时长记录为一个会话，从而显示在统计中。在 Audiobookshelf 上会计入收听时长。';
+  String get readerLogReadingHint =>
+      '将你在阅读器中的时长记录为一个会话，从而显示在统计中。在 Audiobookshelf 上会计入收听时长。';
 
   @override
   String get readerNoBookmarks => '还没有书签';
@@ -11992,7 +12112,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncSettingsNeedServer => '需要服务器？';
 
   @override
-  String get syncSettingsNeedServerSub => '任何 WebDAV 服务器都可以。Nextcloud 就是一种免费的、可自托管的选择。';
+  String get syncSettingsNeedServerSub =>
+      '任何 WebDAV 服务器都可以。Nextcloud 就是一种免费的、可自托管的选择。';
 
   @override
   String get syncSettingsConnection => '连接';
@@ -12007,7 +12128,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncSettingsBackupFilePlain => '将所有内容保存到一个您自行保管的文件中。';
 
   @override
-  String get syncSettingsBackupFileWithSync => '将所有内容保存到一个您自行保管的文件中。包含登录信息，在另一台手机上恢复它也会在那里开启同步。';
+  String get syncSettingsBackupFileWithSync =>
+      '将所有内容保存到一个您自行保管的文件中。包含登录信息，在另一台手机上恢复它也会在那里开启同步。';
 
   @override
   String get syncSettingsStatusOff => '未在同步';
@@ -12043,7 +12165,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncSettingsServerUrl => 'WebDAV 文件夹 URL';
 
   @override
-  String get syncSettingsServerUrlHint => 'https://cloud.example.com/remote.php/dav/files/you/Absorb';
+  String get syncSettingsServerUrlHint =>
+      'https://cloud.example.com/remote.php/dav/files/you/Absorb';
 
   @override
   String get syncSettingsUsername => '用户名';
@@ -12568,7 +12691,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncSourceTitle => '同步应保留哪一份副本？';
 
   @override
-  String get syncSourceBody => '此备份开启了设置同步。使用服务器上次同步的内容，还是让此备份作为权威来源？选择此备份将用其覆盖服务器上的同步副本，影响您所有已同步的设备。';
+  String get syncSourceBody =>
+      '此备份开启了设置同步。使用服务器上次同步的内容，还是让此备份作为权威来源？选择此备份将用其覆盖服务器上的同步副本，影响您所有已同步的设备。';
 
   @override
   String get syncSourceUseServer => '服务器上次同步的内容';
@@ -12577,7 +12701,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncSourceUseBackup => '此备份';
 
   @override
-  String get syncSettingsWhatTravels => '会同步您的偏好设置、每本书的速度、首页布局、收听顺序、笔记和电子书划线。登录信息、下载文件夹、自动下载开关、阅读器外观以及任何尚未发送到服务器的内容仍保留在本设备上。';
+  String get syncSettingsWhatTravels =>
+      '会同步您的偏好设置、每本书的速度、首页布局、收听顺序、笔记和电子书划线。登录信息、下载文件夹、自动下载开关、阅读器外观以及任何尚未发送到服务器的内容仍保留在本设备上。';
 
   @override
   String get syncSettingsDownloadWarnTitle => '替换此设备的设置？';
@@ -12647,10 +12772,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transcriptionEnable => '启用转写';
 
   @override
-  String get transcriptionEnableSubtitle => '为书签添加“转写”、为播放器添加“在电子书中查找位置”、为阅读器添加“在有声书中查找”';
+  String get transcriptionEnableSubtitle =>
+      '为书签添加“转写”、为播放器添加“在电子书中查找位置”、为阅读器添加“在有声书中查找”';
 
   @override
-  String get transcriptionDisclaimer => '完全在您的设备上运行，不会上传任何内容。运行时会更耗电并占用处理能力，且只有已下载的书籍才能转写。';
+  String get transcriptionDisclaimer =>
+      '完全在您的设备上运行，不会上传任何内容。运行时会更耗电并占用处理能力，且只有已下载的书籍才能转写。';
 
   @override
   String get transcriptionNeedModelHint => '在下方下载模型即可开始转写。';
@@ -12677,7 +12804,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transcriptionModelSmallDesc => '较慢但最准确 - 在高性能手机上效果最佳。约 182 MB。';
 
   @override
-  String get transcriptionAutoHint => '下载多个模型后，每次转写任务会在其中自动选择。有电子书的书籍使用最快的模型，因为具体文字本来就取自电子书；没有电子书的则用最准确的 - 而“伴读”保持在小型以下，以便跟上朗读速度。';
+  String get transcriptionAutoHint =>
+      '下载多个模型后，每次转写任务会在其中自动选择。有电子书的书籍使用最快的模型，因为具体文字本来就取自电子书；没有电子书的则用最准确的 - 而“伴读”保持在小型以下，以便跟上朗读速度。';
 
   @override
   String get transcriptionDownload => '下载';
@@ -12728,7 +12856,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get transcriptionPauseSnippet => '暂停';
 
   @override
-  String get transcriptionIntroBody => '这会侦听从书签前开始的一小段音频，并在您的设备上将其转为文字。片段越长耗时越久，且转写并非 100% 准确。完成后文字会保存到书签的笔记中，方便整理或分享。';
+  String get transcriptionIntroBody =>
+      '这会侦听从书签前开始的一小段音频，并在您的设备上将其转为文字。片段越长耗时越久，且转写并非 100% 准确。完成后文字会保存到书签的笔记中，方便整理或分享。';
 
   @override
   String get transcriptionUseEbookText => '在可匹配时使用电子书的精确文字';
@@ -12814,7 +12943,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get lyricsCacheCleared => '转录缓存已清除';
 
   @override
-  String get lyricsIntroBody => '这会稍微超前侦听朗读内容，并在每句话说出的同时显示对应行，全程在您的手机上转写 - 不会有任何内容离开设备。启用后，先等一两秒再按播放，让它追上进度。转录文本会在其提前量就绪后出现，从暂停开始能获得最流畅的效果。运作时会更耗电并占用处理能力。';
+  String get lyricsIntroBody =>
+      '这会稍微超前侦听朗读内容，并在每句话说出的同时显示对应行，全程在您的手机上转写 - 不会有任何内容离开设备。启用后，先等一两秒再按播放，让它追上进度。转录文本会在其提前量就绪后出现，从暂停开始能获得最流畅的效果。运作时会更耗电并占用处理能力。';
 
   @override
   String lyricsBuildingLead(String percent) {
@@ -12851,13 +12981,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get narrationDownloadTitle => '下载后收听';
 
   @override
-  String get narrationDownloadBody => '本书是可自行朗读的 EPUB3。Audiobookshelf 无法流式传输其朗读音频，需先下载才能播放。';
+  String get narrationDownloadBody =>
+      '本书是可自行朗读的 EPUB3。Audiobookshelf 无法流式传输其朗读音频，需先下载才能播放。';
 
   @override
   String get narrationDownloadStarted => '正在下载朗读。完成后请打开 Absorb。';
 
   @override
-  String get narrationTextBody => '本书的 EPUB 已为音频的每个时刻配好对应文字，因此文本直接取自原书。请选择要添加到书签备注中的内容。';
+  String get narrationTextBody =>
+      '本书的 EPUB 已为音频的每个时刻配好对应文字，因此文本直接取自原书。请选择要添加到书签备注中的内容。';
 
   @override
   String get narrationTextLoading => '正在从原书提取文字';
@@ -12891,7 +13023,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncReadingListening => '保持阅读与收听同步';
 
   @override
-  String get syncReadingListeningHint => '适用于同时有有声书和电子书的图书。停止收听时，电子书跳到你停下的位置；离开阅读器时，有声书跳到你读到的页面。仅向前推进。';
+  String get syncReadingListeningHint =>
+      '适用于同时有有声书和电子书的图书。停止收听时，电子书跳到你停下的位置；离开阅读器时，有声书跳到你读到的页面。仅向前推进。';
 
   @override
   String get syncEbookMoved => '电子书已跳到你停止收听的位置';
@@ -12984,13 +13117,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get findInAudiobookNotFound => '无法在音频中找到此位置。';
 
   @override
-  String get transcriptionWhisperInfo => '转写由 Whisper 提供支持，这是一种开放语音识别模型，会侦听朗读内容并写出文字 - 一切都在本设备上完成。';
+  String get transcriptionWhisperInfo =>
+      '转写由 Whisper 提供支持，这是一种开放语音识别模型，会侦听朗读内容并写出文字 - 一切都在本设备上完成。';
 
   @override
   String get transcriptionWhisperLearnMore => '了解关于 Whisper 的更多信息';
 
   @override
-  String get findInAudiobookIntroBody => '这会侦听您正在阅读位置附近的有声书内容，并在您的设备上将其与此段落进行匹配。可能需要最多一分钟。如果无法可靠找到该位置，则不会发生任何跳转。';
+  String get findInAudiobookIntroBody =>
+      '这会侦听您正在阅读位置附近的有声书内容，并在您的设备上将其与此段落进行匹配。可能需要最多一分钟。如果无法可靠找到该位置，则不会发生任何跳转。';
 
   @override
   String get findInAudiobookAfterLabel => '找到位置后';
@@ -13288,7 +13423,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get historyDetailSeekSleepRewindUndone => '撤销睡眠回退';
 
   @override
-  String historyDetailRewindAtSpeed(String base, String adjusted, String speed) {
+  String historyDetailRewindAtSpeed(
+    String base,
+    String adjusted,
+    String speed,
+  ) {
     return '$base（$speed，对应 $adjusted）';
   }
 
@@ -13298,7 +13437,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String historyDetailRewindSessionStartAtSpeed(String base, String adjusted, String speed) {
+  String historyDetailRewindSessionStartAtSpeed(
+    String base,
+    String adjusted,
+    String speed,
+  ) {
     return '$base（$speed，对应 $adjusted，会话开始）';
   }
 
@@ -13308,12 +13451,20 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String historyDetailSkipForwardAtSpeed(String seconds, String adjusted, String speed) {
+  String historyDetailSkipForwardAtSpeed(
+    String seconds,
+    String adjusted,
+    String speed,
+  ) {
     return '$seconds（$speed，对应 $adjusted）';
   }
 
   @override
-  String historyDetailSkipBackwardAtSpeed(String seconds, String adjusted, String speed) {
+  String historyDetailSkipBackwardAtSpeed(
+    String seconds,
+    String adjusted,
+    String speed,
+  ) {
     return '$seconds（$speed，对应 $adjusted）';
   }
 
@@ -13383,16 +13534,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginServerType => '服务器类型';
 
   @override
-  String get authBookOrbitDefaultPassword => '该账户仍在使用默认密码。请先在 BookOrbit 中修改密码，再重新登录。';
+  String get authBookOrbitDefaultPassword =>
+      '该账户仍在使用默认密码。请先在 BookOrbit 中修改密码，再重新登录。';
 
   @override
   String get authBookOrbitPasswordOff => '此服务器已关闭密码登录。请使用魔法链接或单点登录。';
 
   @override
-  String get authServerIsBookOrbit => '这是一台 BookOrbit 服务器，请在服务器地址上方选择“BookOrbit”。';
+  String get authServerIsBookOrbit =>
+      '这是一台 BookOrbit 服务器，请在服务器地址上方选择“BookOrbit”。';
 
   @override
-  String get authServerIsAudiobookshelf => '这是一台 Audiobookshelf 服务器，请在服务器地址上方选择“Audiobookshelf”。';
+  String get authServerIsAudiobookshelf =>
+      '这是一台 Audiobookshelf 服务器，请在服务器地址上方选择“Audiobookshelf”。';
 
   @override
   String get castNotAvailableBookOrbit => 'BookOrbit 服务器不支持投屏';
@@ -13421,7 +13575,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginChooseSsoProvider => '选择登录方式';
 
   @override
-  String get loginRedirectUriBookOrbit => '重定向 URI: bookorbit://oauth2-callback';
+  String get loginRedirectUriBookOrbit =>
+      '重定向 URI: bookorbit://oauth2-callback';
 
   @override
   String get readStatusTitle => '阅读状态';
@@ -13716,7 +13871,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get bookFinishActionLabel => '播完动作';
 
   @override
-  String get bookFinishActionClear => '收起';
+  String get bookFinishActionClear => '移除';
 
   @override
   String get bookFinishActionHold => '停留';
@@ -14238,7 +14393,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get boLibDeleteBody => '该媒体库将从 BookOrbit 移除，书中进度和高亮也会一并删除。服务器上的文件保持原位。';
+  String get boLibDeleteBody =>
+      '该媒体库将从 BookOrbit 移除，书中进度和高亮也会一并删除。服务器上的文件保持原位。';
 
   @override
   String get boLibDeleted => '媒体库已删除';
@@ -14847,7 +15003,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get achievementsSwitch => '成就';
 
   @override
-  String get achievementsSwitchSubtitle => '在 BookOrbit 上记录成就。关闭后，这里和网页端都会隐藏成就。';
+  String get achievementsSwitchSubtitle =>
+      '在 BookOrbit 上记录成就。关闭后，这里和网页端都会隐藏成就。';
 
   @override
   String get achievementsTurnedOn => '已开启成就';
@@ -14910,7 +15067,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readAlongSheetTitle => '创建伴读';
 
   @override
-  String get readAlongSheetIntro => 'BookOrbit 会把朗读音频与电子书正文相互比对，生成一个随音频高亮的 EPUB。';
+  String get readAlongSheetIntro =>
+      'BookOrbit 会把朗读音频与电子书正文相互比对，生成一个随音频高亮的 EPUB。';
 
   @override
   String get readAlongEbook => '电子书';
@@ -15021,7 +15179,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get readAlongBackgroundNote => '任务在服务器上运行，你可以关闭此页。长篇有声书可能需要数小时；某语种首次运行还会下载其语音模型。';
+  String get readAlongBackgroundNote =>
+      '任务在服务器上运行，你可以关闭此页。长篇有声书可能需要数小时；某语种首次运行还会下载其语音模型。';
 
   @override
   String readAlongLowDisk(String needed, String free) {
@@ -15423,7 +15582,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chapterRevertTitle => '回到文件中的章节？';
 
   @override
-  String get chapterRevertMessage => 'BookOrbit 会重新读取音频文件中的章节，并取消对重新扫描的保护。未保存的修改会丢失，当前列表会存入历史版本。';
+  String get chapterRevertMessage =>
+      'BookOrbit 会重新读取音频文件中的章节，并取消对重新扫描的保护。未保存的修改会丢失，当前列表会存入历史版本。';
 
   @override
   String get chapterReverted => '章节已还原为音频文件中的章节';
@@ -15471,7 +15631,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chapterStaleTitle => '这些章节已被改动';
 
   @override
-  String get chapterStaleMessage => '在你打开之后，其他人保存了这些章节。请重新加载查看对方的版本；在重新加载前你的修改仍会保留。';
+  String get chapterStaleMessage =>
+      '在你打开之后，其他人保存了这些章节。请重新加载查看对方的版本；在重新加载前你的修改仍会保留。';
 
   @override
   String get chapterReload => '重新加载';
@@ -15630,7 +15791,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get boEmailReadAlongOriginal => '含朗读音频';
 
   @override
-  String get boEmailReadAlongOriginalHint => '保留朗读音频，通常 100 MB 以上，超过多数邮件服务器的限制。';
+  String get boEmailReadAlongOriginalHint =>
+      '保留朗读音频，通常 100 MB 以上，超过多数邮件服务器的限制。';
 
   @override
   String get boEmailTemplate => '模板';
@@ -16169,7 +16331,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get loginBoKeyOrLink => 'API 密钥或魔法链接';
 
   @override
-  String get loginBoKeyOrLinkDescription => '使用 BookOrbit 的 API 密钥、魔法链接登录，或粘贴密码链接来设置密码。';
+  String get loginBoKeyOrLinkDescription =>
+      '使用 BookOrbit 的 API 密钥、魔法链接登录，或粘贴密码链接来设置密码。';
 
   @override
   String get boPermLibraryMergeBooks => '合并与关联书籍';
@@ -16207,7 +16370,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get boApiKeysIntro => '密钥可用于脚本或另一个 Absorb，无需密码即可登录。它的权限不会超过您本人，还可以进一步收窄。';
+  String get boApiKeysIntro =>
+      '密钥可用于脚本或另一个 Absorb，无需密码即可登录。它的权限不会超过您本人，还可以进一步收窄。';
 
   @override
   String boApiKeysIntroAdmin(String name) {
@@ -16461,7 +16625,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get boApiKeySettingsMaxLifetime => '最长有效期';
 
   @override
-  String get boApiKeySettingsMaxLifetimeHint => '新建和重新生成的密钥不能超过此期限，已有密钥的到期时间保持不变。';
+  String get boApiKeySettingsMaxLifetimeHint =>
+      '新建和重新生成的密钥不能超过此期限，已有密钥的到期时间保持不变。';
 
   @override
   String get boApiKeySettingsNoLimit => '无限制';
@@ -16507,7 +16672,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get materialExpressiveInfoTitle => 'Expressive 风格';
 
   @override
-  String get materialExpressiveInfoContent => '卡片圆角更大（24 → 34），章节、倍率、定时器、书签按钮改用新形状与按压回弹；设置里的开关、加载动画和卡片章节进度条同步换新。播放键保持原样式。';
+  String get materialExpressiveInfoContent =>
+      '卡片圆角更大（24 → 34），章节、倍率、定时器、书签按钮改用新形状与按压回弹；设置里的开关、加载动画和卡片章节进度条同步换新。播放键保持原样式。';
 
   @override
   String get readerLocating => '正在定位上次阅读的位置…';
@@ -16558,7 +16724,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appIconFailed => '无法更换应用图标';
 
   @override
-  String get appIconAndroidNote => '桌面启动器可能需要一点时间才显示新图标，桌面上的 Absorb 快捷方式可能需要重新添加。';
+  String get appIconAndroidNote =>
+      '桌面启动器可能需要一点时间才显示新图标，桌面上的 Absorb 快捷方式可能需要重新添加。';
 
   @override
   String startMinTimer(int minutes) {
@@ -16630,10 +16797,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shortcutKeysBack => 'Alt + 左方向键或鼠标返回键';
 
   @override
-  String get watchVersionOlderBody => '手表上的 Absorb 版本低于手机。请在手表应用设置中开启自动更新，或安装新版手表应用。';
+  String get watchVersionOlderBody =>
+      '手表上的 Absorb 版本低于手机。请在手表应用设置中开启自动更新，或安装新版手表应用。';
 
   @override
-  String get watchVersionNewerBody => '手表上的 Absorb 版本高于手机。请更新手机上的 Absorb 使两者一致。';
+  String get watchVersionNewerBody =>
+      '手表上的 Absorb 版本高于手机。请更新手机上的 Absorb 使两者一致。';
 
   @override
   String get cardBackgroundHydroDip => '水染';
@@ -16672,7 +16841,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get adminUsersPickLibrary => '请至少选择一个媒体库，或开启“访问全部媒体库”';
 
   @override
-  String get ebookSaveNarratedBody => '该 EPUB 内嵌了朗读音轨，完整文件较大。仅文本只保存书的文字和图片，体积小很多。';
+  String get ebookSaveNarratedBody =>
+      '该 EPUB 内嵌了朗读音轨，完整文件较大。仅文本只保存书的文字和图片，体积小很多。';
 
   @override
   String get ebookSaveTextOnly => '仅文本';
@@ -16684,7 +16854,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get boLibraryVisibilityTitle => '资料库可见性';
 
   @override
-  String get boLibraryVisibilityIntro => '可在这里隐藏某个资料库，它仍会出现在资料库列表、搜索和自身页面中。该设置保存在账号上，网页版也会同步。';
+  String get boLibraryVisibilityIntro =>
+      '可在这里隐藏某个资料库，它仍会出现在资料库列表、搜索和自身页面中。该设置保存在账号上，网页版也会同步。';
 
   @override
   String get boLibraryVisibilityShelves => '书架';
@@ -16702,7 +16873,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get boLibraryVisibilityStats => '统计';
 
   @override
-  String get boLibraryVisibilityStatsDesc => '统计、阅读记录和年度回顾。阅读仍会被记录，重新显示该资料库后数据会回来。';
+  String get boLibraryVisibilityStatsDesc =>
+      '统计、阅读记录和年度回顾。阅读仍会被记录，重新显示该资料库后数据会回来。';
 
   @override
   String get boLibraryVisibilitySaveFailed => '无法保存资料库可见性';
@@ -16746,7 +16918,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get boPasswordSessionTitle => '登录后继续';
 
   @override
-  String get boPasswordSessionBody => 'BookOrbit 不允许用 API Key 执行该操作。登录一次，Absorb 会为下次保留这次登录。';
+  String get boPasswordSessionBody =>
+      'BookOrbit 不允许用 API Key 执行该操作。登录一次，Absorb 会为下次保留这次登录。';
 
   @override
   String get boPasswordSessionSignIn => '登录';
@@ -16810,7 +16983,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get signInTvTitle => '登录电视';
 
   @override
-  String get signInTvKeyNote => '电视会获得一个名为 Absorb TV 的专属 API 密钥，之后可在“API 密钥”中删除。';
+  String get signInTvKeyNote =>
+      '电视会获得一个名为 Absorb TV 的专属 API 密钥，之后可在“API 密钥”中删除。';
 
   @override
   String get signInTvPasswordNote => '输入密码为电视登录。密码会直接发送到电视，不会保存在这台手机上。';
@@ -17688,4 +17862,311 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAutoDownloadShowsOffSubtitle => '在各播客的单集列表中自行开启下载';
+
+  @override
+  String get repairGroupLabel => '修复';
+
+  @override
+  String get repairTitle => '书库与正在收听修复';
+
+  @override
+  String get repairSubtitle => '检查失效卡片、迁移进度、重扫与清理重复音轨';
+
+  @override
+  String get repairScreenIntro => '检查并修复服务器已删除的「正在收听」卡片，或由管理员重扫书库 / 清理重复音轨。';
+
+  @override
+  String get repairAbsorbingSection => '检查失效收听卡片';
+
+  @override
+  String get repairAbsorbingDesc =>
+      '检查「正在收听」中的书在服务器上是否仍存在。失效条目可把旧进度映射到同名新书并删除旧卡。';
+
+  @override
+  String get repairCheckNow => '扫描正在收听中的内容';
+
+  @override
+  String get repairScanning => '正在扫描…';
+
+  @override
+  String get repairNoMissing => '没有发现失效条目';
+
+  @override
+  String get repairScanFailed => '检查失败，请确认网络与服务器连接';
+
+  @override
+  String get repairMissingBadge => '服务器上已不存在';
+
+  @override
+  String get repairUnknownBook => '未知书籍';
+
+  @override
+  String repairOldTracks(Object count) {
+    return '旧条目：$count 条音轨';
+  }
+
+  @override
+  String repairProgressAt(Object current, Object total) {
+    return '当前进度 $current / $total';
+  }
+
+  @override
+  String get repairNewCandidate => '发现同名新条目';
+
+  @override
+  String get repairNoCandidateHint => '未找到同书名（标题+副标题）与同作者、或同目录 path 的有效新条目';
+
+  @override
+  String get repairMigrateButton => '迁移旧进度到新条目并删除旧卡';
+
+  @override
+  String get repairRemoveCardOnly => '仅删除旧卡';
+
+  @override
+  String get repairMigrationNote =>
+      '旧进度会按音轨 inode 映射到新条目并写入服务器，随后从「正在收听」删除旧卡。书签（同样按 inode 映射）、电子书阅读进度与标注、已下载文件也会一并迁移，音频文件不会被删除。';
+
+  @override
+  String repairMigratedToast(Object title) {
+    return '已迁移进度并替换为《$title》';
+  }
+
+  @override
+  String get repairRemovedToast => '已删除失效旧卡';
+
+  @override
+  String get repairMigrating => '正在迁移…';
+
+  @override
+  String repairMigratedMapped(Object newTime, Object oldTime) {
+    return '进度已从 $oldTime 映射为 $newTime';
+  }
+
+  @override
+  String get repairLaterHint => '可稍后在「设置 → 高级 → 书库与正在收听修复」中处理';
+
+  @override
+  String get repairAdminSection => '强制重新扫描（ABS 管理员）';
+
+  @override
+  String get repairAdminOnlyHint => '需要 ABS 管理员账号；以下强制重新扫描与清理重复音轨功能已禁用。';
+
+  @override
+  String get repairScanLibraryTitle => '重新扫描当前书库';
+
+  @override
+  String get repairScanLibrarySubtitle =>
+      '服务器会重新检查这些书的文件夹，发现音频文件增删、改名或元数据变化时，更新音轨、章节、总时长和书籍信息；没有变化则不改动。不会删除条目、改动收听进度或清除已有的重复音轨记录（重复音轨请用下方原位重建）。';
+
+  @override
+  String get repairScanLibraryStarted => '已请求强制扫描书库';
+
+  @override
+  String get repairScanBookTitle => '扫描选择书籍';
+
+  @override
+  String get repairScanBookSubtitle => '对选中的书执行单条强制扫描';
+
+  @override
+  String repairScanBookStarted(Object title) {
+    return '已请求重新扫描《$title》';
+  }
+
+  @override
+  String get repairScanBookFailed => '单书扫描请求失败';
+
+  @override
+  String repairScanBookConfirmTitle(Object title) {
+    return '扫描《$title》？';
+  }
+
+  @override
+  String get repairScanBookConfirmBody =>
+      '将对这本书请求服务器重新扫描（ABS 的强制扫描接口）。不会删除条目，也不会改动收听进度；扫描完成后会刷新检查结果。';
+
+  @override
+  String get repairNoLibrary => '请先选择一个书库';
+
+  @override
+  String get repairRebuildSection => '清理重复音轨（ABS 管理员·高级）';
+
+  @override
+  String get repairRebuildDesc =>
+      '清除重复的音轨记录，并让服务器重新扫描以修正章节和总时长。条目 ID、收听进度、书签、电子书进度和已下载文件都会保留；只能清理带有文件标识（inode）的重复音轨，若没有符合条件的记录，只给出提示，不会修改任何数据。';
+
+  @override
+  String get repairRebuildPick => '选择书籍并清理…';
+
+  @override
+  String get repairRebuildConfirmTitle => '清理重复音轨？';
+
+  @override
+  String repairRebuildDuplicateFound(Object extra, Object groups) {
+    return '检测到 $groups 组重复音轨（多出 $extra 条记录）';
+  }
+
+  @override
+  String get repairRebuildNoDuplicates => '未检测到重复音轨记录';
+
+  @override
+  String get repairContinue => '继续';
+
+  @override
+  String get repairRebuildLoadingItem => '正在读取书籍详情…';
+
+  @override
+  String repairRebuildFailed(Object error) {
+    return '清理失败：$error';
+  }
+
+  @override
+  String get repairRebuildSuccessTitle => '清理完成';
+
+  @override
+  String get repairPickTitle => '选择书籍';
+
+  @override
+  String get repairPickSearch => '搜索书名或作者';
+
+  @override
+  String get repairPickEmpty => '没有找到书籍';
+
+  @override
+  String get repairPickLoading => '正在加载…';
+
+  @override
+  String get repairPickLoadFailed => '加载书库列表失败';
+
+  @override
+  String repairDuplicateCount(Object groups) {
+    return '检测到 $groups 组重复音轨';
+  }
+
+  @override
+  String repairTrackCount(Object count) {
+    return '$count 条音轨';
+  }
+
+  @override
+  String get repairOldItemIdLabel => '旧 ID';
+
+  @override
+  String get repairNewItemIdLabel => '新 ID';
+
+  @override
+  String get repairClose => '关闭';
+
+  @override
+  String get repairRemoveConfirmBody => '将这张失效旧卡从「正在收听」删除，不会改动其他书籍。';
+
+  @override
+  String get repairMatchByPath => '同一目录 path';
+
+  @override
+  String get repairMatchByTitleAuthor => '同书名 + 同作者';
+
+  @override
+  String repairMultiCandidateHint(Object count) {
+    return '匹配到 $count 个有效条目，请选择要迁移到的目标';
+  }
+
+  @override
+  String get repairPickAbsorbingSection => '正在收听';
+
+  @override
+  String get repairPickOtherSection => '其他书籍';
+
+  @override
+  String get repairPickAllSection => '全部书籍';
+
+  @override
+  String repairExtraBookmarks(Object count) {
+    return '书签 $count 条';
+  }
+
+  @override
+  String get repairExtraEbookProgress => '电子书阅读进度';
+
+  @override
+  String repairExtraEbookAnnotations(Object count) {
+    return '电子书标注 $count 条';
+  }
+
+  @override
+  String get repairNotScannedHint => '尚未扫描，点击上方按钮检查当前正在收听中的内容在服务器上是否仍然存在。';
+
+  @override
+  String get repairScanAbsorbingTitle => '扫描正在收听';
+
+  @override
+  String repairScanAbsorbingStarted(Object count) {
+    return '已请求重新扫描 $count 本正在收听的书籍';
+  }
+
+  @override
+  String repairScanAbsorbingPartial(Object failed, Object ok) {
+    return '已请求重新扫描 $ok 本，$failed 本失败';
+  }
+
+  @override
+  String get repairScanAbsorbingFailed => '扫描请求失败（需要管理员权限或服务器不可达）';
+
+  @override
+  String get repairScanAbsorbingEmpty => '「正在收听」中没有可扫描的书籍';
+
+  @override
+  String get repairExtraDownload => '本地下载';
+
+  @override
+  String get repairDownloadInProgress => '该书正在下载中，请等待下载完成或取消下载后再操作。';
+
+  @override
+  String repairCandidateConfirmTitle(Object title) {
+    return '确认迁移到《$title》？';
+  }
+
+  @override
+  String get repairCandidateConfirmHint =>
+      '请再次确认目标条目确实是同一本书：确认后会把旧进度、书签与阅读进度写入该条目，并从「正在收听」移除旧卡。';
+
+  @override
+  String get repairCandidateConfirmButton => '确认迁移';
+
+  @override
+  String get repairRebuildConfirmTitleInPlace => '清理重复音轨（不删除条目）？';
+
+  @override
+  String get repairRebuildConfirmBodyInPlace =>
+      '将执行清理：\n1. 通过官方音轨接口移除重复的音轨记录；\n2. 重新扫描该条目，让服务器重算章节与总时长；\n3. 按新时间线重映射收听进度与书签。\n条目 ID、书签、电子书进度与已下载文件都会保留，音频文件不会被删除。';
+
+  @override
+  String get repairRebuildInPlaceConfirmAgainTitle => '再次确认清理？';
+
+  @override
+  String get repairRebuildInPlaceConfirmAgainBody =>
+      '将移除重复音轨记录并重新扫描，修正章节与总时长，按新时间线重映射收听进度与书签；不会删除条目或音频文件。';
+
+  @override
+  String get repairRebuildInPlaceButton => '确认清理';
+
+  @override
+  String get repairRebuildStepInPlace => '正在移除重复音轨…';
+
+  @override
+  String get repairRebuildStepInPlaceScan => '正在重新扫描以修正章节与时长…';
+
+  @override
+  String get repairItemIdLabel => '条目 ID';
+
+  @override
+  String repairRebuildInPlaceSuccessBody(Object tracks) {
+    return '已清理重复音轨（现有 $tracks 条），条目 ID、收听进度与书签保持不变，音频文件未被删除。';
+  }
+
+  @override
+  String get repairRebuildUnavailableTitle => '无法清理重复音轨';
+
+  @override
+  String get repairRebuildUnavailableBody =>
+      '未检测到可按文件标识安全去重的重复音轨（可能没有重复记录，或重复记录缺少文件标识），因此未做任何修改。\n\n此功能不会删除条目或更换条目 ID；如确有需要，请先在服务器端处理文件后再重新扫描。';
 }

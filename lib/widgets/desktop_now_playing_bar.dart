@@ -162,13 +162,28 @@ class _DesktopNowPlayingBarState extends State<DesktopNowPlayingBar> {
                     final streamSeconds =
                         (snapshot.data ?? player.position).inMilliseconds /
                         1000.0;
+                    // While a seek settles, prefer the pinned landing target:
+                    // the stream lags and pairing it with the TARGET chapter's
+                    // window can clamp to a full bar for an instant.
+                    final rawSeconds =
+                        player.activeSeekTarget ?? streamSeconds;
                     final positionSeconds = _effectivePosition(
-                      streamSeconds,
+                      rawSeconds,
                       totalSeconds,
                     );
+                    final chapterBounds = _chapterProgress
+                        ? player.chapterBoundsAt(player.chapterResolvePosSec)
+                        : null;
                     final progressWindow = _DesktopProgressWindow.fromChapter(
                       totalSeconds: totalSeconds,
-                      chapter: _chapterProgress ? player.currentChapter : null,
+                      chapter: !_chapterProgress
+                          ? null
+                          : chapterBounds != null
+                          ? <String, dynamic>{
+                              'start': chapterBounds.start,
+                              'end': chapterBounds.end,
+                            }
+                          : player.currentChapter,
                     );
                     final rangePosition = progressWindow.relativePosition(
                       positionSeconds,

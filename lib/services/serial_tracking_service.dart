@@ -231,6 +231,11 @@ class SerialTrackingService extends ChangeNotifier {
 
   Future<void> reloadForAccount() async {
     _saveTimer?.cancel();
+    for (final t in _mutationSuppressTimers.values) {
+      t.cancel();
+    }
+    _mutationSuppressTimers.clear();
+    _mutationSuppressed.clear();
     final scope = UserAccountService().activeScopeKey;
     if (_dirty && scope == _loadedScope) {
       await _save();
@@ -260,6 +265,54 @@ class SerialTrackingService extends ChangeNotifier {
 
   bool isUpdateNoticeMarked(String itemId) =>
       itemId.length <= 36 && (_items[itemId]?.updateNoticeShown ?? false);
+
+  final Set<String> _mutationSuppressed = {};
+  final Map<String, Timer> _mutationSuppressTimers = {};
+
+  /// True while [itemId] is being repaired in place (plus a short settle
+  /// window for delayed socket echoes). While suppressed, growth detection
+  /// ignores the temporary missing-track scan state so it can never look like
+  /// new chapters or auto-follow the book.
+  bool isMutationSuppressed(String itemId) =>
+      _mutationSuppressed.contains(itemId);
+
+  void beginMutationSuppression(String itemId) {
+    if (itemId.length > 36) return;
+    _mutationSuppressTimers.remove(itemId)?.cancel();
+    _mutationSuppressed.add(itemId);
+  }
+
+  /// End suppression once the repaired item is known. Its media shape becomes
+  /// the new baseline silently (no growth, pending update or auto-follow), and
+  /// suppression stays for a short settle window so delayed socket events
+  /// carrying the intermediate state cannot trigger anything either.
+  void finishMutationSuppression(
+    String itemId,
+    Map<String, dynamic>? repairedItem, {
+    Duration settle = const Duration(seconds: 2),
+  }) {
+    if (itemId.length > 36) return;
+    final existing = _items[itemId];
+    final s = repairedItem == null ? null : structureOf(repairedItem);
+    if (existing != null && s != null) {
+      existing.updatedAt = s.updatedAt ?? existing.updatedAt;
+      existing.chapterCount = s.chapterCount;
+      existing.chaptersEnd = s.chaptersEnd;
+      existing.lastChapterStart = s.lastChapterStart;
+      existing.trackCount = s.trackCount;
+      existing.episodeCount = s.episodeCount;
+      existing.duration = s.duration;
+      if (s.title.isNotEmpty) existing.title = s.title;
+      if (s.author.isNotEmpty) existing.author = s.author;
+      existing.libraryId ??= s.libraryId;
+      _scheduleSave();
+    }
+    _mutationSuppressTimers.remove(itemId)?.cancel();
+    _mutationSuppressTimers[itemId] = Timer(settle, () {
+      _mutationSuppressTimers.remove(itemId);
+      _mutationSuppressed.remove(itemId);
+    });
+  }
 
   void markUpdateNoticeShown(String itemId) {
     final t = itemId.length <= 36 ? _items[itemId] : null;
@@ -399,6 +452,7 @@ class SerialTrackingService extends ChangeNotifier {
     required bool isFinished,
   }) {
     if (itemId.length > 36) return null;
+    if (_mutationSuppressed.contains(itemId)) return null;
     final s = structureOf(item);
     if (s == null) return null;
 

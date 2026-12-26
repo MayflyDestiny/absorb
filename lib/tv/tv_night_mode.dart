@@ -156,12 +156,15 @@ class _NightScreenState extends State<_NightScreen> {
   @override
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
-    final pos = _player.position.inMilliseconds / 1000;
+    final pos = _player.chapterResolvePosSec;
     final total = _player.totalDuration;
     final title = _player.currentEpisodeTitle ?? _player.currentTitle ?? '';
     final chapter = _player.currentChapter;
-    final chStart = (chapter?['start'] as num?)?.toDouble() ?? 0;
-    final chEnd = (chapter?['end'] as num?)?.toDouble() ?? total;
+    final bounds = _player.chapterBoundsAt(pos);
+    final chStart =
+        bounds?.start ?? (chapter?['start'] as num?)?.toDouble() ?? 0;
+    final chEnd =
+        bounds?.end ?? (chapter?['end'] as num?)?.toDouble() ?? total;
     final chTitle = chapter?['title'] as String?;
     final now = TimeOfDay.now().format(context);
 

@@ -4,6 +4,32 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
   int _staleSourceCleanupGeneration = 0;
   String? _lastStaleSourceCheckedKey;
 
+  /// Books currently in Absorbing, straight from the local cache, for the
+  /// repair picker's pinned group. Optionally limited to one library. No
+  /// network is touched so the picker can paint this group immediately.
+  List<Map<String, dynamic>> absorbingBookItemsForPicker({String? libraryId}) {
+    final out = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final key in _absorbingBookIds) {
+      if (key.length > 36) continue;
+      final cached = _absorbingItemCache[key];
+      if (cached == null) continue;
+      if ((cached['mediaType'] as String? ?? 'book') == 'podcast') continue;
+      final media = cached['media'];
+      if (media is! Map || media['metadata'] is! Map) continue;
+      final libId = cached['libraryId'] as String?;
+      if (libraryId != null &&
+          libraryId.isNotEmpty &&
+          libId != null &&
+          libId.isNotEmpty &&
+          libId != libraryId) {
+        continue;
+      }
+      if (seen.add(key)) out.add(cached);
+    }
+    return out;
+  }
+
   bool _dedupeAbsorbingIds() {
     final seen = <String>{};
     final deduped = <String>[];
@@ -570,12 +596,22 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
   /// New chapters landed for a book the user is already listening to: keep it
   /// in Absorbing (re-adding it if it was finished/removed) and put it in front
   /// so the updated card is immediately visible.
+  ///
+  /// A manual removal outranks chapter growth: a revision check finishing
+  /// during a removal burst must not resurrect a card the user just dismissed.
+  /// The manual-remove mark is cleared only when the book is explicitly added
+  /// or played again; what happens on completion is decided by the finish
+  /// settings in markFinishedLocally, not here.
   Future<void> retainSerialInAbsorbing(
     String itemId, [
     Map<String, dynamic>? item,
   ]) async {
     if (itemId.length > 36) return;
     final wasPresent = _absorbingBookIds.contains(itemId);
+    if (!wasPresent && _manualAbsorbRemoves.contains(itemId)) {
+      debugPrint('[Serial] retained $itemId skipped: manually removed');
+      return;
+    }
     _manualAbsorbRemoves.remove(itemId);
     _manualAbsorbAdds.add(itemId);
     _finishedManualAbsorbAdds.remove(itemId);
@@ -2816,5 +2852,799 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
       return episodes[i]['title'] as String?;
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Repair tools (Settings > Advanced): invalid Absorbing entries, progress
+  // migration to a valid same-book item, and local cache cleanup.
+  // ---------------------------------------------------------------------------
+
+  /// Cached view of [itemId] for repair: the full disk/memory item payload
+  /// when present, topped up with the Absorbing shelf entry's metadata, and
+  /// with the playback manifest's file list when `media.audioFiles` is gone.
+  Future<Map<String, dynamic>?> _cachedItemForRepair(String itemId) async {
+    final api = _api;
+    Map<String, dynamic>? full;
+    if (api != null) {
+      try {
+        full = await api.getCachedLibraryItem(itemId);
+      } catch (_) {}
+    }
+    final shelf = _absorbingItemCache[itemId];
+    if (full == null && shelf == null) return null;
+
+    final merged = <String, dynamic>{...?shelf, ...?full};
+    merged.putIfAbsent('id', () => itemId);
+
+    final media = <String, dynamic>{};
+    final shelfMedia = shelf?['media'];
+    if (shelfMedia is Map) {
+      media.addAll(Map<String, dynamic>.from(shelfMedia));
+    }
+    final fullMedia = full?['media'];
+    if (fullMedia is Map) {
+      final fm = Map<String, dynamic>.from(fullMedia);
+      final fullMeta = fm['metadata'];
+      if (fullMeta is Map) {
+        final baseMeta = media['metadata'] is Map
+            ? Map<String, dynamic>.from(media['metadata'] as Map)
+            : <String, dynamic>{};
+        fm['metadata'] =
+            {...baseMeta, ...Map<String, dynamic>.from(fullMeta)};
+      }
+      media.addAll(fm);
+    }
+
+    if (repairAudioTracksOf({'media': media}).isEmpty) {
+      try {
+        final manifest = await PlaybackManifest.load(itemId);
+        final files = manifest?['files'];
+        if (files is List && files.isNotEmpty) {
+          media['audioFiles'] = [
+            for (final f in files.whereType<Map>())
+              {
+                'ino': f['ino']?.toString() ?? '',
+                'duration': (f['duration'] as num?)?.toDouble() ?? 0,
+              }
+          ];
+          final md = (manifest?['totalDuration'] as num?)?.toDouble() ?? 0;
+          if (((media['duration'] as num?)?.toDouble() ?? 0) <= 0 && md > 0) {
+            media['duration'] = md;
+          }
+        }
+      } catch (_) {}
+    }
+    if (media.isNotEmpty) merged['media'] = media;
+    return merged;
+  }
+
+  /// Best known local progress for [itemId]: the device's saved copy first
+  /// (it may be ahead of the server), then the in-memory progress map.
+  Future<(double, double, bool, double)> _progressForRepair(
+      String itemId) async {
+    Map<String, dynamic>? local;
+    try {
+      local = await ProgressSyncService().getLocal(itemId);
+    } catch (_) {}
+    final map = _progressMap[itemId];
+    final currentTime =
+        (local?['currentTime'] as num?)?.toDouble() ??
+            (map?['currentTime'] as num?)?.toDouble() ??
+            0.0;
+    final duration = (local?['duration'] as num?)?.toDouble() ??
+        (map?['duration'] as num?)?.toDouble() ??
+        0.0;
+    final finished = (local?['isFinished'] as bool?) ??
+        (map?['isFinished'] == true);
+    final speed =
+        (local?['speed'] as num?)?.toDouble() ?? 1.0;
+    return (currentTime, duration, finished, speed);
+  }
+
+  /// Inspect [itemId] against the server and collect everything the repair UI
+  /// needs: cached metadata, listening position, whether it is still in
+  /// Absorbing, and valid same-book candidates (same path, or same title +
+  /// subtitle + author).
+  Future<MissingAbsorbingEntry?> inspectMissingEntry(
+    String itemId, {
+    Map<String, List<Map<String, dynamic>>>? libraryItemsCache,
+  }) async {
+    final api = _api;
+    if (api == null || isOffline) return null;
+    final oldItem = await _cachedItemForRepair(itemId);
+    final (currentTime, duration, isFinished, _) =
+        await _progressForRepair(itemId);
+    final inAbsorbing = _absorbingBookIds.contains(itemId);
+    final libId = oldItem?['libraryId'] as String? ?? _selectedLibraryId;
+
+    List<RepairBookCandidate> candidates = const [];
+    if (oldItem != null && libId != null && libId.isNotEmpty) {
+      try {
+        var items = libraryItemsCache?[libId];
+        if (items == null) {
+          items = await fetchLibraryItemsForRepair(api, libId);
+          libraryItemsCache?[libId] = items;
+        }
+        candidates = await findRepairCandidates(
+          api,
+          oldItem: oldItem,
+          oldId: itemId,
+          libraryId: libId,
+          libraryItems: items,
+        );
+      } catch (e) {
+        debugLogRepair('candidate search for $itemId failed: $e');
+      }
+    }
+    return MissingAbsorbingEntry(
+      oldId: itemId,
+      oldItem: oldItem,
+      inAbsorbing: inAbsorbing,
+      currentTime: currentTime,
+      duration: duration,
+      isFinished: isFinished,
+      oldTrackCount: repairAudioTracksOf(oldItem).length,
+      candidates: candidates,
+    );
+  }
+
+  /// Check every book card in Absorbing for server-404 entries. Podcast
+  /// episode keys (compound ids) are skipped: they belong to a still-valid
+  /// show and are not rebuilt this way.
+  Future<List<MissingAbsorbingEntry>> scanMissingAbsorbingEntries() async {
+    final api = _api;
+    if (api == null || isOffline) return const [];
+    final ids = _absorbingBookIds
+        .where((k) => k.length <= 36)
+        .toSet()
+        .toList(growable: false);
+    if (ids.isEmpty) return const [];
+    final sw = Stopwatch()..start();
+
+    // HEAD-only existence probes run in parallel: a full item GET is multi-MB
+    // on track-heavy books and made this scan take seconds on a slow link.
+    final checks = await Future.wait([
+      for (final id in ids)
+        () async {
+          try {
+            return (id, await api.isItemMissing(id));
+          } catch (_) {
+            return (id, false);
+          }
+        }()
+    ]);
+    final missing = [
+      for (final c in checks)
+        if (c.$2) c.$1
+    ];
+    debugLogRepair(
+        'scan: ${ids.length} Absorbing book(s), ${missing.length} missing on server '
+        '(${sw.elapsedMilliseconds}ms)');
+    if (missing.isEmpty) return const [];
+
+    final cache = <String, List<Map<String, dynamic>>>{};
+    final out = <MissingAbsorbingEntry>[];
+    for (final id in missing) {
+      final entry = await inspectMissingEntry(id, libraryItemsCache: cache);
+      if (entry != null) out.add(entry);
+    }
+    return out;
+  }
+
+  /// Remove every cached trace of a server-deleted [itemId] from this app:
+  /// search results, item JSON, playback manifest, chapters, session cache
+  /// and its ebook stream blocks. Downloads are keyed by item id as well and
+  /// are left on disk (the user may still want the files).
+  Future<void> _cleanupMissingItemCaches(String itemId) async {
+    try {
+      BookSearchIndex().forgetItem(itemId);
+    } catch (_) {}
+    try {
+      _api?.forgetCachedLibraryItem(itemId);
+    } catch (_) {}
+    try {
+      await JsonFileCache.invalidate('library_item|$itemId');
+    } catch (_) {}
+    try {
+      await PlaybackManifest.clear(itemId);
+    } catch (_) {}
+    try {
+      await ChapterCache.invalidate(itemId);
+    } catch (_) {}
+    try {
+      await SessionCache.clear(itemId: itemId);
+    } catch (_) {}
+    try {
+      await clearEbookStreamCacheItem(itemId);
+    } catch (_) {}
+  }
+
+  /// Write the migrated position into local state and replace the missing
+  /// Absorbing card with [newItem] (in place when the old card was on the
+  /// list, otherwise only its progress is recorded).
+  Future<void> _applyMigratedEntry({
+    required String oldId,
+    required Map<String, dynamic> newItem,
+    required PositionMigration migration,
+    required bool finished,
+    String? ebookLocation,
+    double? ebookProgress,
+  }) async {
+    final lib = this as LibraryProvider;
+    final newId = newItem['id'] as String? ?? '';
+    if (newId.isEmpty) return;
+
+    final player = AudioPlayerService();
+    if (player.currentItemId == oldId) {
+      try {
+        await player.stopWithoutSaving();
+      } catch (_) {}
+    }
+
+    final progress = migration.duration > 0
+        ? (migration.currentTime / migration.duration).clamp(0.0, 1.0)
+        : 0.0;
+    _localProgressOverrides[newId] = progress;
+    if (finished) {
+      _locallyFinishedItems.add(newId);
+    } else {
+      _locallyFinishedItems.remove(newId);
+    }
+    _resetItems.remove(newId);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _progressMap[newId] = {
+      ...?_progressMap[newId],
+      'libraryItemId': newId,
+      'currentTime': migration.currentTime,
+      'duration': migration.duration,
+      'progress': progress,
+      'isFinished': finished,
+      'lastUpdate': now,
+      if (finished) 'finishedAt': now,
+      if (ebookLocation != null && ebookLocation.isNotEmpty)
+        'ebookLocation': ebookLocation,
+      if (ebookProgress != null)
+        'ebookProgress': ebookProgress.clamp(0.0, 1.0),
+    };
+
+    // The old item is gone on the server: drop its in-memory/local progress
+    // so no stale card or pending sync can write to the 404 id again.
+    _progressMap.remove(oldId);
+    _localProgressOverrides.remove(oldId);
+    _locallyFinishedItems.remove(oldId);
+    _resetItems.remove(oldId);
+    _scheduleEbookSpotsSave();
+    try {
+      await ProgressSyncService().deleteLocal(oldId);
+    } catch (_) {}
+    unawaited(HomeWidgetService().clearStashedNowPlayingPosition(oldId, null));
+
+    final wasInAbsorbing = _absorbingBookIds.contains(oldId) ||
+        _absorbingItemCache.containsKey(oldId);
+    final oldIndex = _absorbingBookIds.indexOf(oldId);
+    _absorbingBookIds.remove(oldId);
+    _absorbingItemCache.remove(oldId);
+    _manualAbsorbAdds.remove(oldId);
+    _finishedManualAbsorbAdds.remove(oldId);
+    _manualAbsorbRemoves.remove(oldId);
+
+    if (wasInAbsorbing) {
+      if (!_absorbingBookIds.contains(newId)) {
+        if (oldIndex >= 0 && oldIndex <= _absorbingBookIds.length) {
+          _absorbingBookIds.insert(oldIndex, newId);
+        } else {
+          _absorbingBookIds.add(newId);
+        }
+      }
+      _manualAbsorbAdds.add(newId);
+      if (finished) {
+        _finishedManualAbsorbAdds.add(newId);
+      } else {
+        _finishedManualAbsorbAdds.remove(newId);
+      }
+      _manualAbsorbRemoves.remove(newId);
+      _absorbingItemCache[newId] = {...newItem, '_absorbingKey': newId};
+    } else {
+      _manualAbsorbRemoves.remove(newId);
+    }
+
+    final ts = (newItem['updatedAt'] as num?)?.toInt();
+    if (ts != null) {
+      lib.registerUpdatedAt(newId, ts, item: newItem);
+    }
+    try {
+      await PlaybackManifest.saveFromItem(newId, newItem);
+    } catch (_) {}
+    await _cleanupMissingItemCaches(oldId);
+    await _saveManualAbsorbing();
+    notifyListeners();
+    unawaited(_catchUpQueueAutoDownloads());
+    if (_selectedLibraryId != null && !isOffline) {
+      unawaited(refreshProgressShelves(force: true, reason: 'repair-migrate'));
+    }
+    debugLogRepair(
+        'replaced $oldId with $newId (inAbsorbing=$wasInAbsorbing, '
+        'position=${migration.currentTime.toStringAsFixed(1)}s)');
+  }
+
+  /// Repair duplicate audioFile rows IN PLACE through the official tracks API:
+  /// `PATCH /api/items/:id/tracks` drops the duplicate rows, then one item
+  /// scan recalculates chapters and total duration. The item ID, listening
+  /// progress, bookmarks, ebook progress/annotations and completed downloads
+  /// stay attached to the same item; nothing is deleted on the server.
+  ///
+  /// [oldItem] is the pre-repair item carrying the duplicate rows and
+  /// [uniqueInos] comes from [repairInPlaceInos]. Returns the refreshed item
+  /// after verification. Throws (after restoring the full unique track list
+  /// when possible) if the server rejects the edit or the scan fails, so the
+  /// caller can report an error instead of silently deleting the item.
+  Future<Map<String, dynamic>> repairDuplicateTracksInPlace(
+    String itemId,
+    Map<String, dynamic> oldItem,
+    List<String> uniqueInos, {
+    void Function(String step)? onStep,
+  }) async {
+    final api = _api;
+    if (api == null) throw StateError('not connected to a server');
+    if (uniqueInos.length < 2) throw StateError('not enough tracks');
+    final removed = repairAudioTracksOf(oldItem).length - uniqueInos.length;
+    if (removed <= 0) throw StateError('no duplicate tracks');
+
+    // Progress/bookmarks are read from the OLD timeline before any change.
+    var oldTime = 0.0;
+    var oldDuration = 0.0;
+    var oldFinished = false;
+    var speed = 1.0;
+    try {
+      final (t, d, f, s) = await _progressForRepair(itemId);
+      oldTime = t;
+      oldDuration = d;
+      oldFinished = f;
+      speed = s;
+    } catch (_) {}
+    if (oldTime <= 0 && !oldFinished && oldDuration <= 0) {
+      try {
+        final serverProgress = await api.getItemProgress(itemId);
+        if (serverProgress != null) {
+          oldTime = (serverProgress['currentTime'] as num?)?.toDouble() ?? 0;
+          oldDuration = (serverProgress['duration'] as num?)?.toDouble() ?? 0;
+          oldFinished = serverProgress['isFinished'] == true;
+        }
+      } catch (_) {}
+    }
+    Map<String, dynamic>? manifest;
+    try {
+      manifest = await PlaybackManifest.load(itemId);
+    } catch (_) {}
+    final manifestFiles = manifest?['files'] as List<dynamic>?;
+
+    // Preserve any per-track exclude flags on the surviving rows.
+    final excludeByIno = <String, bool>{};
+    final rawAudioFiles = (oldItem['media'] as Map?)?['audioFiles'];
+    if (rawAudioFiles is List) {
+      for (final f in rawAudioFiles.whereType<Map>()) {
+        final ino = f['ino']?.toString() ?? '';
+        if (ino.isNotEmpty) {
+          excludeByIno.putIfAbsent(ino, () => f['exclude'] == true);
+        }
+      }
+    }
+    final ordered = [
+      for (final ino in uniqueInos)
+        {'ino': ino, 'exclude': excludeByIno[ino] ?? false},
+    ];
+
+    final serialTracking = SerialTrackingService.instance;
+    serialTracking.beginMutationSuppression(itemId);
+    var serialReleased = false;
+    try {
+    onStep?.call('tracks');
+    // Leave the last surviving track out of the PATCH. The following scan
+    // then sees one fewer audioFiles row than libraryFiles, takes its
+    // "media changed" branch and re-adds that file while recalculating
+    // duration and chapters (without the mismatch ABS keeps stale duration).
+    final okPatch =
+        await api.updateItemTracks(itemId, ordered.sublist(0, ordered.length - 1));
+    if (!okPatch) throw StateError('track update failed');
+
+    onStep?.call('scan');
+    api.forgetCachedLibraryItem(itemId);
+    var scanOk = await api.scanItem(itemId, force: true);
+    var fresh = await api.getLibraryItem(itemId, expanded: false);
+    var freshTracks = repairAudioTracksOf(fresh);
+    if (!scanOk ||
+        fresh == null ||
+        freshTracks.length != uniqueInos.length ||
+        findDuplicateAudioTracks(fresh).hasDuplicates) {
+      scanOk = await api.scanItem(itemId, force: true);
+      api.forgetCachedLibraryItem(itemId);
+      fresh = await api.getLibraryItem(itemId, expanded: false);
+      freshTracks = repairAudioTracksOf(fresh);
+    }
+    if (!scanOk ||
+        fresh == null ||
+        freshTracks.length != uniqueInos.length ||
+        findDuplicateAudioTracks(fresh).hasDuplicates) {
+      // Never leave the item short of a track: put every surviving unique
+      // track back (the item scan can still rebuild duration/chapters later).
+      try {
+        await api.updateItemTracks(itemId, ordered);
+      } catch (_) {}
+      api.forgetCachedLibraryItem(itemId);
+      throw StateError('in-place repair verification failed');
+    }
+
+    // Map the old duplicate timeline onto the repaired one by inode/offset.
+    double mapTime(double t) {
+      return computePositionMigration(
+        oldItem: oldItem,
+        newItem: fresh,
+        oldCurrentTime: t,
+        oldDuration: oldDuration,
+        manifestFiles: manifestFiles,
+      ).currentTime;
+    }
+
+    final migration = computePositionMigration(
+      oldItem: oldItem,
+      newItem: fresh,
+      oldCurrentTime: oldTime,
+      oldDuration: oldDuration,
+      oldFinished: oldFinished,
+      manifestFiles: manifestFiles,
+    );
+
+    // If this book is loaded in the live player (playing or paused), let the
+    // player map its active queue onto the repaired track list first: the
+    // existing inode timeline map keeps the current audio child untouched,
+    // trims duplicate tail children and adopts the new chapters/notification
+    // without restarting playback. Fall back to stopping only when the live
+    // source cannot be mapped.
+    final player = AudioPlayerService();
+    final playerIsCurrent = player.currentItemId == itemId;
+    final playerActive = playerIsCurrent && player.hasActiveSession;
+    var liveApplied = false;
+    if (playerActive) {
+      liveApplied = player.applyRepairedItem(fresh);
+      if (liveApplied) {
+        debugLogRepair('in-place live timeline adopted for $itemId');
+      }
+    }
+    var targetTime = migration.currentTime;
+    if (liveApplied) {
+      // The live player has already re-anchored its own position to the
+      // repaired timeline; use that spot (not the older saved snapshot).
+      final livePos = player.position.inMilliseconds / 1000.0;
+      if (livePos.isFinite) {
+        targetTime = migration.duration > 0
+            ? livePos.clamp(0.0, migration.duration).toDouble()
+            : livePos;
+      }
+    }
+
+    final hasProgress =
+        oldTime > 0 || oldFinished || oldDuration > 0 || liveApplied;
+    if (hasProgress) {
+      var serverOk = false;
+      try {
+        serverOk = await api.updateProgress(
+          itemId,
+          currentTime: targetTime,
+          duration: migration.duration,
+          isFinished: oldFinished ? true : null,
+        );
+      } catch (e) {
+        debugLogRepair('in-place server progress PATCH for $itemId failed: $e');
+      }
+      final sync = ProgressSyncService();
+      try {
+        if (serverOk) {
+          await sync.deleteLocal(itemId);
+          await sync.cacheServerProgress(
+            itemId: itemId,
+            currentTime: targetTime,
+            duration: migration.duration,
+            isFinished: oldFinished,
+            overridePending: true,
+          );
+        } else {
+          await sync.saveLocal(
+            itemId: itemId,
+            currentTime: targetTime,
+            duration: migration.duration,
+            speed: speed,
+            isFinished: oldFinished,
+          );
+        }
+      } catch (e) {
+        debugLogRepair('in-place local progress save for $itemId failed: $e');
+      }
+      final progress = migration.duration > 0
+          ? (targetTime / migration.duration).clamp(0.0, 1.0)
+          : 0.0;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _localProgressOverrides[itemId] = progress;
+      _resetItems.remove(itemId);
+      if (oldFinished) {
+        _locallyFinishedItems.add(itemId);
+      } else {
+        _locallyFinishedItems.remove(itemId);
+      }
+      _progressMap[itemId] = {
+        ...?_progressMap[itemId],
+        'libraryItemId': itemId,
+        'currentTime': targetTime,
+        'duration': migration.duration,
+        'progress': progress,
+        'isFinished': oldFinished,
+        'lastUpdate': now,
+        if (oldFinished) 'finishedAt': now,
+      };
+    }
+
+    var bookmarksMoved = 0;
+    try {
+      bookmarksMoved = await BookmarkService().remapItemBookmarks(
+        itemId: itemId,
+        mapTime: (t) => mapTime(t),
+        api: api,
+      );
+    } catch (e) {
+      debugLogRepair('in-place bookmark remap for $itemId failed: $e');
+    }
+
+    final hadAbsorbing =
+        _absorbingItemCache.containsKey(itemId) || _absorbingBookIds.contains(itemId);
+    if (hadAbsorbing) {
+      _absorbingItemCache[itemId] = {...fresh, '_absorbingKey': itemId};
+      await _saveManualAbsorbing();
+    }
+    final ts = (fresh['updatedAt'] as num?)?.toInt();
+    (this as LibraryProvider).registerUpdatedAt(itemId, ts ?? DateTime.now().millisecondsSinceEpoch, item: fresh);
+    try {
+      BookSearchIndex().patchItem(fresh);
+    } catch (_) {}
+    try {
+      await SessionCache.clear(itemId: itemId);
+    } catch (_) {}
+    if (playerIsCurrent && !liveApplied) {
+      // Live source could not be mapped (or session is idle): stop so the
+      // next play builds a fresh queue from the repaired track list.
+      try {
+        await player.stopWithoutSaving();
+      } catch (_) {}
+    }
+    notifyListeners();
+    if (_selectedLibraryId != null && !isOffline) {
+      unawaited(refreshProgressShelves(force: true, reason: 'repair-inplace'));
+    }
+    serialTracking.finishMutationSuppression(itemId, fresh);
+    serialReleased = true;
+    debugLogRepair(
+      'in-place repaired $itemId: removed=$removed tracks=${freshTracks.length} '
+      'position ${oldTime.toStringAsFixed(1)}s -> '
+      '${targetTime.toStringAsFixed(1)}s '
+      '${liveApplied ? '(live) ' : ''}bookmarks=$bookmarksMoved',
+    );
+    return fresh;
+    } finally {
+      if (!serialReleased) {
+        serialTracking.finishMutationSuppression(itemId, null);
+      }
+    }
+  }
+
+  /// Migrate the listening position of [entry] to [candidate] (server PATCH +
+  /// local progress) and replace its Absorbing card / cached caches.
+  ///
+  /// The position is mapped by audio file inode (see [computePositionMigration])
+  /// so the same track/episode keeps playing from the same offset even when
+  /// duplicate track rows before it changed the total timeline.
+  Future<RepairMigrationResult> migrateMissingEntry(
+    MissingAbsorbingEntry entry,
+    RepairBookCandidate candidate,
+  ) async {
+    final api = _api;
+    if (api == null) {
+      throw StateError('not connected to a server');
+    }
+    final newItem = candidate.item;
+    final newId = candidate.id;
+    final oldId = entry.oldId;
+    if (newId.isEmpty || newId == oldId) {
+      throw StateError('invalid replacement item');
+    }
+
+    final oldItem = entry.oldItem ?? await _cachedItemForRepair(oldId);
+    final (localTime, localDuration, localFinished, speed) =
+        await _progressForRepair(oldId);
+    // Rebuild snapshots the old progress before deleting the server item
+    // (entry carries it); a stale Absorbing entry already has the same values
+    // from inspectMissingEntry. Fall back to the local read when empty.
+    final hasEntryProgress =
+        entry.currentTime > 0 || entry.duration > 0 || entry.isFinished;
+    final currentTime = hasEntryProgress ? entry.currentTime : localTime;
+    final duration = entry.duration > 0
+        ? entry.duration
+        : (localDuration > 0 ? localDuration : entry.duration);
+    final finished = entry.isFinished || localFinished;
+    Map<String, dynamic>? manifest;
+    try {
+      manifest = await PlaybackManifest.load(oldId);
+    } catch (_) {}
+    final manifestFiles = manifest?['files'] as List<dynamic>?;
+    final migration = computePositionMigration(
+      oldItem: oldItem,
+      newItem: newItem,
+      oldCurrentTime: currentTime,
+      oldDuration: duration,
+      oldFinished: finished,
+      manifestFiles: manifestFiles,
+    );
+    debugLogRepair('migrate $oldId -> $newId: ${migration.describe()}');
+
+    // The ebook place lives in two spots: the local per-version store (the
+    // page last read on this phone) and the item-level progress map (the
+    // shared server crowd). Prefer the local store, fall back to the map.
+    final oldProgress = _progressMap[oldId];
+    ({String? location, double? progress})? localEbook;
+    try {
+      localEbook = await EbookProgressStore.instance.latestPosition(oldId);
+    } catch (_) {}
+    final oldMapLocation = oldProgress?['ebookLocation'] as String?;
+    final ebookLocation = (localEbook?.location != null &&
+            localEbook!.location!.isNotEmpty)
+        ? localEbook.location
+        : ((oldMapLocation != null && oldMapLocation.isNotEmpty)
+            ? oldMapLocation
+            : null);
+    final ebookProgress = ((localEbook?.progress ??
+            (oldProgress?['ebookProgress'] as num?)?.toDouble()) ??
+        0.0)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    if (ebookLocation != null && ebookLocation.isNotEmpty) {
+      try {
+        await api.updateEbookProgress(
+          newId,
+          ebookLocation: ebookLocation,
+          ebookProgress: ebookProgress,
+        );
+      } catch (e) {
+        debugLogRepair('server ebook progress PATCH for $newId failed: $e');
+      }
+    }
+
+    final hasProgress = currentTime > 0 || finished || duration > 0;
+    var serverOk = false;
+    if (hasProgress) {
+      try {
+        serverOk = await api.updateProgress(
+          newId,
+          currentTime: migration.currentTime,
+          duration: migration.duration,
+          isFinished: finished ? true : null,
+        );
+      } catch (e) {
+        debugLogRepair('server progress PATCH for $newId failed: $e');
+      }
+      final sync = ProgressSyncService();
+      try {
+        if (serverOk) {
+          await sync.deleteLocal(newId);
+          await sync.cacheServerProgress(
+            itemId: newId,
+            currentTime: migration.currentTime,
+            duration: migration.duration,
+            isFinished: finished,
+            overridePending: true,
+          );
+        } else {
+          await sync.saveLocal(
+            itemId: newId,
+            currentTime: migration.currentTime,
+            duration: migration.duration,
+            speed: speed,
+            isFinished: finished,
+          );
+        }
+      } catch (e) {
+        debugLogRepair('local progress save for $newId failed: $e');
+      }
+    }
+
+    // Extras that live beside the audio position: bookmarks (mapped through
+    // the same inode rule), per-version ebook positions, ebook annotations and
+    // completed downloads. Each one is best-effort; a failure here must not
+    // abort the core migration or leave the card pointing at the dead id.
+    var bookmarksMoved = 0;
+    try {
+      bookmarksMoved = await BookmarkService().migrateBookmarks(
+        oldItemId: oldId,
+        newItemId: newId,
+        api: api,
+        mapTime: (t) => computePositionMigration(
+          oldItem: oldItem,
+          newItem: newItem,
+          oldCurrentTime: t,
+          oldDuration: duration,
+          manifestFiles: manifestFiles,
+        ).currentTime,
+      );
+    } catch (e) {
+      debugLogRepair('bookmark migration $oldId -> $newId failed: $e');
+    }
+    var ebookStoreMoved = false;
+    try {
+      ebookStoreMoved =
+          await EbookProgressStore.instance.migrateItem(oldId, newId);
+    } catch (e) {
+      debugLogRepair('ebook version progress migration failed: $e');
+    }
+    var annotationsMoved = 0;
+    try {
+      annotationsMoved =
+          await EbookAnnotationService().migrateItem(oldId, newId);
+    } catch (e) {
+      debugLogRepair('ebook annotation migration failed: $e');
+    }
+    var downloadMoved = false;
+    try {
+      downloadMoved = await DownloadService().migrateItemId(oldId, newId);
+    } catch (e) {
+      debugLogRepair('download migration $oldId -> $newId failed: $e');
+    }
+
+    await _applyMigratedEntry(
+      oldId: oldId,
+      newItem: newItem,
+      migration: migration,
+      finished: finished,
+      ebookLocation: ebookLocation,
+      ebookProgress: (ebookLocation != null && ebookLocation.isNotEmpty) ||
+              ebookStoreMoved
+          ? ebookProgress
+          : null,
+    );
+    debugLogRepair(
+        'extras migrated $oldId -> $newId: bookmarks=$bookmarksMoved '
+        'ebook=${ebookLocation != null && ebookLocation.isNotEmpty} '
+        'annotations=$annotationsMoved download=$downloadMoved');
+    return RepairMigrationResult(
+      position: migration,
+      extras: RepairMigrationExtras(
+        bookmarks: bookmarksMoved,
+        ebookProgress:
+            (ebookLocation != null && ebookLocation.isNotEmpty) || ebookStoreMoved,
+        ebookAnnotations: annotationsMoved,
+        download: downloadMoved,
+      ),
+    );
+  }
+
+  /// Drop a server-404 entry from Absorbing and its local caches, without
+  /// touching any other item. The saved local progress file is left behind so
+  /// nothing is destroyed if the user only wanted the dead card gone.
+  Future<void> removeMissingEntry(String oldId) async {
+    final player = AudioPlayerService();
+    if (player.currentItemId == oldId) {
+      try {
+        await player.stopWithoutSaving();
+      } catch (_) {}
+    }
+    _absorbingBookIds.remove(oldId);
+    _absorbingItemCache.remove(oldId);
+    _manualAbsorbAdds.remove(oldId);
+    _finishedManualAbsorbAdds.remove(oldId);
+    _manualAbsorbRemoves.add(oldId);
+    _progressMap.remove(oldId);
+    _localProgressOverrides.remove(oldId);
+    _locallyFinishedItems.remove(oldId);
+    _resetItems.remove(oldId);
+    unawaited(HomeWidgetService().clearStashedNowPlayingPosition(oldId, null));
+    await _cleanupMissingItemCaches(oldId);
+    await _saveManualAbsorbing();
+    notifyListeners();
+    debugLogRepair('removed missing entry $oldId from Absorbing');
   }
 }

@@ -3023,7 +3023,13 @@ class CardActionDelegate {
   }
 
   Widget buildMoreMenuItem(String id, Color accent, TextTheme tt, BuildContext ctx) {
-    final l = AppLocalizations.of(context)!;
+    // During a rapid removal burst the sheet can briefly rebuild after the
+    // card (or the sheet itself) has been deactivated. Looking up Localizations
+    // on an unmounted context asserts in debug, so check mounted first and skip
+    // the item rather than throwing on `!`.
+    final l = (ctx.mounted ? AppLocalizations.of(ctx) : null) ??
+        (context.mounted ? AppLocalizations.of(context) : null);
+    if (l == null) return const SizedBox.shrink();
     switch (id) {
       case 'chapters':
         return MoreMenuItem(

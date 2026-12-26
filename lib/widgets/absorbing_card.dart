@@ -1118,6 +1118,17 @@ class AbsorbingCardState extends State<AbsorbingCard>
         }
         return;
       }
+      final svcIdx = widget.player.chapters.isNotEmpty
+          ? widget.player.currentChapterIndex
+          : null;
+      if (svcIdx != null && svcIdx >= 0 && svcIdx < chapters.length) {
+        final idx = svcIdx;
+        if (idx != _lastChapterIdx) {
+          _lastChapterIdx = idx;
+          if (mounted) setState(() {});
+        }
+        return;
+      }
       int idx = 0;
       for (int i = 0; i < chapters.length; i++) {
         final ch = chapters[i] as Map<String, dynamic>;
@@ -3001,6 +3012,13 @@ class AbsorbingCardState extends State<AbsorbingCard>
     } else {
       final lib = context.read<LibraryProvider>();
       pos = _savedPosition(lib, _rawProgress(lib), _effectiveDuration);
+    }
+    if (_isActive && !_isCastingThis) {
+      // Same file-timeline resolver the notification tick uses: metadata
+      // containment reports a chapter-start seek as the previous chapter's
+      // tail (near-100% chapter bar) on multi-file books.
+      final bounds = widget.player.chapterBoundsAt(pos);
+      if (bounds != null) return bounds.index;
     }
     for (int i = 0; i < chapters.length; i++) {
       final ch = chapters[i] as Map<String, dynamic>;

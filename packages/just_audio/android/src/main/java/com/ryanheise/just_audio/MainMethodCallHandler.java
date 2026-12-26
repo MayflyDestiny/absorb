@@ -50,11 +50,11 @@ public class MainMethodCallHandler implements MethodCallHandler {
         }
         case "configureStreamingCache": {
             Integer sizeMb = call.argument("sizeMb");
-            if (sizeMb != null && sizeMb > 0) {
-                AudioPlayer.configureCache(applicationContext, (long) sizeMb * 1024 * 1024);
-            } else {
-                AudioPlayer.releaseCache();
-            }
+            long bytes = (sizeMb == null || sizeMb <= 0)
+                ? 0L : (long) sizeMb * 1024 * 1024;
+            // 0 disables caching by shrinking the budget to zero; it never
+            // releases the live cache under an active source.
+            AudioPlayer.configureCache(applicationContext, bytes);
             result.success(null);
             break;
         }

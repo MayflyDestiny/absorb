@@ -11,6 +11,7 @@ import 'achievements.dart';
 import 'auth_tokens.dart';
 import 'chapter_cache.dart';
 import 'session_cache.dart';
+import 'track_url.dart';
 import 'ebook_cache.dart';
 import 'playback_manifest.dart';
 import 'json_file_cache.dart';
@@ -1438,6 +1439,40 @@ class ApiService {
     return response;
   }
 
+  /// HEAD variant of [_authGet]: same token pre-flight / 401 refresh, but the
+  /// server answers without a body. Used for cheap existence checks on items
+  /// whose GET payload is multi-MB on a slow link.
+  Future<http.Response> _authHead(
+    Uri url, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    await _ensureFreshAccessToken();
+    var h = headers ?? _headers;
+    var response = await _sendAbortable(
+      (c) => c.head(url, headers: h),
+      timeout,
+      'HEAD ${url.path}',
+    );
+    if (response.statusCode == 401 && !_isLegacyToken) {
+      final outcome = await _refreshAccessToken();
+      if (outcome == _RefreshOutcome.refreshed) {
+        final refreshedHeaders = Map<String, String>.from(h)
+          ..['Authorization'] = 'Bearer $_accessToken';
+        response = await _sendAbortable(
+          (c) => c.head(url, headers: refreshedHeaders),
+          timeout,
+          'HEAD ${url.path}',
+        );
+      }
+      if (outcome == _RefreshOutcome.rejected) onAuthExpired?.call();
+    } else if (response.statusCode == 401) {
+      _checkRevokedApiKey();
+    }
+    _netLog('HEAD', url, response);
+    return response;
+  }
+
   /// GET with bounded retries for transient failures only (connect/read
   /// timeouts, dropped connections, 5xx). GETs are idempotent, so replaying is
   /// safe. [attempts] caps the number of tries and [totalDeadline] caps the
@@ -2341,6 +2376,7 @@ class ApiService {
     String sort = 'addedAt',
     int desc = 1,
     String? filter,
+    String? search,
     bool expanded = false,
     bool collapseSeries = false,
   }) async {
@@ -2353,6 +2389,9 @@ class ApiService {
           // every show's full episode list.
           '&include=numEpisodesIncomplete';
       if (filter != null) url += '&filter=$filter';
+      if (search != null && search.trim().isNotEmpty) {
+        url += '&search=${Uri.encodeQueryComponent(search.trim())}';
+      }
       if (expanded) url += '&minified=0';
       if (collapseSeries) url += '&collapseseries=1';
       // Library pages can be heavy on big servers, so they get a wider
@@ -3613,17 +3652,38 @@ class ApiService {
     int? playMethod,
     bool preferPublicSession = true,
   }) {
-    // ABS servers with ROUTER_BASE_PATH set return contentUrls that already
-    // include the base path (e.g. "/abs/public/session/.../track/0"). If the
-    // user's server URL also includes that base path, blindly concatenating
-    // would double it ("/abs/abs/..."). Detect and use origin only.
+    // Canonical rule (see track_url.dart): an ABS item-file URL is identified
+    // only by its server-relative path. Any authority or token baked into a
+    // cached contentUrl is discarded here and re-derived from the current
+    // server URL and token, so a stale host or an expired `?token=` in the
+    // session cache can neither pin the stream to an old credential nor
+    // silently skip the credential-free public-session form.
     final baseUri = Uri.parse(_cleanBaseUrl);
     final basePath = baseUri.path;
+    final isAbsFile = isAbsItemFileUrl(contentUrl);
     final isAbsolute = contentUrl.startsWith('http');
     final Uri trackUri;
-    if (isAbsolute) {
+    if (isAbsFile) {
+      final canonical = canonicalAbsTrackUrl(contentUrl);
+      if (basePath.isNotEmpty && canonical.startsWith('$basePath/')) {
+        // ROUTER_BASE_PATH servers: the canonical path already carries the
+        // base path, so only the origin is missing (no double "/abs/abs").
+        trackUri = Uri.parse('${baseUri.origin}$canonical');
+      } else {
+        trackUri = Uri.parse('$_cleanBaseUrl$canonical');
+      }
+    } else if (isAbsolute) {
+      // External hosts (CDN/direct sources) are left alone: our token has no
+      // meaning there, and rewriting their path would break them.
+      if (Uri.parse(contentUrl).origin != baseUri.origin) {
+        return contentUrl;
+      }
       trackUri = Uri.parse(contentUrl);
     } else if (basePath.isNotEmpty && contentUrl.startsWith('$basePath/')) {
+      // ABS servers with ROUTER_BASE_PATH set return contentUrls that already
+      // include the base path (e.g. "/abs/public/session/.../track/0"). If the
+      // user's server URL also includes that base path, blindly concatenating
+      // would double it ("/abs/abs/..."). Detect and use origin only.
       trackUri = Uri.parse('${baseUri.origin}$contentUrl');
     } else {
       trackUri = Uri.parse('$_cleanBaseUrl$contentUrl');
@@ -3643,17 +3703,11 @@ class ApiService {
       return trackUri.replace(queryParameters: query).toString();
     }
 
-    // A cached absolute URL keeps the token it was minted with. Replacing it
-    // with the CURRENT token is what makes a cached start survive a rotation;
-    // returning the URL untouched pinned the player to an expired credential.
-    // External hosts (CDN/direct sources) are left alone: our token has no
-    // meaning there.
-    if (isAbsolute && trackUri.origin != baseUri.origin) return contentUrl;
-
     // playMethod 0 = direct play. Transcode sessions must keep their HLS
     // contentUrl, and pre-2.22 servers lack the endpoint but hand out legacy
     // tokens that never expire, so both fall through safely.
     if (preferPublicSession &&
+        isAbsFile &&
         sessionId != null &&
         sessionId.isNotEmpty &&
         trackIndex != null &&
@@ -3668,6 +3722,34 @@ class ApiService {
     final query = Map<String, dynamic>.from(trackUri.queryParametersAll)
       ..['token'] = token;
     return trackUri.replace(queryParameters: query).toString();
+  }
+
+  /// Why [buildTrackUrl] will not produce the credential-free
+  /// `/public/session/<id>/track/<n>` form for the given start, or null when
+  /// it will. Pure diagnostics: the player logs this next to its
+  /// "Stream URL form: tokened" line so a tokened start always states which
+  /// gate failed instead of leaving a silent downgrade in the log.
+  String? publicSessionFallbackReason({
+    String? sessionId,
+    int? trackIndex,
+    int? playMethod,
+    bool preferPublicSession = true,
+    String? url,
+  }) {
+    if (!preferPublicSession) return 'disabled';
+    if (sessionId == null || sessionId.isEmpty) return 'no-session-id';
+    if (trackIndex == null) return 'no-track-index';
+    if (playMethod != 0) return 'not-direct-play';
+    final origin = _originOf(_cleanBaseUrl);
+    final version = origin == null ? null : _serverVersions[origin];
+    if (version == null) return 'server-version-unknown';
+    if (!serverVersionAtLeast(version, 2, 22)) return 'server-too-old:$version';
+    if (url != null &&
+        !isAbsItemFileUrl(url) &&
+        !url.contains('/public/session/')) {
+      return 'not-abs-file-url';
+    }
+    return null;
   }
 
   /// Build a durable, session-independent file download URL for [ino] within
@@ -4752,9 +4834,24 @@ class ApiService {
   /// auth hiccup must NOT count as missing, so anything other than a 404
   /// (200, 5xx, timeouts) returns false and callers keep the entry.
   Future<bool> isItemMissing(String itemId) async {
+    final url = Uri.parse('$_cleanBaseUrl/api/items/$itemId');
+    try {
+      // HEAD avoids pulling the multi-MB item JSON just to read its status.
+      final response = await _authHead(
+        url,
+        timeout: const Duration(seconds: 12),
+      );
+      if (response.statusCode == 404) return true;
+      if (response.statusCode != 405 && response.statusCode != 501) {
+        return false;
+      }
+      // Some proxies/servers reject HEAD - fall back to the full GET check.
+    } catch (_) {
+      return false;
+    }
     try {
       final response = await _authGet(
-        Uri.parse('$_cleanBaseUrl/api/items/$itemId'),
+        url,
         timeout: const Duration(seconds: 12),
       );
       return response.statusCode == 404;
@@ -5051,6 +5148,14 @@ class ApiService {
   Map<String, dynamic>? recentLibraryItem(String itemId) =>
       _recentItemPayloads[_recentItemKey(itemId)];
 
+  /// Drop [itemId] from the in-memory recent payload (used when the item was
+  /// deleted/migrated on the server or replaced during repair).
+  void forgetCachedLibraryItem(String itemId) {
+    final key = _recentItemKey(itemId);
+    _recentItemPayloads.remove(key);
+    _localChapterRevisions.remove(key);
+  }
+
   void _persistLibraryItemPayload(String itemId, Map<String, dynamic> data) {
     _localChapterRevisions.remove(_recentItemKey(itemId));
     _rememberRecentItem(itemId, data);
@@ -5213,6 +5318,33 @@ class ApiService {
       debugPrint('[API] getLibraryItemLite $itemId failed: $e');
     }
     return null;
+  }
+
+  /// Replace an item's track list in place via the official tracks endpoint.
+  /// [orderedFiles] is the new order, one `{ino, exclude}` map per surviving
+  /// track; ABS validates each `ino` exists in `media.audioFiles`, so omitted
+  /// duplicate rows are dropped while the item id, progress and bookmarks stay
+  /// attached to the same item.
+  Future<bool> updateItemTracks(
+    String itemId,
+    List<Map<String, dynamic>> orderedFiles,
+  ) async {
+    if (orderedFiles.isEmpty) return false;
+    try {
+      final response = await _authPatch(
+        Uri.parse('$_cleanBaseUrl/api/items/$itemId/tracks'),
+        body: jsonEncode({'orderedFileData': orderedFiles}),
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint(
+        '[API] updateItemTracks $itemId: HTTP ${response.statusCode} '
+        '(${orderedFiles.length} tracks)',
+      );
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (e) {
+      debugPrint('[API] updateItemTracks $itemId failed: $e');
+      return false;
+    }
   }
 
   /// Replace an item's chapters on the server — the same manual-edit endpoint
@@ -6497,16 +6629,67 @@ class ApiService {
     return false;
   }
 
-  /// Scan a library's folders (admin only)
-  Future<bool> scanLibrary(String libraryId) async {
+  /// Scan a library's folders (admin only). [force] asks ABS to re-probe every
+  /// item instead of trusting cached file metadata (`?force=1`).
+  ///
+  /// Note: ABS tracks audio files by inode, so a normal or forced rescan of a
+  /// library does NOT remove duplicate `media.audioFiles` rows that point at
+  /// the same file. In-place repair calls [updateItemTracks] first (which makes
+  /// an item scan recalculate duration/chapters); deleting the item (keeping
+  /// files) and rescanning remains the fallback for rows without usable inodes.
+  Future<bool> scanLibrary(String libraryId, {bool force = false}) async {
     try {
       final r = await _authPost(
-        Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/scan'),
+        Uri.parse(
+            '$_cleanBaseUrl/api/libraries/$libraryId/scan${force ? '?force=1' : ''}'),
         timeout: const Duration(seconds: 30),
       );
       return r.statusCode == 200;
     } catch (e) {
       debugPrint('scanLibrary error: $e');
+    }
+    return false;
+  }
+
+  /// Ask ABS to rescan several library items in one request (admin only).
+  ///
+  /// Official `POST /api/items/batch/scan` endpoint: answers 200 right away
+  /// and scans the matching items one by one on the server. Items that do not
+  /// exist any more are silently skipped by the server, and a 400 means none
+  /// of the supplied ids could be found.
+  Future<bool> batchScanItems(List<String> itemIds) async {
+    if (itemIds.isEmpty) return false;
+    try {
+      final r = await _authPost(
+        Uri.parse('$_cleanBaseUrl/api/items/batch/scan'),
+        body: jsonEncode({'libraryItemIds': itemIds}),
+        timeout: const Duration(seconds: 20),
+      );
+      debugPrint(
+          '[API] batchScanItems ${itemIds.length} item(s) -> ${r.statusCode}');
+      return r.statusCode == 200;
+    } catch (e) {
+      debugPrint('batchScanItems error: $e');
+    }
+    return false;
+  }
+
+  /// Ask ABS to rescan a single library item (admin only).
+  ///
+  /// `POST /api/items/{id}/scan` blocks until the scan finishes and answers
+  /// `{ "result": "UPDATED" | "UPTODATE" | ... }`; `force=1` is accepted by
+  /// newer servers and ignored by older ones.
+  Future<bool> scanItem(String itemId, {bool force = true}) async {
+    try {
+      final r = await _authPost(
+        Uri.parse(
+            '$_cleanBaseUrl/api/items/$itemId/scan${force ? '?force=1' : ''}'),
+        timeout: const Duration(seconds: 30),
+      );
+      debugPrint('[API] scanItem $itemId -> ${r.statusCode}');
+      return r.statusCode == 200;
+    } catch (e) {
+      debugPrint('scanItem error: $e');
     }
     return false;
   }

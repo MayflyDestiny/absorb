@@ -2645,6 +2645,10 @@ mixin _CoreMixin on ChangeNotifier, _StateMixin {
   void _onRemoteItemUpdated(Map<String, dynamic> data) {
     // Update cover cache buster timestamp
     final id = data['id'] as String?;
+    if (id != null && SerialTrackingService.instance.isMutationSuppressed(id)) {
+      debugPrint('[Repair] Ignored item_updated during in-place repair $id');
+      return;
+    }
     // Snapshot the PRE-update media facts before the caches below are
     // evicted: the finished-state re-evaluation compares old vs new
     // duration/episode count to tell a real media change from a metadata

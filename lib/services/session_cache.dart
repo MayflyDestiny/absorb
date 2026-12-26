@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'track_url.dart';
 import 'user_account_service.dart';
 
 /// Caches playback session metadata (track URLs, chapters, duration) per item
@@ -26,45 +27,32 @@ class SessionCache {
         : '${prefix}session_cache_$itemId';
   }
 
-  /// A URL kept for a later play must not keep the access token it was minted
-  /// with: the token rotates, the cached URL does not. The URL is rebuilt with
-  /// the current token at start time instead.
-  static String _withoutToken(String url) {
-    final queryStart = url.indexOf('?');
-    if (queryStart < 0) return url;
-    final uri = Uri.tryParse(url);
-    // Only server-relative ABS item-file URLs: an external/CDN or backend-
-    // specific URL may carry a signed query that is not our access token and
-    // must be stored verbatim.
-    if (uri == null || uri.hasAuthority) return url;
-    if (!uri.path.contains('/api/items/') ||
-        !uri.path.contains('/file/')) {
-      return url;
-    }
-    final params = Map<String, dynamic>.from(uri.queryParametersAll);
-    if (!params.containsKey('token')) return url;
-    params.remove('token');
-    if (params.isEmpty) {
-      final fragmentStart = url.indexOf('#', queryStart);
-      return url.substring(0, queryStart) +
-          (fragmentStart < 0 ? '' : url.substring(fragmentStart));
-    }
-    return uri.replace(queryParameters: params).toString();
-  }
+  /// A URL kept for a later play must not keep the host or the access token it
+  /// was minted with: the token rotates, the active server address can change
+  /// (local LAN vs remote proxy), while the cached descriptor does not. Both
+  /// are re-derived at start time from the canonical relative file path (see
+  /// track_url.dart). External/CDN URLs with their own signed query are left
+  /// untouched by that rule.
+  static String _withoutToken(String url) => canonicalAbsTrackUrl(url);
 
-  static List<dynamic> _withoutTokens(List<dynamic> tracks) {
+  static List<dynamic> _canonicalTracks(List<dynamic> tracks) {
     return [
       for (final track in tracks)
-        if (track is Map<String, dynamic>)
-          {
-            ...track,
-            if (track['contentUrl'] is String)
+        if (track is Map)
+          if (track['contentUrl'] is String)
+            {
+              ...Map<String, dynamic>.from(track),
               'contentUrl': _withoutToken(track['contentUrl'] as String),
-          }
+            }
+          else
+            track
         else
           track,
     ];
   }
+
+  static List<dynamic> _withoutTokens(List<dynamic> tracks) =>
+      _canonicalTracks(tracks);
 
   /// Identity of a track list in file order: inode + duration per track. A
   /// server playback session keeps the track order it was opened with, so a
@@ -327,7 +315,16 @@ class SessionCache {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_key(itemId, episodeId));
       if (raw == null) return null;
-      return jsonDecode(raw) as Map<String, dynamic>;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      // Legacy entries stored absolute host/token URLs (and older builds
+      // re-saved them on every tokenless start). Normalise on read so every
+      // consumer - URL builder, track signatures, matching - sees the same
+      // canonical relative track identity as a fresh session.
+      final tracks = data['audioTracks'];
+      if (tracks is List) {
+        data['audioTracks'] = _canonicalTracks(tracks);
+      }
+      return data;
     } catch (e) {
       debugPrint('[SessionCache] Failed to load: $e');
       return null;

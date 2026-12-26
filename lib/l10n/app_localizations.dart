@@ -1353,7 +1353,7 @@ abstract class AppLocalizations {
   /// No description provided for @serialCaughtUpActionTitle.
   ///
   /// In en, this message translates to:
-  /// **'Tap play when caught up'**
+  /// **'Play again once caught up'**
   String get serialCaughtUpActionTitle;
 
   /// No description provided for @serialCaughtUpReplayLast.
@@ -1437,7 +1437,7 @@ abstract class AppLocalizations {
   /// No description provided for @serialResumePositionTitle.
   ///
   /// In en, this message translates to:
-  /// **'Resume after updates'**
+  /// **'Where to resume after an update'**
   String get serialResumePositionTitle;
 
   /// No description provided for @serialResumeFirstNewChapter.
@@ -24554,7 +24554,7 @@ abstract class AppLocalizations {
   /// No description provided for @bookFinishActionClear.
   ///
   /// In en, this message translates to:
-  /// **'Dismiss'**
+  /// **'Remove'**
   String get bookFinishActionClear;
 
   /// No description provided for @bookFinishActionHold.
@@ -31228,6 +31228,534 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Turn on downloads yourself from each podcast\'s episode list'**
   String get settingsAutoDownloadShowsOffSubtitle;
+
+  /// No description provided for @repairGroupLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Repair'**
+  String get repairGroupLabel;
+
+  /// No description provided for @repairTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Library & Absorbing repair'**
+  String get repairTitle;
+
+  /// No description provided for @repairSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Check missing cards, migrate progress, rescan and clean up duplicate tracks'**
+  String get repairSubtitle;
+
+  /// No description provided for @repairScreenIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Check and repair Listening cards deleted on the server, or let an admin rescan the library / clean up duplicate tracks.'**
+  String get repairScreenIntro;
+
+  /// No description provided for @repairAbsorbingSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Check stale listening cards'**
+  String get repairAbsorbingSection;
+
+  /// No description provided for @repairAbsorbingDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Checks that every book in Absorbing still exists on the server. A stale card can move its old progress to a matching new item and then be removed.'**
+  String get repairAbsorbingDesc;
+
+  /// No description provided for @repairCheckNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan currently listening'**
+  String get repairCheckNow;
+
+  /// No description provided for @repairScanning.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning...'**
+  String get repairScanning;
+
+  /// No description provided for @repairNoMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'No stale entries found'**
+  String get repairNoMissing;
+
+  /// No description provided for @repairScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Check failed. Make sure the server is reachable.'**
+  String get repairScanFailed;
+
+  /// No description provided for @repairMissingBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'No longer on the server'**
+  String get repairMissingBadge;
+
+  /// No description provided for @repairUnknownBook.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown book'**
+  String get repairUnknownBook;
+
+  /// No description provided for @repairOldTracks.
+  ///
+  /// In en, this message translates to:
+  /// **'Old entry: {count} audio track(s)'**
+  String repairOldTracks(Object count);
+
+  /// No description provided for @repairProgressAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress {current} / {total}'**
+  String repairProgressAt(Object current, Object total);
+
+  /// No description provided for @repairNewCandidate.
+  ///
+  /// In en, this message translates to:
+  /// **'Matching new item found'**
+  String get repairNewCandidate;
+
+  /// No description provided for @repairNoCandidateHint.
+  ///
+  /// In en, this message translates to:
+  /// **'No valid item with the same title + subtitle and author, or the same folder path, was found'**
+  String get repairNoCandidateHint;
+
+  /// No description provided for @repairMigrateButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Migrate old progress to the new item and remove the old card'**
+  String get repairMigrateButton;
+
+  /// No description provided for @repairRemoveCardOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove old card only'**
+  String get repairRemoveCardOnly;
+
+  /// No description provided for @repairMigrationNote.
+  ///
+  /// In en, this message translates to:
+  /// **'The old position is mapped to the new item by audio file inode and saved to the server. Bookmarks (mapped the same way), ebook reading progress and highlights/notes, and completed downloads are carried over too; files are not deleted.'**
+  String get repairMigrationNote;
+
+  /// No description provided for @repairMigratedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress migrated and card replaced with \"{title}\"'**
+  String repairMigratedToast(Object title);
+
+  /// No description provided for @repairRemovedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Stale card removed'**
+  String get repairRemovedToast;
+
+  /// No description provided for @repairMigrating.
+  ///
+  /// In en, this message translates to:
+  /// **'Migrating...'**
+  String get repairMigrating;
+
+  /// No description provided for @repairMigratedMapped.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress mapped from {oldTime} to {newTime}'**
+  String repairMigratedMapped(Object newTime, Object oldTime);
+
+  /// No description provided for @repairLaterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You can handle this later in Settings > Advanced > Library & Absorbing repair'**
+  String get repairLaterHint;
+
+  /// No description provided for @repairAdminSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Force rescan (ABS admin)'**
+  String get repairAdminSection;
+
+  /// No description provided for @repairAdminOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Requires an ABS admin account; the forced rescan and duplicate-track cleanup tools below are disabled.'**
+  String get repairAdminOnlyHint;
+
+  /// No description provided for @repairScanLibraryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Force rescan current library'**
+  String get repairScanLibraryTitle;
+
+  /// No description provided for @repairScanLibrarySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'The server re-checks these books\' folders: when audio files are added, removed, renamed or their metadata changes, tracks, chapters, duration and book info are updated; otherwise nothing changes. It does not delete items, change listening progress or clear existing duplicate track rows (use the in-place rebuild below for duplicates).'**
+  String get repairScanLibrarySubtitle;
+
+  /// No description provided for @repairScanLibraryStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Forced library scan requested'**
+  String get repairScanLibraryStarted;
+
+  /// No description provided for @repairScanBookTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan selected book'**
+  String get repairScanBookTitle;
+
+  /// No description provided for @repairScanBookSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Run a forced single-item scan on the selected book'**
+  String get repairScanBookSubtitle;
+
+  /// No description provided for @repairScanBookStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Rescan requested for \"{title}\"'**
+  String repairScanBookStarted(Object title);
+
+  /// No description provided for @repairScanBookFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Item scan request failed'**
+  String get repairScanBookFailed;
+
+  /// No description provided for @repairScanBookConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan \"{title}\"?'**
+  String repairScanBookConfirmTitle(Object title);
+
+  /// No description provided for @repairScanBookConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This requests a rescan of this book through the ABS force-scan endpoint. It does not delete the item or change listening progress; the check results refresh when the scan finishes.'**
+  String get repairScanBookConfirmBody;
+
+  /// No description provided for @repairNoLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a library first'**
+  String get repairNoLibrary;
+
+  /// No description provided for @repairRebuildSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up duplicate tracks (ABS admin · advanced)'**
+  String get repairRebuildSection;
+
+  /// No description provided for @repairRebuildDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Removes duplicate track rows and rescans the item to correct chapters and total duration. Keeps the item ID, listening progress, bookmarks, ebook progress and completed downloads. Only duplicate tracks carrying a file identifier (inode) can be cleaned up; if none qualify, a notice is shown and no data is changed.'**
+  String get repairRebuildDesc;
+
+  /// No description provided for @repairRebuildPick.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a book and clean up...'**
+  String get repairRebuildPick;
+
+  /// No description provided for @repairRebuildConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up duplicate tracks?'**
+  String get repairRebuildConfirmTitle;
+
+  /// No description provided for @repairRebuildDuplicateFound.
+  ///
+  /// In en, this message translates to:
+  /// **'{groups} duplicate track group(s) found ({extra} extra row(s))'**
+  String repairRebuildDuplicateFound(Object extra, Object groups);
+
+  /// No description provided for @repairRebuildNoDuplicates.
+  ///
+  /// In en, this message translates to:
+  /// **'No duplicate audio track rows detected'**
+  String get repairRebuildNoDuplicates;
+
+  /// No description provided for @repairContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get repairContinue;
+
+  /// No description provided for @repairRebuildLoadingItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading book details...'**
+  String get repairRebuildLoadingItem;
+
+  /// No description provided for @repairRebuildFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cleanup failed: {error}'**
+  String repairRebuildFailed(Object error);
+
+  /// No description provided for @repairRebuildSuccessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cleanup complete'**
+  String get repairRebuildSuccessTitle;
+
+  /// No description provided for @repairPickTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a book'**
+  String get repairPickTitle;
+
+  /// No description provided for @repairPickSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search title or author'**
+  String get repairPickSearch;
+
+  /// No description provided for @repairPickEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No books found'**
+  String get repairPickEmpty;
+
+  /// No description provided for @repairPickLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading...'**
+  String get repairPickLoading;
+
+  /// No description provided for @repairPickLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load library items'**
+  String get repairPickLoadFailed;
+
+  /// No description provided for @repairDuplicateCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{groups} duplicate track group(s) detected'**
+  String repairDuplicateCount(Object groups);
+
+  /// No description provided for @repairTrackCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} track(s)'**
+  String repairTrackCount(Object count);
+
+  /// No description provided for @repairOldItemIdLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Old ID'**
+  String get repairOldItemIdLabel;
+
+  /// No description provided for @repairNewItemIdLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'New ID'**
+  String get repairNewItemIdLabel;
+
+  /// No description provided for @repairClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get repairClose;
+
+  /// No description provided for @repairRemoveConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Removes this stale card from Absorbing. Other books are not changed.'**
+  String get repairRemoveConfirmBody;
+
+  /// No description provided for @repairMatchByPath.
+  ///
+  /// In en, this message translates to:
+  /// **'Same folder path'**
+  String get repairMatchByPath;
+
+  /// No description provided for @repairMatchByTitleAuthor.
+  ///
+  /// In en, this message translates to:
+  /// **'Same title + author'**
+  String get repairMatchByTitleAuthor;
+
+  /// No description provided for @repairMultiCandidateHint.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} matching items found. Pick the target to migrate to.'**
+  String repairMultiCandidateHint(Object count);
+
+  /// No description provided for @repairPickAbsorbingSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Currently listening'**
+  String get repairPickAbsorbingSection;
+
+  /// No description provided for @repairPickOtherSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Other books'**
+  String get repairPickOtherSection;
+
+  /// No description provided for @repairPickAllSection.
+  ///
+  /// In en, this message translates to:
+  /// **'All books'**
+  String get repairPickAllSection;
+
+  /// No description provided for @repairExtraBookmarks.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} bookmark(s)'**
+  String repairExtraBookmarks(Object count);
+
+  /// No description provided for @repairExtraEbookProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Ebook reading progress'**
+  String get repairExtraEbookProgress;
+
+  /// No description provided for @repairExtraEbookAnnotations.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} ebook highlight(s)/note(s)'**
+  String repairExtraEbookAnnotations(Object count);
+
+  /// No description provided for @repairNotScannedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Not scanned yet. Tap the button above to check whether what you are listening to still exists on the server.'**
+  String get repairNotScannedHint;
+
+  /// No description provided for @repairScanAbsorbingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan listening'**
+  String get repairScanAbsorbingTitle;
+
+  /// No description provided for @repairScanAbsorbingStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Requested rescan for {count} listening book(s)'**
+  String repairScanAbsorbingStarted(Object count);
+
+  /// No description provided for @repairScanAbsorbingPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Requested rescan for {ok} book(s); {failed} failed'**
+  String repairScanAbsorbingPartial(Object failed, Object ok);
+
+  /// No description provided for @repairScanAbsorbingFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan request failed (admin permission required or server unreachable)'**
+  String get repairScanAbsorbingFailed;
+
+  /// No description provided for @repairScanAbsorbingEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No books in Listening to rescan'**
+  String get repairScanAbsorbingEmpty;
+
+  /// No description provided for @repairExtraDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Local download'**
+  String get repairExtraDownload;
+
+  /// No description provided for @repairDownloadInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'This book has a download in progress. Wait for it to finish or cancel it first.'**
+  String get repairDownloadInProgress;
+
+  /// No description provided for @repairCandidateConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Migrate to \"{title}\"?'**
+  String repairCandidateConfirmTitle(Object title);
+
+  /// No description provided for @repairCandidateConfirmHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Please confirm the target item is the same book. Progress, bookmarks and reading position will be written to this item, and the old card will be removed from Absorbing.'**
+  String get repairCandidateConfirmHint;
+
+  /// No description provided for @repairCandidateConfirmButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Migrate'**
+  String get repairCandidateConfirmButton;
+
+  /// No description provided for @repairRebuildConfirmTitleInPlace.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up duplicate tracks (no deletion)?'**
+  String get repairRebuildConfirmTitleInPlace;
+
+  /// No description provided for @repairRebuildConfirmBodyInPlace.
+  ///
+  /// In en, this message translates to:
+  /// **'This will:\n1. Remove the duplicate track rows through the official tracks API.\n2. Rescan the item so the server recalculates chapters and total duration.\n3. Remap listening progress and bookmarks onto the new timeline.\nThe item ID, bookmarks, ebook progress and completed downloads stay intact; audio files are not deleted.'**
+  String get repairRebuildConfirmBodyInPlace;
+
+  /// No description provided for @repairRebuildInPlaceConfirmAgainTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm cleanup?'**
+  String get repairRebuildInPlaceConfirmAgainTitle;
+
+  /// No description provided for @repairRebuildInPlaceConfirmAgainBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Removes the duplicate track rows, rescans the item to correct chapters and total duration, and remaps listening progress and bookmarks onto the new timeline. No item or audio file is deleted.'**
+  String get repairRebuildInPlaceConfirmAgainBody;
+
+  /// No description provided for @repairRebuildInPlaceButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Clean up'**
+  String get repairRebuildInPlaceButton;
+
+  /// No description provided for @repairRebuildStepInPlace.
+  ///
+  /// In en, this message translates to:
+  /// **'Removing duplicate track rows...'**
+  String get repairRebuildStepInPlace;
+
+  /// No description provided for @repairRebuildStepInPlaceScan.
+  ///
+  /// In en, this message translates to:
+  /// **'Rescanning to correct chapters and duration...'**
+  String get repairRebuildStepInPlaceScan;
+
+  /// No description provided for @repairItemIdLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Item ID'**
+  String get repairItemIdLabel;
+
+  /// No description provided for @repairRebuildInPlaceSuccessBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Duplicate tracks cleaned up ({tracks} track(s) remain). The item ID, listening progress and bookmarks stay unchanged; audio files were not deleted.'**
+  String repairRebuildInPlaceSuccessBody(Object tracks);
+
+  /// No description provided for @repairRebuildUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot clean up duplicate tracks'**
+  String get repairRebuildUnavailableTitle;
+
+  /// No description provided for @repairRebuildUnavailableBody.
+  ///
+  /// In en, this message translates to:
+  /// **'No duplicate track rows with usable file identifiers were found, so nothing was changed.\n\nThis tool does not delete the item or change its ID; if a rebuild is really needed, handle the files on the server first and scan again.'**
+  String get repairRebuildUnavailableBody;
 }
 
 class _AppLocalizationsDelegate

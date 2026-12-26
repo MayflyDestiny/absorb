@@ -2091,6 +2091,19 @@ class DownloadService extends ChangeNotifier {
   bool isPaused(String itemId) =>
       _downloads[itemId]?.status == DownloadStatus.paused;
 
+  /// Whether [itemId] has a download actively running, paused, being prepared,
+  /// or waiting in the queue. Repair tools that would rewrite or remove the
+  /// server item refuse to touch it until the local download finishes or is
+  /// cancelled, so a half-written offline copy never outlives the change.
+  bool isDownloadInProgress(String itemId) {
+    if (_pending.containsKey(itemId)) return true;
+    if (_queue.any((q) => q.itemId == itemId)) return true;
+    final info = _downloads[itemId];
+    if (info == null) return false;
+    return info.status == DownloadStatus.downloading ||
+        info.status == DownloadStatus.paused;
+  }
+
   double downloadProgress(String itemId) => _downloads[itemId]?.progress ?? 0;
 
   /// Get all downloaded items (for home screen display).
@@ -2973,6 +2986,120 @@ class DownloadService extends ChangeNotifier {
     }));
     await prefs.setStringList('removed_ebooks', _ebookRemovedIds.toList());
     await prefs.setString('download_origins', jsonEncode(_origins));
+  }
+
+  /// Carry a completed download over when its book item is rebuilt under a
+  /// new id (delete item -> rescan). The audio/ebook files stay where they
+  /// are, so only the record moves: keys, the embedded session's item id
+  /// (offline playback / progress sync read it), cover path and origin.
+  /// Returns true when a download record was found and migrated.
+  Future<bool> migrateItemId(String oldItemId, String newItemId) async {
+    if (oldItemId == newItemId) return false;
+    final old = _downloads[oldItemId];
+    final hadKept = _keptEbooks.containsKey(oldItemId);
+    if (old == null && !hadKept) return false;
+
+    final coverFrom = old?.localCoverPath ??
+        _keptEbooks[oldItemId]?.localCoverPath;
+    final newCover = await _migrateCoverPath(coverFrom, oldItemId, newItemId);
+
+    DownloadInfo move(DownloadInfo info) => DownloadInfo(
+          itemId: newItemId,
+          status: info.status,
+          progress: info.progress,
+          localPaths: info.localPaths,
+          sessionData: _replaceItemIdInSession(info.sessionData, oldItemId, newItemId),
+          title: info.title,
+          author: info.author,
+          coverUrl: info.coverUrl?.replaceAll(oldItemId, newItemId),
+          localCoverPath: newCover ?? info.localCoverPath,
+          localDirPath: info.localDirPath,
+          libraryId: info.libraryId,
+        );
+
+    final movedDownload = old != null && !_downloads.containsKey(newItemId);
+    if (old != null && _downloads.containsKey(newItemId)) {
+      // The new item already has its own download: keep that one and drop
+      // the stale old record (the files on disk are left alone).
+      _downloads.remove(oldItemId);
+    } else if (old != null) {
+      _downloads.remove(oldItemId);
+      _downloads[newItemId] = move(old);
+    }
+
+    if (hadKept) {
+      final kept = _keptEbooks.remove(oldItemId)!;
+      if (!_keptEbooks.containsKey(newItemId)) {
+        _keptEbooks[newItemId] = move(kept);
+      }
+    }
+
+    final origin = _origins.remove(oldItemId);
+    if (origin != null) _origins.putIfAbsent(newItemId, () => origin);
+    if (_autoDownloadBlocked.remove(oldItemId)) {
+      await _saveAutoDownloadBlocks();
+    }
+
+    await _save();
+    notifyListeners();
+    debugPrint('[Download] Migrated download $oldItemId -> $newItemId '
+        '(moved=$movedDownload)');
+    return movedDownload;
+  }
+
+  /// Replace every exact [oldId] string value inside a session JSON payload
+  /// (libraryItemId, libraryItem.id, URLs carrying the id, ...).
+  String? _replaceItemIdInSession(
+    String? sessionData,
+    String oldId,
+    String newId,
+  ) {
+    if (sessionData == null || sessionData.isEmpty) return sessionData;
+    try {
+      final decoded = jsonDecode(sessionData);
+      return jsonEncode(_replaceStrings(decoded, oldId, newId));
+    } catch (_) {
+      return sessionData.replaceAll(oldId, newId);
+    }
+  }
+
+  static dynamic _replaceStrings(dynamic value, String oldId, String newId) {
+    if (value is String) return value.replaceAll(oldId, newId);
+    if (value is List) {
+      return [for (final e in value) _replaceStrings(e, oldId, newId)];
+    }
+    if (value is Map) {
+      final out = <String, dynamic>{};
+      value.forEach((k, v) {
+        final key = k is String ? k.replaceAll(oldId, newId) : k;
+        out['$key'] = _replaceStrings(v, oldId, newId);
+      });
+      return out;
+    }
+    return value;
+  }
+
+  /// Copy the cached cover from the old item's folder to the new id's folder.
+  /// Falls back to the old path when the copy cannot be done.
+  Future<String?> _migrateCoverPath(
+    String? oldPath,
+    String oldId,
+    String newId,
+  ) async {
+    if (oldPath == null || oldPath.isEmpty) return oldPath;
+    if (isContentUri(oldPath) || !oldPath.contains(oldId)) return oldPath;
+    final newPath = oldPath.replaceAll(oldId, newId);
+    try {
+      final src = File(oldPath);
+      if (!src.existsSync()) return oldPath;
+      final dst = File(newPath);
+      if (!dst.parent.existsSync()) dst.parent.createSync(recursive: true);
+      await src.copy(newPath);
+      return newPath;
+    } catch (e) {
+      debugPrint('[Download] Cover migration failed (non-fatal): $e');
+      return oldPath;
+    }
   }
 
   List<String>? getLocalPaths(String itemId) {

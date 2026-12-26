@@ -98,12 +98,30 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     private static File sCacheDir;
     // Latest prefetch wins; an older one stops at its next chunk.
     private static volatile int sPrefetchGeneration;
+    // One cache instance lives for the whole process: data sources and
+    // prefetch threads capture it, so it is never released while they may
+    // still use it. Capacity changes go through the mutable evictor instead
+    // of recreating the cache.
+    private static AbsorbLruCacheEvictor sEvictor;
+    private static volatile boolean sCacheEnabled = false;
 
 
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     static synchronized void configureCache(Context context, long maxBytes) {
         if (maxBytes <= 0) {
-            releaseCache();
+            // Disabling must not release the cache: a player may be reading
+            // from it right now. Shrinking the budget to zero stops it from
+            // retaining anything while existing sources keep working.
+            sCacheEnabled = false;
+            if (sCache != null && sEvictor != null) {
+                sEvictor.setMaxBytes(0, sCache);
+            }
+            return;
+        }
+        if (sCache != null) {
+            // Same instance for the whole process; only its budget changes.
+            sCacheEnabled = true;
+            sEvictor.setMaxBytes(maxBytes, sCache);
             return;
         }
         File baseDir = context.getExternalCacheDir();
@@ -111,23 +129,24 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             baseDir = context.getCacheDir();
         }
         File cacheDir = new File(baseDir, "streaming_cache");
-        // Already initialized at this location — skip
-        if (sCache != null && cacheDir.equals(sCacheDir)) return;
-        releaseCache();
         sCacheDir = cacheDir;
+        sEvictor = new AbsorbLruCacheEvictor(maxBytes);
         sCache = new SimpleCache(
             cacheDir,
-            new LeastRecentlyUsedCacheEvictor(maxBytes),
+            sEvictor,
             new StandaloneDatabaseProvider(context));
+        sCacheEnabled = true;
         Log.d(TAG, "Streaming cache enabled: " + (maxBytes / 1024 / 1024) + " MB at " + cacheDir);
     }
 
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     static synchronized void releaseCache() {
         sPrefetchGeneration++;
+        sCacheEnabled = false;
         if (sCache != null) {
             try { sCache.release(); } catch (Exception e) { /* ignore */ }
             sCache = null;
+            sEvictor = null;
             sCacheDir = null;
         }
     }
@@ -154,7 +173,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         String cacheKey,
         long bytes
     ) {
-        if (sCache == null || url == null || url.isEmpty() || bytes <= 0) {
+        final SimpleCache cache = sCache;
+        if (!sCacheEnabled || cache == null || url == null || url.isEmpty() || bytes <= 0) {
             return;
         }
         final int generation = ++sPrefetchGeneration;
@@ -180,11 +200,11 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                     http.setDefaultRequestProperties(requestHeaders);
                 }
                 CacheDataSource.Factory cacheFactory = new CacheDataSource.Factory()
-                    .setCache(sCache)
+                    .setCache(cache)
                     .setUpstreamDataSourceFactory(new DefaultDataSource.Factory(appContext, http))
                     .setCacheWriteDataSinkFactory(
                         new CacheDataSink.Factory()
-                            .setCache(sCache)
+                            .setCache(cache)
                             .setFragmentSize(256 * 1024))
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
                 if (cacheKey != null && !cacheKey.isEmpty()) {
@@ -953,13 +973,14 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             new ChunkedRangeDataSource(baseFactory.createDataSource());
 
         // Wrap with disk cache if enabled
-        if (sCache != null && !bypassCache) {
+        final SimpleCache cache = sCache;
+        if (cache != null && sCacheEnabled && !bypassCache) {
             CacheDataSource.Factory cacheFactory = new CacheDataSource.Factory()
-                .setCache(sCache)
+                .setCache(cache)
                 .setUpstreamDataSourceFactory(chunkedFactory)
                 .setCacheWriteDataSinkFactory(
                     new CacheDataSink.Factory()
-                        .setCache(sCache)
+                        .setCache(cache)
                         .setFragmentSize(CacheDataSink.DEFAULT_FRAGMENT_SIZE))
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
             if (customCacheKey != null && !customCacheKey.isEmpty()) {

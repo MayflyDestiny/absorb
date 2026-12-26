@@ -325,16 +325,34 @@ class _CardDualProgressBarState extends State<CardDualProgressBar> with WidgetsB
         }
 
         if (chapterSource.isNotEmpty) {
-          for (int ci = 0; ci < chapterSource.length; ci++) {
-            final m = chapterSource[ci] as Map<String, dynamic>;
-            final s = (m['start'] as num?)?.toDouble() ?? 0;
-            final e = (m['end'] as num?)?.toDouble() ?? 0;
-            if (posS >= s && posS < e) {
-              chapterStart = s;
-              chapterEnd = e;
-              resolvedChapterName = m['title'] as String?;
-              resolvedChapterIdx = ci;
-              break;
+          // Active playback resolves against the player's file-timeline bounds:
+          // metadata chapter starts drift from the file timeline, and raw
+          // containment there reports a chapter-start seek as the previous
+          // chapter's tail (a brief full chapter bar). Mirrors the lock screen.
+          final playerBounds = widget.isActive && !_isCastMode
+              ? player.chapterBoundsAt(posS)
+              : null;
+          if (playerBounds != null &&
+              playerBounds.index >= 0 &&
+              playerBounds.index < chapterSource.length) {
+            final m =
+                chapterSource[playerBounds.index] as Map<String, dynamic>;
+            chapterStart = playerBounds.start;
+            chapterEnd = playerBounds.end;
+            resolvedChapterName = m['title'] as String?;
+            resolvedChapterIdx = playerBounds.index;
+          } else {
+            for (int ci = 0; ci < chapterSource.length; ci++) {
+              final m = chapterSource[ci] as Map<String, dynamic>;
+              final s = (m['start'] as num?)?.toDouble() ?? 0;
+              final e = (m['end'] as num?)?.toDouble() ?? 0;
+              if (posS >= s && posS < e) {
+                chapterStart = s;
+                chapterEnd = e;
+                resolvedChapterName = m['title'] as String?;
+                resolvedChapterIdx = ci;
+                break;
+              }
             }
           }
           // Slightly past the last chapter end still counts as the last

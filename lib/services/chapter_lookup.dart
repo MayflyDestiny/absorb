@@ -281,6 +281,39 @@ class ChapterLookup {
     return (starts: starts, ends: ends);
   }
 
+  /// Tolerance for containment against file-timeline bounds. Position samples
+  /// and seek targets are rounded to whole milliseconds (and a clamp can land
+  /// exactly on a file's first frame), so a sample can sit a fraction of a
+  /// millisecond BELOW a chapter's unrounded start. Without the tolerance the
+  /// half-open containment would flip that sample to the PREVIOUS chapter
+  /// (~100% progress bar) for one tick. Applied to the upper bound as well so
+  /// the previous chapter releases the boundary at the same point.
+  static const double boundaryEps = 0.05;
+
+  /// Resolve [posSec] against precomputed file-timeline chapter [starts]/[ends].
+  /// Returns null when no window covers the position (beyond the last chapter's
+  /// trailing grace). See [boundaryEps] for the boundary tolerance.
+  static ({int index, double start, double end})? boundsAt({
+    required List<double> starts,
+    required List<double> ends,
+    required double posSec,
+    double grace = graceSeconds,
+    double eps = boundaryEps,
+  }) {
+    if (starts.isEmpty) return null;
+    for (var i = 0; i < starts.length; i++) {
+      if (posSec >= starts[i] - eps && posSec < ends[i] - eps) {
+        return (index: i, start: starts[i], end: ends[i]);
+      }
+    }
+    final last = starts.length - 1;
+    final lastEnd = ends[last];
+    if (posSec >= lastEnd - eps && posSec <= lastEnd + grace) {
+      return (index: last, start: starts[last], end: lastEnd);
+    }
+    return null;
+  }
+
   /// [indexAtFilePosition] over bounds already produced by [buildFileBounds] -
   /// no track-list scan, so it is cheap enough for the per-tick path.
   static int indexAtPrecomputed({

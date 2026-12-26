@@ -140,6 +140,51 @@ class EbookProgressStore {
     await _write(itemId, item);
   }
 
+  /// The place [itemId] was read to last on this device (the most recently
+  /// written version), or null when nothing was recorded here. Used when a
+  /// book item is rebuilt under a new id to carry its page position over.
+  Future<({String? location, double? progress})?> latestPosition(
+    String itemId,
+  ) async {
+    await ensureLoaded();
+    final item = _items[itemId];
+    if (item == null) return null;
+    final last = item.last;
+    final saved = last != null ? item.versions[last] : null;
+    if (saved == null) {
+      if (item.versions.isEmpty) return null;
+      final any = item.versions.values.first;
+      return (location: any.location, progress: any.progress);
+    }
+    return (location: saved.location, progress: saved.progress);
+  }
+
+  /// Copy every version position of [oldItemId] to [newItemId] (a rebuilt
+  /// item whose ebook file is the same). Versions the new id already has win,
+  /// so a page read on the new item is never rolled back by the migration.
+  Future<bool> migrateItem(String oldItemId, String newItemId) async {
+    if (oldItemId == newItemId) return false;
+    await ensureLoaded();
+    final old = _items[oldItemId];
+    if (old == null) return false;
+    final target = _items[newItemId];
+    if (target == null) {
+      final copy = _Versions();
+      copy.last = old.last;
+      copy.versions.addAll(old.versions);
+      _items[newItemId] = copy;
+    } else {
+      for (final e in old.versions.entries) {
+        target.versions.putIfAbsent(e.key, () => e.value);
+      }
+      target.last ??= old.last;
+    }
+    await _write(newItemId, _items[newItemId]!);
+    _items.remove(oldItemId);
+    await ScopedPrefs.remove('$_prefix$oldItemId');
+    return true;
+  }
+
   /// Drop every saved version position for [itemId] (mark-unread / reset).
   Future<void> clear(String itemId) async {
     await ensureLoaded();

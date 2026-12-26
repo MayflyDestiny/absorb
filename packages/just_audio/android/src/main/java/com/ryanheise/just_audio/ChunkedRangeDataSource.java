@@ -23,7 +23,10 @@ import java.util.Map;
  */
 final class ChunkedRangeDataSource implements DataSource {
     private static final long PROBE_CHUNK_BYTES = 64 * 1024;
-    private static final long STREAM_CHUNK_BYTES = 256 * 1024;
+    // 128 KB: a seek/close abandons at most one chunk. On a slow tunnel the
+    // server keeps pushing an abandoned chunk before serving the new range,
+    // so oversized chunks made rapid seeks wait seconds for buffering.
+    private static final long STREAM_CHUNK_BYTES = 128 * 1024;
 
     private final DataSource delegate;
 
@@ -47,6 +50,9 @@ final class ChunkedRangeDataSource implements DataSource {
 
     @Override
     public long open(DataSpec dataSpec) throws IOException {
+        // A previous handle must never be forgotten without closing: the
+        // delegate only accepts one open at a time.
+        closeDelegateQuietly();
         resetState();
         originalSpec = dataSpec;
         logicalStart = dataSpec.position;
@@ -57,8 +63,7 @@ final class ChunkedRangeDataSource implements DataSource {
 
         if (!shouldChunk(dataSpec.uri)) {
             passthrough = true;
-            delegateOpen = true;
-            return delegate.open(dataSpec);
+            return openDelegate(dataSpec);
         }
 
         try {
@@ -126,12 +131,42 @@ final class ChunkedRangeDataSource implements DataSource {
 
     @Override
     public void close() throws IOException {
-        try {
-            if (delegateOpen) {
-                delegate.close();
-            }
-        } finally {
+        if (!delegateOpen) return;
+        delegateOpen = false;
+        delegate.close();
+    }
+
+    /**
+     * The single place that calls {@code delegate.open}. DataSource.open is
+     * not re-entrant: a failed open still leaves the delegate "assigned"
+     * (DefaultDataSource keeps its inner source until close()), and opening it
+     * again without closing throws a bare IllegalStateException. So the open
+     * is owned here: any previous handle is closed first, and a failed open is
+     * closed before the exception leaves this class.
+     */
+    private long openDelegate(DataSpec spec) throws IOException {
+        if (delegateOpen) {
             delegateOpen = false;
+            try {
+                delegate.close();
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }
+        delegateOpen = true;
+        try {
+            return delegate.open(spec);
+        } catch (IOException | RuntimeException e) {
+            closeDelegateQuietly();
+            throw e;
+        }
+    }
+
+    private void closeDelegateQuietly() {
+        if (!delegateOpen) return;
+        delegateOpen = false;
+        try {
+            delegate.close();
+        } catch (Exception ignored) {
         }
     }
 
@@ -146,15 +181,7 @@ final class ChunkedRangeDataSource implements DataSource {
             .setPosition(position)
             .setLength(chunk)
             .build();
-        if (delegateOpen) {
-            try {
-                delegate.close();
-            } catch (IOException ignored) {
-            }
-            delegateOpen = false;
-        }
-        delegate.open(chunkSpec);
-        delegateOpen = true;
+        openDelegate(chunkSpec);
         RangeInfo range = parseContentRange(delegate.getResponseHeaders());
         if (range == null) return false;
         if (range.total != C.LENGTH_UNSET) {
@@ -175,18 +202,11 @@ final class ChunkedRangeDataSource implements DataSource {
     }
 
     private long fallbackToDirect() throws IOException {
-        if (delegateOpen) {
-            try {
-                delegate.close();
-            } catch (IOException ignored) {
-            }
-            delegateOpen = false;
-        }
+        closeDelegateQuietly();
         passthrough = true;
         totalLength = C.LENGTH_UNSET;
         deliverLimit = C.LENGTH_UNSET;
-        delegateOpen = true;
-        return delegate.open(originalSpec);
+        return openDelegate(originalSpec);
     }
 
     private void resetState() {

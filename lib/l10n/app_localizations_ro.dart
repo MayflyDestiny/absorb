@@ -703,7 +703,7 @@ class AppLocalizationsRo extends AppLocalizations {
       'Ongoing books can\'t be marked finished. Unfollow first.';
 
   @override
-  String get serialCaughtUpActionTitle => 'Tap play when caught up';
+  String get serialCaughtUpActionTitle => 'Play again once caught up';
 
   @override
   String get serialCaughtUpReplayLast => 'Replay last chapter';
@@ -752,7 +752,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get serialFollowModeManual => 'Manual follow';
 
   @override
-  String get serialResumePositionTitle => 'Resume after updates';
+  String get serialResumePositionTitle => 'Where to resume after an update';
 
   @override
   String get serialResumeFirstNewChapter => 'First new chapter';
@@ -14354,7 +14354,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get bookFinishActionLabel => 'On finish';
 
   @override
-  String get bookFinishActionClear => 'Dismiss';
+  String get bookFinishActionClear => 'Remove';
 
   @override
   String get bookFinishActionHold => 'Keep';
@@ -18539,4 +18539,328 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get settingsAutoDownloadShowsOffSubtitle =>
       'Turn on downloads yourself from each podcast\'s episode list';
+
+  @override
+  String get repairGroupLabel => 'Repair';
+
+  @override
+  String get repairTitle => 'Library & Absorbing repair';
+
+  @override
+  String get repairSubtitle =>
+      'Check missing cards, migrate progress, rescan and clean up duplicate tracks';
+
+  @override
+  String get repairScreenIntro =>
+      'Check and repair Listening cards deleted on the server, or let an admin rescan the library / clean up duplicate tracks.';
+
+  @override
+  String get repairAbsorbingSection => 'Check stale listening cards';
+
+  @override
+  String get repairAbsorbingDesc =>
+      'Checks that every book in Absorbing still exists on the server. A stale card can move its old progress to a matching new item and then be removed.';
+
+  @override
+  String get repairCheckNow => 'Scan currently listening';
+
+  @override
+  String get repairScanning => 'Scanning...';
+
+  @override
+  String get repairNoMissing => 'No stale entries found';
+
+  @override
+  String get repairScanFailed =>
+      'Check failed. Make sure the server is reachable.';
+
+  @override
+  String get repairMissingBadge => 'No longer on the server';
+
+  @override
+  String get repairUnknownBook => 'Unknown book';
+
+  @override
+  String repairOldTracks(Object count) {
+    return 'Old entry: $count audio track(s)';
+  }
+
+  @override
+  String repairProgressAt(Object current, Object total) {
+    return 'Progress $current / $total';
+  }
+
+  @override
+  String get repairNewCandidate => 'Matching new item found';
+
+  @override
+  String get repairNoCandidateHint =>
+      'No valid item with the same title + subtitle and author, or the same folder path, was found';
+
+  @override
+  String get repairMigrateButton =>
+      'Migrate old progress to the new item and remove the old card';
+
+  @override
+  String get repairRemoveCardOnly => 'Remove old card only';
+
+  @override
+  String get repairMigrationNote =>
+      'The old position is mapped to the new item by audio file inode and saved to the server. Bookmarks (mapped the same way), ebook reading progress and highlights/notes, and completed downloads are carried over too; files are not deleted.';
+
+  @override
+  String repairMigratedToast(Object title) {
+    return 'Progress migrated and card replaced with \"$title\"';
+  }
+
+  @override
+  String get repairRemovedToast => 'Stale card removed';
+
+  @override
+  String get repairMigrating => 'Migrating...';
+
+  @override
+  String repairMigratedMapped(Object newTime, Object oldTime) {
+    return 'Progress mapped from $oldTime to $newTime';
+  }
+
+  @override
+  String get repairLaterHint =>
+      'You can handle this later in Settings > Advanced > Library & Absorbing repair';
+
+  @override
+  String get repairAdminSection => 'Force rescan (ABS admin)';
+
+  @override
+  String get repairAdminOnlyHint =>
+      'Requires an ABS admin account; the forced rescan and duplicate-track cleanup tools below are disabled.';
+
+  @override
+  String get repairScanLibraryTitle => 'Force rescan current library';
+
+  @override
+  String get repairScanLibrarySubtitle =>
+      'The server re-checks these books\' folders: when audio files are added, removed, renamed or their metadata changes, tracks, chapters, duration and book info are updated; otherwise nothing changes. It does not delete items, change listening progress or clear existing duplicate track rows (use the in-place rebuild below for duplicates).';
+
+  @override
+  String get repairScanLibraryStarted => 'Forced library scan requested';
+
+  @override
+  String get repairScanBookTitle => 'Scan selected book';
+
+  @override
+  String get repairScanBookSubtitle =>
+      'Run a forced single-item scan on the selected book';
+
+  @override
+  String repairScanBookStarted(Object title) {
+    return 'Rescan requested for \"$title\"';
+  }
+
+  @override
+  String get repairScanBookFailed => 'Item scan request failed';
+
+  @override
+  String repairScanBookConfirmTitle(Object title) {
+    return 'Scan \"$title\"?';
+  }
+
+  @override
+  String get repairScanBookConfirmBody =>
+      'This requests a rescan of this book through the ABS force-scan endpoint. It does not delete the item or change listening progress; the check results refresh when the scan finishes.';
+
+  @override
+  String get repairNoLibrary => 'Select a library first';
+
+  @override
+  String get repairRebuildSection =>
+      'Clean up duplicate tracks (ABS admin · advanced)';
+
+  @override
+  String get repairRebuildDesc =>
+      'Removes duplicate track rows and rescans the item to correct chapters and total duration. Keeps the item ID, listening progress, bookmarks, ebook progress and completed downloads. Only duplicate tracks carrying a file identifier (inode) can be cleaned up; if none qualify, a notice is shown and no data is changed.';
+
+  @override
+  String get repairRebuildPick => 'Pick a book and clean up...';
+
+  @override
+  String get repairRebuildConfirmTitle => 'Clean up duplicate tracks?';
+
+  @override
+  String repairRebuildDuplicateFound(Object extra, Object groups) {
+    return '$groups duplicate track group(s) found ($extra extra row(s))';
+  }
+
+  @override
+  String get repairRebuildNoDuplicates =>
+      'No duplicate audio track rows detected';
+
+  @override
+  String get repairContinue => 'Continue';
+
+  @override
+  String get repairRebuildLoadingItem => 'Loading book details...';
+
+  @override
+  String repairRebuildFailed(Object error) {
+    return 'Cleanup failed: $error';
+  }
+
+  @override
+  String get repairRebuildSuccessTitle => 'Cleanup complete';
+
+  @override
+  String get repairPickTitle => 'Pick a book';
+
+  @override
+  String get repairPickSearch => 'Search title or author';
+
+  @override
+  String get repairPickEmpty => 'No books found';
+
+  @override
+  String get repairPickLoading => 'Loading...';
+
+  @override
+  String get repairPickLoadFailed => 'Could not load library items';
+
+  @override
+  String repairDuplicateCount(Object groups) {
+    return '$groups duplicate track group(s) detected';
+  }
+
+  @override
+  String repairTrackCount(Object count) {
+    return '$count track(s)';
+  }
+
+  @override
+  String get repairOldItemIdLabel => 'Old ID';
+
+  @override
+  String get repairNewItemIdLabel => 'New ID';
+
+  @override
+  String get repairClose => 'Close';
+
+  @override
+  String get repairRemoveConfirmBody =>
+      'Removes this stale card from Absorbing. Other books are not changed.';
+
+  @override
+  String get repairMatchByPath => 'Same folder path';
+
+  @override
+  String get repairMatchByTitleAuthor => 'Same title + author';
+
+  @override
+  String repairMultiCandidateHint(Object count) {
+    return '$count matching items found. Pick the target to migrate to.';
+  }
+
+  @override
+  String get repairPickAbsorbingSection => 'Currently listening';
+
+  @override
+  String get repairPickOtherSection => 'Other books';
+
+  @override
+  String get repairPickAllSection => 'All books';
+
+  @override
+  String repairExtraBookmarks(Object count) {
+    return '$count bookmark(s)';
+  }
+
+  @override
+  String get repairExtraEbookProgress => 'Ebook reading progress';
+
+  @override
+  String repairExtraEbookAnnotations(Object count) {
+    return '$count ebook highlight(s)/note(s)';
+  }
+
+  @override
+  String get repairNotScannedHint =>
+      'Not scanned yet. Tap the button above to check whether what you are listening to still exists on the server.';
+
+  @override
+  String get repairScanAbsorbingTitle => 'Scan listening';
+
+  @override
+  String repairScanAbsorbingStarted(Object count) {
+    return 'Requested rescan for $count listening book(s)';
+  }
+
+  @override
+  String repairScanAbsorbingPartial(Object failed, Object ok) {
+    return 'Requested rescan for $ok book(s); $failed failed';
+  }
+
+  @override
+  String get repairScanAbsorbingFailed =>
+      'Scan request failed (admin permission required or server unreachable)';
+
+  @override
+  String get repairScanAbsorbingEmpty => 'No books in Listening to rescan';
+
+  @override
+  String get repairExtraDownload => 'Local download';
+
+  @override
+  String get repairDownloadInProgress =>
+      'This book has a download in progress. Wait for it to finish or cancel it first.';
+
+  @override
+  String repairCandidateConfirmTitle(Object title) {
+    return 'Migrate to \"$title\"?';
+  }
+
+  @override
+  String get repairCandidateConfirmHint =>
+      'Please confirm the target item is the same book. Progress, bookmarks and reading position will be written to this item, and the old card will be removed from Absorbing.';
+
+  @override
+  String get repairCandidateConfirmButton => 'Migrate';
+
+  @override
+  String get repairRebuildConfirmTitleInPlace =>
+      'Clean up duplicate tracks (no deletion)?';
+
+  @override
+  String get repairRebuildConfirmBodyInPlace =>
+      'This will:\n1. Remove the duplicate track rows through the official tracks API.\n2. Rescan the item so the server recalculates chapters and total duration.\n3. Remap listening progress and bookmarks onto the new timeline.\nThe item ID, bookmarks, ebook progress and completed downloads stay intact; audio files are not deleted.';
+
+  @override
+  String get repairRebuildInPlaceConfirmAgainTitle => 'Confirm cleanup?';
+
+  @override
+  String get repairRebuildInPlaceConfirmAgainBody =>
+      'Removes the duplicate track rows, rescans the item to correct chapters and total duration, and remaps listening progress and bookmarks onto the new timeline. No item or audio file is deleted.';
+
+  @override
+  String get repairRebuildInPlaceButton => 'Clean up';
+
+  @override
+  String get repairRebuildStepInPlace => 'Removing duplicate track rows...';
+
+  @override
+  String get repairRebuildStepInPlaceScan =>
+      'Rescanning to correct chapters and duration...';
+
+  @override
+  String get repairItemIdLabel => 'Item ID';
+
+  @override
+  String repairRebuildInPlaceSuccessBody(Object tracks) {
+    return 'Duplicate tracks cleaned up ($tracks track(s) remain). The item ID, listening progress and bookmarks stay unchanged; audio files were not deleted.';
+  }
+
+  @override
+  String get repairRebuildUnavailableTitle =>
+      'Cannot clean up duplicate tracks';
+
+  @override
+  String get repairRebuildUnavailableBody =>
+      'No duplicate track rows with usable file identifiers were found, so nothing was changed.\n\nThis tool does not delete the item or change its ID; if a rebuild is really needed, handle the files on the server first and scan again.';
 }

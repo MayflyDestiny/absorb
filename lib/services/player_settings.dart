@@ -1304,11 +1304,11 @@ class PlayerSettings {
       _set('bookFinishReminderOnAutoAdvance', value);
 
   /// What happens when a book reaches its end:
-  /// 'clear' (dismiss the card), 'hold' (default, keep the card parked at the
+  /// 'clear' (default, remove the card), 'hold' (keep the card parked at the
   /// last chapter end), 'replay' (keep the card, pressing play restarts the
   /// book from the beginning).
   static Future<String> getBookFinishAction() =>
-      _get('bookFinishAction', 'hold');
+      _get('bookFinishAction', 'clear');
   static Future<void> setBookFinishAction(String action) =>
       _set('bookFinishAction', action);
 
@@ -1343,11 +1343,24 @@ class PlayerSettings {
 
   // ── Streaming cache ──
 
+  /// One disk cache exists per device (`streaming_cache`) and is shared by
+  /// every account, so its size is a DEVICE setting, not an account one.
+  /// Stored unscoped; `ScopedPrefs` is deliberately not used here.
+  ///
   /// 0 = disabled, > 0 = cache size in MB (LRU eviction)
-  static Future<int> getStreamingCacheSizeMb() => _get('streamingCacheSizeMb', 256);
+  static const _streamingCacheKey = 'streamingCacheSizeMb';
+  static const _streamingCacheDefaultMb = 256;
+
+  static Future<int> getStreamingCacheSizeMb() async {
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.get(_streamingCacheKey);
+    return stored is num ? stored.round() : _streamingCacheDefaultMb;
+  }
+
   static Future<void> setStreamingCacheSizeMb(int value) async {
     debugPrint('[Settings] Streaming cache set to: $value MB');
-    await _set('streamingCacheSizeMb', value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_streamingCacheKey, value);
     // Reconfigure the cache immediately
     try {
       await AudioPlayer.configureStreamingCache(value);

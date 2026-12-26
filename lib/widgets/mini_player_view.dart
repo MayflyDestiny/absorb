@@ -27,10 +27,14 @@ class _MiniInfo {
     coverItemId = hasBook ? player.currentItemId : waiting?.miniItemId;
     if (title.isEmpty && !hasBook) title = l.absorbingNothingPlayingYet;
     final total = player.totalDuration;
-    final pos = player.position.inMilliseconds / 1000.0;
+    // Resolve against the load/seek-aware position, like the notification and
+    // card: raw position lags a seek and a stale value paired with the TARGET
+    // chapter's metadata start could clamp to a full bar for a moment.
+    final pos = player.chapterResolvePosSec;
+    final bounds = player.chapterBoundsAt(pos);
     final chapter = player.currentChapter;
-    final start = (chapter?['start'] as num?)?.toDouble() ?? 0.0;
-    final end = (chapter?['end'] as num?)?.toDouble() ?? total;
+    final start = bounds?.start ?? (chapter?['start'] as num?)?.toDouble() ?? 0.0;
+    final end = bounds?.end ?? (chapter?['end'] as num?)?.toDouble() ?? total;
     final span = end - start;
     final speed = player.speed <= 0 ? 1.0 : player.speed;
     final left = span > 0 ? ((end - pos) / speed).clamp(0.0, double.infinity).toDouble() : 0.0;

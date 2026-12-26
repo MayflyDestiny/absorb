@@ -31,9 +31,21 @@ class HttpRangeBookSource implements BookSource {
   int _requests = 0;
   bool _closed = false;
 
+  /// Total budget for the one-byte Range probe. A healthy server answers in
+  /// ~150-250ms; a brief stall of the reverse proxy can miss the short first
+  /// attempt, so the remaining budget becomes the retry timeout. The probe
+  /// adapts to the elapsed time: worst case stays within ~8s before falling
+  /// back to a whole-file download (never longer than the original single 8s
+  /// probe), while a slow server taking several seconds still gets its retry.
+  static const _probeBudget = Duration(seconds: 8);
+  static const _probeFirstAttempt = Duration(seconds: 2);
+  static const _probeRetryDelay = Duration(milliseconds: 150);
+
   /// Probes [url] with a one-byte Range request. Returns a source when the
   /// server answers 206 with a `Content-Range` (Range supported), otherwise
-  /// null (client closed).
+  /// null (client closed). Only transport failures/timeouts are retried; a
+  /// definite HTTP rejection (proxy strips Range, bad endpoint, auth reject)
+  /// falls back immediately.
   static Future<HttpRangeBookSource?> open(
     String url, {
     Map<String, String>? headers,
@@ -41,45 +53,67 @@ class HttpRangeBookSource implements BookSource {
   }) async {
     final c = client ?? http.Client();
     final sw = Stopwatch()..start();
-    try {
-      final res = await c.get(
-        Uri.parse(url),
-        headers: {
-          ...?headers,
-          // Never let a proxy gzip the (already-compressed) archive: an
-          // auto-decompressed body would corrupt the zip byte offsets.
-          'Accept-Encoding': 'identity',
-          'Range': 'bytes=0-0',
-        },
-      ).timeout(const Duration(seconds: 8));
-      final cr = res.headers['content-range'];
-      if (httpRangeDebugLog) {
-        debugPrint('[HttpRange] probe status=${res.statusCode} '
-            'content-range=$cr in ${sw.elapsedMilliseconds}ms');
+    for (var attempt = 1; attempt <= 2; attempt++) {
+      final remaining = _probeBudget - sw.elapsed;
+      if (remaining <= Duration.zero) break;
+      final limit = attempt == 1 && remaining > _probeFirstAttempt
+          ? _probeFirstAttempt
+          : remaining;
+      final limitMs = limit.inMilliseconds;
+      try {
+        final res = await c.get(
+          Uri.parse(url),
+          headers: {
+            ...?headers,
+            // Never let a proxy gzip the (already-compressed) archive: an
+            // auto-decompressed body would corrupt the zip byte offsets.
+            'Accept-Encoding': 'identity',
+            'Range': 'bytes=0-0',
+          },
+        ).timeout(limit);
+        final cr = res.headers['content-range'];
+        if (httpRangeDebugLog) {
+          debugPrint('[HttpRange] probe status=${res.statusCode} '
+              'content-range=$cr in ${sw.elapsedMilliseconds}ms '
+              '(attempt $attempt/2, limit=${limitMs}ms)');
+        }
+        if (res.statusCode != 206 || cr == null) {
+          // Loud on purpose: the fallback below downloads the whole file, and
+          // this line is how an environment (a proxy that strips Range, a
+          // wrong endpoint, an auth reject) gets diagnosed from the logs.
+          debugPrint('[HttpRange] probe not streamable: status=${res.statusCode} '
+              'content-range=$cr in ${sw.elapsedMilliseconds}ms');
+          c.close();
+          return null;
+        }
+        final total = int.tryParse(cr.split('/').last.trim());
+        if (total == null || total <= 0) {
+          c.close();
+          return null;
+        }
+        if (httpRangeDebugLog) {
+          debugPrint('[HttpRange] streaming ready bytes=$total '
+              'url=${_redactQuery(url)} in ${sw.elapsedMilliseconds}ms');
+        }
+        return HttpRangeBookSource._(c, url, headers ?? const {}, total);
+      } catch (e) {
+        debugPrint('[HttpRange] probe failed: attempt=$attempt/2 '
+            'limit=${limitMs}ms elapsed=${sw.elapsedMilliseconds}ms $e');
+        if (attempt == 2) {
+          c.close();
+          return null;
+        }
+        // Only retry while the shared budget still has room for a useful
+        // attempt; HTTP rejections above never reach this line.
+        if (sw.elapsed + _probeRetryDelay >= _probeBudget) {
+          c.close();
+          return null;
+        }
+        await Future<void>.delayed(_probeRetryDelay);
       }
-      if (res.statusCode != 206 || cr == null) {
-        // Loud on purpose: the fallback below downloads the whole file, and
-        // this line is how an environment (a proxy that strips Range, a
-        // wrong endpoint, an auth reject) gets diagnosed from the logs.
-        debugPrint('[HttpRange] probe not streamable: status=${res.statusCode} '
-            'content-range=$cr in ${sw.elapsedMilliseconds}ms');
-        c.close();
-        return null;
-      }
-      final total = int.tryParse(cr.split('/').last.trim());
-      if (total == null || total <= 0) {
-        c.close();
-        return null;
-      }
-      if (httpRangeDebugLog) {
-        debugPrint('[HttpRange] streaming ready bytes=$total url=${_redactQuery(url)}');
-      }
-      return HttpRangeBookSource._(c, url, headers ?? const {}, total);
-    } catch (e) {
-      debugPrint('[HttpRange] probe failed: $e');
-      c.close();
-      return null;
     }
+    c.close();
+    return null;
   }
 
   @override

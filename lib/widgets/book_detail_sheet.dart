@@ -57,6 +57,7 @@ import '../services/bookmark_service.dart';
 import '../services/download_service.dart';
 import '../services/narrated_books.dart';
 import 'book_files_sheet.dart';
+import 'repair_dialogs.dart';
 import 'bookorbit_send_sheet.dart';
 import '../services/transcription_service.dart';
 import '../services/ebook_cache.dart';
@@ -1112,16 +1113,97 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
         }
         // 打开即自愈：索引里残留的条目，服务器已经不存在（404）。剔除它并告诉
         // 用户发生了什么、该怎么办。网络失败在这里不是 404，不会误伤。
+        // 若服务器上已有同书新条目（同目录 path，或同标题+副标题+同作者），
+        // 弹窗提供“迁移旧进度到新条目并删除旧卡”，顺带修掉 Stale Absorbing 卡。
         if (item == null && mounted && !lib.isOffline) {
           final missing = await api.isItemMissing(widget.itemId);
           if (missing && mounted) {
             BookSearchIndex().forgetItem(widget.itemId);
             if (!mounted) return;
             final l = AppLocalizations.of(context)!;
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(l.librarySearchItemRemoved),
-              duration: const Duration(seconds: 4),
-            ));
+            final entry = await lib.inspectMissingEntry(widget.itemId);
+            if (!mounted) return;
+            final messenger = ScaffoldMessenger.of(context);
+            if (entry != null && entry.candidates.isNotEmpty) {
+              final action = await showMissingEntryRepairDialog(context, entry);
+              if (!mounted) return;
+              final selected = action?.candidate;
+              if (action?.kind == RepairMissingActionKind.migrate &&
+                  selected != null) {
+                final confirmed = await confirmRepairCandidateMigration(
+                  context,
+                  entry: entry,
+                  candidate: selected,
+                );
+                if (!mounted) return;
+                if (!confirmed) {
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(entry.inAbsorbing
+                        ? l.repairLaterHint
+                        : l.librarySearchItemRemoved),
+                    duration: const Duration(seconds: 4),
+                  ));
+                } else if (DownloadService().isDownloadInProgress(entry.oldId) ||
+                    DownloadService().isDownloadInProgress(selected.id)) {
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(l.repairDownloadInProgress),
+                    duration: const Duration(seconds: 4),
+                  ));
+                } else {
+                try {
+                  final result =
+                      await lib.migrateMissingEntry(entry, selected);
+                  final migration = result.position;
+                  if (!mounted) return;
+                  final extras = <String>[
+                    if (result.extras.bookmarks > 0)
+                      l.repairExtraBookmarks(result.extras.bookmarks),
+                    if (result.extras.ebookProgress)
+                      l.repairExtraEbookProgress,
+                    if (result.extras.ebookAnnotations > 0)
+                      l.repairExtraEbookAnnotations(
+                          result.extras.ebookAnnotations),
+                    if (result.extras.download) l.repairExtraDownload,
+                  ].join(' · ');
+                  final base =
+                      '${l.repairMigratedToast(selected.title)} · '
+                      '${l.repairMigratedMapped(formatRepairDuration(migration.currentTime), formatRepairDuration(migration.oldTime))}';
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(extras.isEmpty ? base : '$base · $extras'),
+                    duration: const Duration(seconds: 4),
+                  ));
+                } catch (e) {
+                  debugPrint('[Repair] migrate from detail failed: $e');
+                  if (!mounted) return;
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(l.repairRebuildFailed('$e')),
+                    duration: const Duration(seconds: 4),
+                  ));
+                }
+                }
+              } else if (action?.kind == RepairMissingActionKind.removeOnly) {
+                await lib.removeMissingEntry(widget.itemId);
+              } else if (entry.inAbsorbing) {
+                messenger.showSnackBar(SnackBar(
+                  content: Text(l.repairLaterHint),
+                  duration: const Duration(seconds: 4),
+                ));
+              } else {
+                messenger.showSnackBar(SnackBar(
+                  content: Text(l.librarySearchItemRemoved),
+                  duration: const Duration(seconds: 4),
+                ));
+              }
+            } else {
+              // 没有同书新条目：清掉失效的 Absorbing 卡与本地缓存。
+              await lib.removeMissingEntry(widget.itemId);
+              if (!mounted) return;
+              messenger.showSnackBar(SnackBar(
+                content: Text(l.librarySearchItemRemoved),
+                duration: const Duration(seconds: 4),
+              ));
+            }
+            if (!mounted) return;
             if (Navigator.of(context).canPop()) Navigator.of(context).pop();
             return;
           }
@@ -3569,6 +3651,11 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     final wasCaughtUp = following &&
         serial.isCaughtUp(id) &&
         !serial.hasPendingUpdate(id);
+    if (next) {
+      // Following a book explicitly outranks an earlier manual removal: let
+      // new chapters (or clearFinishedForSerialFollow below) put it back.
+      lib.clearAbsorbingBlock(id);
+    }
     serial.setFollowed(
       id,
       next,

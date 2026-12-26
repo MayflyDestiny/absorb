@@ -32,6 +32,10 @@ class ScopedPrefs {
     'custom_download_path', 'custom_download_uri', 'downloads',
     'download_location_prompt_seen',
     'absorb_device_id',
+    // Streaming cache is one device-wide disk cache with one device-wide
+    // budget; keeping its size per account let one account's value evict the
+    // other's data on a shared cache.
+    'streamingCacheSizeMb',
     'desktop_sidebar_pinned',
     'widget_item_id', 'widget_episode_id', 'widget_item_scope',
     'cached_stats', 'cached_sessions',

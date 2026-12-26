@@ -167,6 +167,22 @@ class BookSearchIndex {
 
   bool isReady(String libraryId) => _cache.containsKey(libraryId);
 
+  /// Load an index persisted by an earlier session without starting a network
+  /// build. Returns true when the library is ready to search/list locally.
+  Future<bool> loadPersistedOnly(String libraryId) async {
+    if (_cache.containsKey(libraryId)) return true;
+    try {
+      return await _loadPersisted(libraryId);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// All indexed items of [libraryId], or an empty list when it isn't ready.
+  List<Map<String, dynamic>> itemsOf(String libraryId) =>
+      _cache[libraryId]?.map((e) => e.item).toList(growable: false) ??
+      const [];
+
   /// True when the index is missing some of the library's items (a page failed
   /// to fetch while building), so results from it alone are incomplete.
   bool isTruncated(String libraryId) => _truncated.contains(libraryId);

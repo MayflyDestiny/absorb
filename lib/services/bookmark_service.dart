@@ -692,6 +692,199 @@ class BookmarkService {
     return (await ScopedPrefs.getStringList('$_keyPrefix$itemId')).length;
   }
 
+  /// Move abs bookmarks from a deleted item id to a rebuilt one.
+  ///
+  /// Every bookmark position passes through [mapTime] first (the repair flow
+  /// maps it with the same inode rule as the listening position, since
+  /// duplicate track rows shift the whole timeline). Local bookmarks are
+  /// merged with the old server list when it is still reachable, saved under
+  /// [newItemId], pushed best-effort to the server, and the old key is
+  /// cleared. Returns how many bookmarks were carried over.
+  Future<int> migrateBookmarks({
+    required String oldItemId,
+    required String newItemId,
+    required double Function(double oldSeconds) mapTime,
+    ApiService? api,
+  }) async {
+    if (oldItemId == newItemId) return 0;
+    await _ensureHydrated();
+
+    final seed = <Bookmark>[];
+    final local = await getBookmarks(oldItemId);
+    seed.addAll(local);
+    if (api != null) {
+      try {
+        final remote = await api.getServerBookmarks(oldItemId);
+        if (remote != null) {
+          for (final m in remote) {
+            final b = Bookmark.fromServer(m);
+            if (!seed.any((x) =>
+                (x.positionSeconds - b.positionSeconds).abs() < 1.0)) {
+              seed.add(b);
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[Bookmarks] Migration could not read old server list: $e');
+      }
+    }
+
+    final out = await getBookmarks(newItemId);
+    final moved = <Bookmark>[];
+    bool posMatch(double a, double b) => (a - b).abs() < 1.0;
+    for (final b in seed) {
+      final mapped = mapTime(b.positionSeconds);
+      if (!mapped.isFinite || mapped < 0) continue;
+      if (out.any((x) => posMatch(x.positionSeconds, mapped))) continue;
+      final copy = Bookmark(
+        id: '${DateTime.now().microsecondsSinceEpoch}-${moved.length}',
+        positionSeconds: mapped,
+        created: b.created,
+        title: b.title,
+        note: b.note,
+      );
+      out.add(copy);
+      moved.add(copy);
+    }
+    out.sort((a, b) => a.positionSeconds.compareTo(b.positionSeconds));
+    if (moved.isNotEmpty) await _saveAll(newItemId, out);
+
+    if (api != null && moved.isNotEmpty) {
+      var noServerPlace = await _serverHasNoPlace(newItemId);
+      var pendingChanged = false;
+      for (final b in moved) {
+        final key = '$newItemId::${b.positionSeconds.toStringAsFixed(1)}';
+        if (noServerPlace) {
+          if (_unpushed.add(key)) pendingChanged = true;
+          continue;
+        }
+        final pushed = await api.createBookmark(
+          newItemId,
+          time: b.positionSeconds,
+          title: b.serverTitle,
+        );
+        if (pushed) {
+          _unpushed.remove(key);
+        } else if (await _keptOnPhone(api, newItemId, b)) {
+          noServerPlace = true;
+          if (_unpushed.add(key)) pendingChanged = true;
+        } else {
+          if (_unpushed.add(key)) pendingChanged = true;
+        }
+      }
+      if (pendingChanged) await _persistUnpushed();
+    }
+
+    await clearBookmarks(oldItemId);
+    await _setServerHasNoPlace(oldItemId, false);
+    debugPrint('[Bookmarks] Migrated ${moved.length} bookmark(s) '
+        '$oldItemId -> $newItemId');
+    return moved.length;
+  }
+
+  /// Remap bookmark times on the SAME item after its audio timeline changed in
+  /// place (duplicate track rows removed). ABS keys server bookmarks by time,
+  /// so moved bookmarks are deleted at their old time and recreated at the
+  /// mapped time; local state is replaced with the mapped list. Unchanged
+  /// bookmarks are left alone. Best effort: failures stay queued for the next
+  /// sync instead of losing the bookmark.
+  Future<int> remapItemBookmarks({
+    required String itemId,
+    required double Function(double oldSeconds) mapTime,
+    ApiService? api,
+  }) async {
+    if (isEpisodeKey(itemId)) return 0;
+    await _ensureHydrated();
+    final local = await getBookmarks(itemId);
+    final seed = <Bookmark>[...local];
+    if (api != null) {
+      try {
+        final remote = await api.getServerBookmarks(itemId);
+        if (remote != null) {
+          for (final m in remote) {
+            final b = Bookmark.fromServer(m);
+            if (!seed.any(
+                (x) => (x.positionSeconds - b.positionSeconds).abs() < 1.0)) {
+              seed.add(b);
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[Bookmarks] Remap could not read server list: $e');
+      }
+    }
+    if (seed.isEmpty) return 0;
+
+    final out = <Bookmark>[];
+    final moved = <Bookmark>[];
+    final movedOld = <Bookmark>[];
+    for (final b in seed) {
+      final mapped = mapTime(b.positionSeconds);
+      if (!mapped.isFinite || mapped < 0) continue;
+      if (out.any((x) => (x.positionSeconds - mapped).abs() < 1.0)) continue;
+      final changed = (mapped - b.positionSeconds).abs() >= 0.05;
+      final copy = changed
+          ? Bookmark(
+              id: b.id,
+              positionSeconds: mapped,
+              created: b.created,
+              title: b.title,
+              note: b.note,
+            )
+          : b;
+      out.add(copy);
+      if (changed) {
+        moved.add(copy);
+        movedOld.add(b);
+      }
+    }
+    if (moved.isEmpty) return 0;
+    out.sort((a, b) => a.positionSeconds.compareTo(b.positionSeconds));
+    await _saveAll(itemId, out);
+
+    if (api != null) {
+      var noServerPlace = await _serverHasNoPlace(itemId);
+      var pendingChanged = false;
+      for (final old in movedOld) {
+        final oldKey = '$itemId::${old.positionSeconds.toStringAsFixed(1)}';
+        if (_unpushed.remove(oldKey)) pendingChanged = true;
+        if (noServerPlace) continue;
+        final deleted = await api.deleteBookmark(itemId,
+            time: old.positionSeconds);
+        if (!deleted) {
+          _pendingDeletes
+              .putIfAbsent(itemId, () => <double>{})
+              .add(old.positionSeconds);
+          pendingChanged = true;
+        }
+      }
+      for (final b in moved) {
+        final newKey = '$itemId::${b.positionSeconds.toStringAsFixed(1)}';
+        if (noServerPlace) {
+          if (_unpushed.add(newKey)) pendingChanged = true;
+          continue;
+        }
+        final pushed = await api.createBookmark(itemId,
+            time: b.positionSeconds, title: b.serverTitle);
+        if (pushed) {
+          _unpushed.remove(newKey);
+        } else if (await _keptOnPhone(api, itemId, b)) {
+          noServerPlace = true;
+          if (_unpushed.add(newKey)) pendingChanged = true;
+        } else {
+          if (_unpushed.add(newKey)) pendingChanged = true;
+        }
+      }
+      if (pendingChanged) {
+        await _persistUnpushed();
+        await _persistPendingDeletes();
+      }
+    }
+    debugPrint(
+        '[Bookmarks] Remapped ${moved.length} bookmark(s) in place for $itemId');
+    return moved.length;
+  }
+
   /// Clear all bookmarks for a book.
   Future<void> clearBookmarks(String itemId) async {
     await ScopedPrefs.remove('$_keyPrefix$itemId');

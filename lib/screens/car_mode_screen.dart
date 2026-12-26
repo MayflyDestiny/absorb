@@ -293,6 +293,10 @@ class _CarModeScreenState extends State<CarModeScreen> {
       return chapters[latch] as Map<String, dynamic>;
     }
     final pos = widget.player.chapterResolvePosSec;
+    final bounds = widget.player.chapterBoundsAt(pos);
+    if (bounds != null && bounds.index >= 0 && bounds.index < chapters.length) {
+      return chapters[bounds.index] as Map<String, dynamic>;
+    }
     for (final ch in chapters) {
       final start = (ch['start'] as num?)?.toDouble() ?? 0;
       final end = (ch['end'] as num?)?.toDouble() ?? 0;
@@ -307,8 +311,12 @@ class _CarModeScreenState extends State<CarModeScreen> {
   (double, Duration, Duration) _chapterProgress(Map<String, dynamic>? ch) {
     if (ch == null) return (0, Duration.zero, Duration.zero);
     final pos = widget.player.chapterResolvePosSec;
-    final start = (ch['start'] as num?)?.toDouble() ?? 0;
-    final end = (ch['end'] as num?)?.toDouble() ?? 0;
+    // Use the file-timeline bounds the player reports in, not the chapter's
+    // metadata start/end: the two timelines drift on multi-file books.
+    final bounds = widget.player.chapterBoundsAt(pos);
+    final start =
+        bounds?.start ?? (ch['start'] as num?)?.toDouble() ?? 0;
+    final end = bounds?.end ?? (ch['end'] as num?)?.toDouble() ?? 0;
     final chLen = end > start ? end - start : 0.0;
     final chPos = (pos - start).clamp(0.0, chLen);
     final speed = _speedAdjustedTime && widget.player.speed > 0
