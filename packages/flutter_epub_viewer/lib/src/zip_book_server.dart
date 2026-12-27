@@ -118,12 +118,36 @@ class ZipBookServer {
     // and css can resolve in parallel) never interleave.
     // The local file header's name/extra lengths can differ from the central
     // directory's, so read them from the local header to find the data offset.
-    final header = await source.read(entry.localHeaderOffset, 30);
-    if (header.length < 30) return Uint8List(0);
-    final nameLen = header[26] | (header[27] << 8);
-    final extraLen = header[28] | (header[29] << 8);
-    final dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
-    final compressed = await source.read(dataOffset, entry.compressedSize);
+    // Ask for header + payload in one Range: the old two-step read paid a full
+    // network round trip for the 30-byte header before every entry, which made
+    // first-page OPF/CSS/section loads take seconds over the remote proxy.
+    const headerLen = 30;
+    const extraSlack = 512;
+    final want = headerLen + entry.nameLength + extraSlack + entry.compressedSize;
+    final buf = await source.read(entry.localHeaderOffset, want);
+    if (buf.length < headerLen) return Uint8List(0);
+    final nameLen = buf[26] | (buf[27] << 8);
+    final extraLen = buf[28] | (buf[29] << 8);
+    final dataStart = headerLen + nameLen + extraLen;
+    Uint8List compressed;
+    if (dataStart + entry.compressedSize <= buf.length) {
+      compressed = Uint8List.sublistView(
+        buf,
+        dataStart,
+        dataStart + entry.compressedSize,
+      );
+    } else {
+      // The local extra field was larger than expected (or the read was
+      // clipped at EOF): fall back to the exact header-only read.
+      final header = await source.read(entry.localHeaderOffset, headerLen);
+      if (header.length < headerLen) return Uint8List(0);
+      final nLen = header[26] | (header[27] << 8);
+      final eLen = header[28] | (header[29] << 8);
+      compressed = await source.read(
+        entry.localHeaderOffset + headerLen + nLen + eLen,
+        entry.compressedSize,
+      );
+    }
     if (entry.compressionMethod == 0 || compressed.isEmpty) {
       return compressed;
     }
@@ -287,6 +311,7 @@ class ZipBookServer {
             localOffset,
             compressedSize,
             method,
+            nameLen,
           );
         }
         pos = nameStart + nameLen + extraLen + commentLen;
@@ -326,9 +351,11 @@ class _ZipEntry {
     this.localHeaderOffset,
     this.compressedSize,
     this.compressionMethod,
+    this.nameLength,
   );
 
   final int localHeaderOffset;
   final int compressedSize;
   final int compressionMethod;
+  final int nameLength;
 }

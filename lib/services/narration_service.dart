@@ -123,6 +123,10 @@ void _copyWithout(({String from, String to, List<String> skip}) job) {
 /// index and timings), the reader gets a copy without the audio, and the
 /// narration plays once downloaded: the whole EPUB comes down as a normal
 /// background download and its audio files are taken out of it here.
+class _ReadAlongCancelled implements Exception {
+  const _ReadAlongCancelled();
+}
+
 class NarrationService {
   NarrationService._();
   static final NarrationService instance = NarrationService._();
@@ -331,6 +335,7 @@ class NarrationService {
     ApiService api,
     Map<String, dynamic> item, {
     void Function(double? duration)? onNarrated,
+    bool Function()? cancelled,
   }) {
     final itemId = item['id'] as String?;
     if (itemId == null || api.isBookOrbit) return Future.value(null);
@@ -338,7 +343,13 @@ class NarrationService {
     if (running != null) return running;
     final look = () async {
       try {
-        return await _findReadAlong(api, item, itemId, onNarrated);
+        return await _findReadAlong(
+          api,
+          item,
+          itemId,
+          onNarrated,
+          cancelled,
+        );
       } finally {
         _findingReadAlong.remove(itemId);
       }
@@ -352,6 +363,7 @@ class NarrationService {
     Map<String, dynamic> item,
     String itemId,
     void Function(double? duration)? onNarrated,
+    bool Function()? cancelled,
   ) async {
     await ReadAlongFiles.load();
     final kept = ReadAlongFiles.fileFor(itemId);
@@ -371,21 +383,28 @@ class NarrationService {
         if (!big.contains(f) && f['ino'] is String) f['ino'] as String,
     ];
     for (final file in big) {
+      if (cancelled?.call() == true) return null;
       final ino = file['ino'];
       if (ino is! String) continue;
       final started = DateTime.now();
       MediaOverlay? o;
       try {
         final zip = await _remote(api, itemId, file);
+        if (cancelled?.call() == true) return null;
         o = await MediaOverlay.fromFiles((name) async {
+          if (cancelled?.call() == true) throw const _ReadAlongCancelled();
           final e = zip.entry(name);
           return e == null ? null : utf8.decode(await zip.read(e), allowMalformed: true);
         }, onNarrated: audio > 0 ? null : onNarrated);
+      } on _ReadAlongCancelled {
+        debugPrint('[ReadAlong] $itemId: look cancelled - reader closed');
+        return null;
       } catch (e) {
         // Not marked as looked into, so the next open tries again.
         debugPrint('[ReadAlong] $itemId: could not look into ${_fileName(file)}: $e');
         continue;
       }
+      if (cancelled?.call() == true) return null;
       checked.add(ino);
       final ms = DateTime.now().difference(started).inMilliseconds;
       if (o == null || o.isEmpty) {
@@ -405,6 +424,7 @@ class NarrationService {
       await _remember(itemId, o);
       return _overlays[itemId];
     }
+    if (cancelled?.call() == true) return null;
     await ReadAlongFiles.remember(itemId, checked: checked);
     return null;
   }
@@ -422,9 +442,13 @@ class NarrationService {
     return {...item, 'media': media};
   }
 
-  RemoteZip? _openZip;
-  String? _openZipFile;
-  DateTime _openZipAt = DateTime(0);
+  // Several detail sheets / ReadAlong probes can run at once (e.g. tapping
+  // through books quickly). A single global slot let one book's probe close
+  // the HTTP client another book was still reading through, producing
+  // "Connection closed before full header was received". Keep a small
+  // per-EPUB cache and never close another key's reader.
+  final Map<String, ({RemoteZip zip, DateTime at})> _openZips = {};
+  final Map<String, Future<RemoteZip>> _openingZips = {};
 
   /// The EPUB on the server, its index read once. Opened again after a while
   /// so the token in its URL stays current.
@@ -433,18 +457,30 @@ class NarrationService {
     if (ino == null) throw RemoteZipException('no ebook file');
     // A book may have more than one EPUB: the open one has to be this file.
     final key = '$itemId|$ino';
-    final open = _openZip;
-    if (_openZipFile == key &&
-        open != null &&
-        DateTime.now().difference(_openZipAt) < const Duration(minutes: 10)) {
-      return open;
+    final open = _openZips[key];
+    if (open != null &&
+        DateTime.now().difference(open.at) < const Duration(minutes: 10)) {
+      return open.zip;
     }
-    final zip = await RemoteZip.open(Uri.parse(api.buildFileUrl(itemId, ino)), headers: api.mediaHeaders);
-    _openZip?.close();
-    _openZip = zip;
-    _openZipFile = key;
-    _openZipAt = DateTime.now();
-    return zip;
+    final opening = _openingZips[key];
+    if (opening != null) return opening;
+    final future = RemoteZip.open(
+      Uri.parse(api.buildFileUrl(itemId, ino)),
+      headers: api.mediaHeaders,
+    ).then((zip) {
+      final old = _openZips.remove(key);
+      old?.zip.close();
+      _openZips[key] = (zip: zip, at: DateTime.now());
+      while (_openZips.length > 4) {
+        final oldest = _openZips.keys.first;
+        _openZips.remove(oldest)?.zip.close();
+      }
+      return zip;
+    });
+    _openingZips[key] = future;
+    return future.whenComplete(() {
+      if (identical(_openingZips[key], future)) _openingZips.remove(key);
+    });
   }
 
   static String _ext(String href) {

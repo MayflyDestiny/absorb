@@ -86,6 +86,87 @@ class LastPlayed {
   String get key => episodeId != null ? '$itemId-$episodeId' : itemId;
 }
 
+/// Immutable view of one book's playback state for the native-core stash.
+/// Built synchronously on the player isolate so a later switch can never mix
+/// one book's id with another book's position, duration or stream list.
+class _NativeStashSnapshot {
+  _NativeStashSnapshot({
+    required this.itemId,
+    required this.episodeId,
+    required this.positionSec,
+    required this.totalDuration,
+    required this.displayDuration,
+    required this.speed,
+    required this.chaptersJson,
+    required this.localPaths,
+    required this.streamUrlsJson,
+    required this.streamHeadersJson,
+    required this.trackOffsetsJson,
+    required this.streamCount,
+    required this.trackCount,
+    required this.serverUrl,
+    required this.apiToken,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final String itemId;
+  final String? episodeId;
+  final double positionSec;
+  final double totalDuration;
+  final double displayDuration;
+  final double speed;
+  final String chaptersJson;
+  final List<String> localPaths;
+  final String streamUrlsJson;
+  final String streamHeadersJson;
+  final String trackOffsetsJson;
+  final int streamCount;
+  final int trackCount;
+  final String? serverUrl;
+  final String? apiToken;
+  final String title;
+  final String subtitle;
+
+  static _NativeStashSnapshot capture(
+    AudioPlayerService player,
+    String itemId,
+  ) {
+    var chaptersJson = '[]';
+    try {
+      chaptersJson = jsonEncode(List<dynamic>.from(player.chapters));
+    } catch (e) {
+      debugPrint('[WidgetDebug] chapter encode failed: $e');
+    }
+    final api = player.currentApi;
+    final paths = List<String>.from(DownloadService().getInfo(itemId).localPaths);
+    final streamUrls = List<String>.from(player.activeStreamUrls);
+    final streamHeaders = Map<String, String>.from(
+      player.activeStreamHeaders,
+    );
+    final offsets = List<double>.from(player.trackStartOffsets);
+    return _NativeStashSnapshot(
+      itemId: itemId,
+      episodeId: player.currentEpisodeId,
+      positionSec: player.position.inMilliseconds / 1000.0,
+      totalDuration: player.totalDuration,
+      displayDuration: player.displayDuration,
+      speed: player.speed,
+      chaptersJson: chaptersJson,
+      localPaths: paths,
+      streamUrlsJson: jsonEncode(streamUrls),
+      streamHeadersJson: jsonEncode(streamHeaders),
+      trackOffsetsJson: jsonEncode(offsets),
+      streamCount: streamUrls.length,
+      trackCount: offsets.length,
+      serverUrl: api?.baseUrl,
+      apiToken: api == null ? null : (api.isBookOrbit ? '' : api.token),
+      title: player.nowPlayingTitle,
+      subtitle: player.nowPlayingSubtitle,
+    );
+  }
+}
+
 class HomeWidgetService {
   static final HomeWidgetService _instance = HomeWidgetService._();
   factory HomeWidgetService() => _instance;
@@ -102,6 +183,8 @@ class HomeWidgetService {
   bool _initialized = false;
   bool _updating = false;
   bool _refreshingStats = false;
+  _NativeStashSnapshot? _pendingNativeStash;
+  Future<void>? _nativeStashWriter;
 
   // The playing card's button colors as last handed to the Android widget,
   // and the book they belong to.
@@ -398,17 +481,42 @@ class HomeWidgetService {
   /// SharedPreferences or browse-tree state.
   Future<double?> getStashedNowPlayingPosition(
     String itemId,
-    String? episodeId,
-  ) async {
+    String? episodeId, {
+    double? expectedTotal,
+  }) async {
     if (!supportsStashedNowPlayingPosition(defaultTargetPlatform)) return null;
     try {
       await _ensureAppGroupId();
+      // A stash write is several platform-channel round-trips. Wait for the
+      // in-progress snapshot so a read never sees a half-written pair (item
+      // from one book, position from the next).
+      final writer = _nativeStashWriter;
+      if (writer != null) {
+        try {
+          await writer.timeout(const Duration(seconds: 1));
+        } catch (_) {}
+      }
       final stashedItem = await HomeWidget.getWidgetData<String>('np_item_id');
       if (stashedItem != itemId) return null;
       final stashedEpisode = await HomeWidget.getWidgetData<String>(
         'np_episode_id',
       );
       if (stashedEpisode != episodeId) return null;
+      if (expectedTotal != null && expectedTotal > 0) {
+        final stashedTotal =
+            await HomeWidget.getWidgetData<double>('np_total_s');
+        if (stashedTotal != null &&
+            stashedTotal > 0 &&
+            (stashedTotal - expectedTotal).abs() >
+                (expectedTotal * 0.005 < 5 ? 5 : expectedTotal * 0.005)) {
+          debugPrint(
+            '[WidgetDebug] Ignoring stashed position: total '
+            '${stashedTotal.toStringAsFixed(0)}s does not match '
+            '${expectedTotal.toStringAsFixed(0)}s (item=$itemId)',
+          );
+          return null;
+        }
+      }
       final pos = await HomeWidget.getWidgetData<double>('np_position_s');
       return pos;
     } catch (e) {
@@ -1197,9 +1305,9 @@ class HomeWidgetService {
   /// can play.
   Future<void> _stashPlaybackStateForNativeCore(
     AudioPlayerService player,
-  ) async {
+  ) {
     final itemId = player.currentItemId;
-    if (itemId == null) return;
+    if (itemId == null) return Future.value();
     // While a new item is loading the ids already point at it but the
     // player's position still belongs to the previous source. Stamping that
     // pair leaves the new episode carrying the old one's position when the
@@ -1208,92 +1316,97 @@ class HomeWidgetService {
     // The stash catches up on the update that follows a finished load.
     if (player.isLoadingNewItem) {
       debugPrint('[WidgetDebug] Skipping np stash while $itemId is loading');
-      return;
+      return Future.value();
     }
-    await HomeWidget.saveWidgetData<String>('np_item_id', itemId);
-    await HomeWidget.saveWidgetData<String?>(
-      'np_episode_id',
-      player.currentEpisodeId,
-    );
+    // Snapshot every item-specific field synchronously. Writing them across
+    // dozens of platform-channel awaits let a book switch land in between:
+    // the stash then paired the old item id with the new book's position, and
+    // the next start resumed the old book at the other book's place.
+    // Capture runs outside _drainNativeStashWrites' try/catch, so guard it
+    // here: a bad field must skip this stash rather than break widget updates.
+    final _NativeStashSnapshot snapshot;
+    try {
+      snapshot = _NativeStashSnapshot.capture(player, itemId);
+    } catch (e) {
+      debugPrint('[WidgetDebug] np stash snapshot failed: $e');
+      return Future.value();
+    }
+    _pendingNativeStash = snapshot;
+    _nativeStashWriter ??= _drainNativeStashWrites();
+    return _nativeStashWriter!;
+  }
 
-    final posSec = player.position.inMilliseconds / 1000.0;
-    await HomeWidget.saveWidgetData<double>('np_position_s', posSec);
-    await HomeWidget.saveWidgetData<double>('np_total_s', player.totalDuration);
+  Future<void> _drainNativeStashWrites() async {
+    while (true) {
+      final snapshot = _pendingNativeStash;
+      _pendingNativeStash = null;
+      if (snapshot == null) break;
+      try {
+        await _writeNativeStash(snapshot);
+      } catch (e) {
+        debugPrint('[WidgetDebug] np stash write failed: $e');
+      }
+    }
+    _nativeStashWriter = null;
+  }
+
+  Future<void> _writeNativeStash(_NativeStashSnapshot s) async {
+    await HomeWidget.saveWidgetData<String>('np_item_id', s.itemId);
+    await HomeWidget.saveWidgetData<String?>('np_episode_id', s.episodeId);
+    await HomeWidget.saveWidgetData<double>('np_position_s', s.positionSec);
+    await HomeWidget.saveWidgetData<double>('np_total_s', s.totalDuration);
     // The metadata total the in-app cards display - can differ from the
     // session total above by minutes, and the widget must show the same
     // numbers as the app.
     await HomeWidget.saveWidgetData<double>(
       'np_display_total_s',
-      player.displayDuration,
+      s.displayDuration,
     );
-    await HomeWidget.saveWidgetData<double>('np_speed', player.speed);
+    await HomeWidget.saveWidgetData<double>('np_speed', s.speed);
     // The iOS cover art widget divides its remaining time by the speed only
     // when the in-app player does, so the two always show the same number.
     await HomeWidget.saveWidgetData<bool>(
       'np_speed_adjusted',
       await PlayerSettings.getSpeedAdjustedTime(),
     );
-
-    // Chapters serialize as a JSON array of {start, end, title} maps. The
-    // native side decodes lazily; if decoding fails we fall back to no
-    // chapter info and play the file straight through.
-    try {
-      await HomeWidget.saveWidgetData<String>(
-        'np_chapters_json',
-        jsonEncode(player.chapters),
-      );
-    } catch (e) {
-      debugPrint('[WidgetDebug] chapter encode failed: $e');
-      await HomeWidget.saveWidgetData<String>('np_chapters_json', '[]');
-    }
-
-    // Downloaded audio file paths (one per track for multi-file books).
-    final download = DownloadService().getInfo(itemId);
-    final paths = download.localPaths;
+    await HomeWidget.saveWidgetData<String>(
+      'np_chapters_json',
+      s.chaptersJson,
+    );
     await HomeWidget.saveWidgetData<String>(
       'np_audio_paths_json',
-      jsonEncode(paths),
+      jsonEncode(s.localPaths),
     );
-    await HomeWidget.saveWidgetData<bool>('np_is_downloaded', paths.isNotEmpty);
-
-    // Streaming endpoints (token already in URL, plus any reverse-proxy
-    // headers like Cloudflare Access). Native picks these up when
-    // np_is_downloaded is false.
+    await HomeWidget.saveWidgetData<bool>(
+      'np_is_downloaded',
+      s.localPaths.isNotEmpty,
+    );
     await HomeWidget.saveWidgetData<String>(
       'np_stream_urls_json',
-      jsonEncode(player.activeStreamUrls),
+      s.streamUrlsJson,
     );
     await HomeWidget.saveWidgetData<String>(
       'np_stream_headers_json',
-      jsonEncode(player.activeStreamHeaders),
+      s.streamHeadersJson,
     );
-
-    // Multi-track support: cumulative track start offsets so the native
-    // core can figure out which track contains a given absolute position
-    // (e.g. saved-position 4500s in a 3-file book might fall in track 2).
     await HomeWidget.saveWidgetData<String>(
       'np_track_offsets_json',
-      jsonEncode(player.trackStartOffsets),
+      s.trackOffsetsJson,
     );
-
-    // Server URL + API token so the native core can push progress updates
-    // directly to ABS while Flutter is dead. Lets users listen for hours
-    // via the widget without their server progress falling behind.
-    final api = player.currentApi;
-    if (api != null) {
+    if (s.serverUrl != null) {
       // The native core only knows the Audiobookshelf progress endpoint. With
       // no token it skips the push, and the app syncs on its next start.
-      await HomeWidget.saveWidgetData<String>('np_server_url', api.baseUrl);
+      await HomeWidget.saveWidgetData<String>('np_server_url', s.serverUrl!);
       await HomeWidget.saveWidgetData<String>(
-          'np_api_token', api.isBookOrbit ? '' : api.token);
+        'np_api_token',
+        s.apiToken ?? '',
+      );
     }
-
     // EQ-enabled flag in the app group so a cold widget-launch (engine never
     // loaded this process) applies the user's EQ. `eq_enabled` itself lives in
     // the default (non-group) prefs, so mirror it here as `np_eq_enabled`.
     final eqEnabled = await ScopedPrefs.getBool('eq_enabled') ?? false;
     await HomeWidget.saveWidgetData<bool>('np_eq_enabled', eqEnabled);
-
     // Cover path piggybacks on the existing widget_cover_path entry, but
     // expose it under the np_ namespace too for clarity on the native side.
     final coverPath = await HomeWidget.getWidgetData<String>(
@@ -1304,19 +1417,16 @@ class HomeWidgetService {
     }
     // GH #298: iOS native now-playing (AbsorbPlayerCore) reads these — feed it
     // the same chapter-as-title / "Author · Book" treatment as the lock screen.
-    await HomeWidget.saveWidgetData<String>('np_title', player.nowPlayingTitle);
-    await HomeWidget.saveWidgetData<String>(
-      'np_author',
-      player.nowPlayingSubtitle,
-    );
+    await HomeWidget.saveWidgetData<String>('np_title', s.title);
+    await HomeWidget.saveWidgetData<String>('np_author', s.subtitle);
 
     debugPrint(
-      '[WidgetDebug] [NativeCore] Stashed: item=$itemId ep=${player.currentEpisodeId} '
-      'pos=${posSec.toStringAsFixed(1)}s tot=${player.totalDuration.toStringAsFixed(0)}s '
-      'speed=${player.speed} dl=${paths.isNotEmpty} '
-      'streams=${player.activeStreamUrls.length} '
-      'tracks=${player.trackStartOffsets.length} '
-      'server=${api?.baseUrl ?? "none"}',
+      '[WidgetDebug] [NativeCore] Stashed: item=${s.itemId} ep=${s.episodeId} '
+      'pos=${s.positionSec.toStringAsFixed(1)}s tot=${s.totalDuration.toStringAsFixed(0)}s '
+      'speed=${s.speed} dl=${s.localPaths.isNotEmpty} '
+      'streams=${s.streamCount} '
+      'tracks=${s.trackCount} '
+      'server=${s.serverUrl ?? "none"}',
     );
   }
 

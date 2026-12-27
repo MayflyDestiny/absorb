@@ -4279,14 +4279,20 @@ class AudioPlayerService extends ChangeNotifier {
   /// was dropped - its route always reads `[none]` because the output is still
   /// being picked, so it repeated the same story 1s earlier.
   void _scheduleAudioDiagnostics(String startStage) {
-    _logAudioDiagnostics('$startStage:t0');
-    Future.delayed(
-      const Duration(seconds: 3),
-      () => _logAudioDiagnostics('$startStage:t3s'),
-    );
+    final generation = _playbackGeneration;
+    final itemId = _currentItemId;
+    void sample(String stage) {
+      if (_playbackGeneration != generation || _currentItemId != itemId) {
+        return;
+      }
+      unawaited(_logAudioDiagnostics(stage));
+    }
+
+    sample('$startStage:t0');
+    Future.delayed(const Duration(seconds: 3), () => sample('$startStage:t3s'));
     Future.delayed(
       const Duration(seconds: 10),
-      () => _logAudioDiagnostics('$startStage:t10s'),
+      () => sample('$startStage:t10s'),
     );
   }
 
@@ -4524,6 +4530,27 @@ class AudioPlayerService extends ChangeNotifier {
         ),
       );
     }
+    _captureStreamUrlsFromUrls(
+      urls,
+      audioTracks,
+      api,
+      sessionId: sessionId,
+      playMethod: playMethod,
+      preferPublicSession: preferPublicSession,
+    );
+  }
+
+  /// Same bookkeeping as [_captureStreamUrls] when the URLs were already
+  /// produced while building the AudioSource, so a start does not walk a
+  /// 2000-track list twice.
+  void _captureStreamUrlsFromUrls(
+    List<String> urls,
+    List<dynamic> audioTracks,
+    ApiService api, {
+    String? sessionId,
+    int? playMethod,
+    bool preferPublicSession = true,
+  }) {
     if (urls.isNotEmpty) {
       final u = Uri.parse(urls.first);
       final form = u.path.contains('/public/session/')
@@ -6513,6 +6540,28 @@ class AudioPlayerService extends ChangeNotifier {
 
     final playbackGeneration = ++_playbackGeneration;
 
+    // Persist the outgoing book's position before switching. The periodic
+    // save only fires every 5s, so a short listen followed by another tap
+    // left the old book with no local position; a cached start then resumed
+    // it at 0:00 and synced that back over the server's saved progress.
+    final outgoingId = _currentItemId;
+    if (outgoingId != null) {
+      final outgoingState = _player?.processingState;
+      final outgoingStillLoading = _isLoadingNewItem &&
+          (outgoingState == null ||
+              outgoingState == ProcessingState.idle ||
+              outgoingState == ProcessingState.loading);
+      if (!outgoingStillLoading) {
+        final outgoingPos = _positionForProgressSave;
+        debugPrint(
+          '[Player] Saving on switch: '
+          '${(outgoingPos.inMilliseconds / 1000.0).toStringAsFixed(1)}s '
+          '(item=$outgoingId)',
+        );
+        await _saveProgressLocal(outgoingPos);
+      }
+    }
+
     // Stop old audio immediately so it doesn't keep playing while the new
     // source is loading (avoids briefly hearing the previous book).
     await _player?.pause();
@@ -6709,6 +6758,7 @@ class AudioPlayerService extends ChangeNotifier {
       final stashedPos = await HomeWidgetService().getStashedNowPlayingPosition(
         itemId,
         episodeId,
+        expectedTotal: totalDuration,
       );
       final newerStashedPos = HomeWidgetService.newerStashedNowPlayingPosition(
         startTime,
@@ -7027,6 +7077,29 @@ class AudioPlayerService extends ChangeNotifier {
             (cachedSession['sessionId'] as String?)?.trim();
         if (tokenlessSessionId != null && tokenlessSessionId.isEmpty) {
           tokenlessSessionId = null;
+        }
+        if (tokenlessSessionId != null) {
+          final activeSessionId = await SessionCache.activeSessionId();
+          if (activeSessionId != tokenlessSessionId) {
+            final cachedShort = tokenlessSessionId.length > 8
+                ? tokenlessSessionId.substring(0, 8)
+                : tokenlessSessionId;
+            final activeShort = activeSessionId == null
+                ? 'none'
+                : (activeSessionId.length > 8
+                    ? activeSessionId.substring(0, 8)
+                    : activeSessionId);
+            debugPrint(
+              '[CacheTrace] cached session id is not the active server '
+              'session item=$itemId cached=$cachedShort active=$activeShort '
+              '- opening a fresh one',
+            );
+            unawaited(SessionCache.forgetSession(
+              itemId: itemId,
+              episodeId: episodeId,
+            ));
+            tokenlessSessionId = null;
+          }
         }
         if (tokenlessSessionId == null &&
             _playbackSessionId != null &&
@@ -8626,6 +8699,7 @@ class AudioPlayerService extends ChangeNotifier {
     String itemId, {
     String? sessionId,
     int? playMethod,
+    List<String>? urlsOut,
   }) {
     final audioHeaders = api.playbackSessionHeaders;
     final trackSources = <AudioSource>[];
@@ -8642,6 +8716,7 @@ class AudioPlayerService extends ChangeNotifier {
             : (track['index'] as num?)?.toInt() ?? i,
         playMethod: playMethod,
       );
+      if (urlsOut != null && contentUrl.isNotEmpty) urlsOut.add(fullUrl);
       final ino = RegExp(
         r'/file/([^/?#]+)',
       ).firstMatch(contentUrl)?.group(1);
@@ -8764,6 +8839,17 @@ class AudioPlayerService extends ChangeNotifier {
         totalDuration,
       );
     }
+    // A cached start with no local position used to begin at 0:00 (and then
+    // sync that 0-ish time back over the server's real place). Ask the server
+    // for the saved position before loading audio in that case.
+    startTime = await _recoverMissingStartPosition(
+      api,
+      itemId,
+      episodeIdAtStart,
+      startTime,
+      forceStartTime: forceStartTime,
+      totalDuration: totalDuration,
+    );
 
     var authRetried = false;
     try {
@@ -8793,14 +8879,17 @@ class AudioPlayerService extends ChangeNotifier {
           (cached['tracksSavedAt'] as num?)?.toInt() ??
           (cached['savedAt'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch;
+      final capturedUrls = <String>[];
       var source = _buildTrackSource(
         api,
         audioTracks,
         itemId,
         sessionId: tokenlessSessionId,
         playMethod: tokenless ? 0 : null,
+        urlsOut: capturedUrls,
       );
-      _captureStreamUrls(
+      _captureStreamUrlsFromUrls(
+        capturedUrls,
         audioTracks,
         api,
         sessionId: tokenlessSessionId,
@@ -8896,8 +8985,14 @@ class AudioPlayerService extends ChangeNotifier {
             'cached start, after a token refresh',
           );
         }
-        source = _buildTrackSource(api, audioTracks, itemId);
-        _captureStreamUrls(audioTracks, api);
+        capturedUrls.clear();
+        source = _buildTrackSource(
+          api,
+          audioTracks,
+          itemId,
+          urlsOut: capturedUrls,
+        );
+        _captureStreamUrlsFromUrls(capturedUrls, audioTracks, api);
         await loadSource();
       }
       _activeConcatSource = source;
@@ -9171,17 +9266,69 @@ class AudioPlayerService extends ChangeNotifier {
   }) async {
     final client = http.Client();
     try {
-      return await api.startPlaybackSessionPresence(
+      final id = await api.startPlaybackSessionPresence(
         itemId,
         client,
         episodeId: episodeId,
         timeout: timeout,
       );
+      if (id != null && id.isNotEmpty) {
+        unawaited(SessionCache.setActiveSessionId(id));
+      }
+      return id;
     } catch (e) {
       debugPrint('[Player] Presence head failed: $e');
       return null;
     } finally {
       client.close();
+    }
+  }
+
+  /// A cached start that arrives without a local position (the book was
+  /// switched away from before the 5s local-save tick, or local progress was
+  /// wiped) has nothing to resume from. Ask the server for its saved position
+  /// before loading audio, so the start cannot silently begin at 0:00 and then
+  /// overwrite the server's progress with a tiny time on pause.
+  Future<double> _recoverMissingStartPosition(
+    ApiService api,
+    String itemId,
+    String? episodeId,
+    double startTime, {
+    required bool forceStartTime,
+    required double totalDuration,
+  }) async {
+    if (forceStartTime || _knownOffline || startTime > 0) return startTime;
+    final pKey = episodeId != null ? '$itemId-$episodeId' : itemId;
+    try {
+      const checkCap = _serverPositionCheckCap;
+      final serverProgress = await api
+          .getItemProgress(pKey)
+          .timeout(checkCap, onTimeout: () => null);
+      if (serverProgress == null) {
+        debugPrint(
+          '[Player] Cached-start: no server position '
+          '(check cap ${checkCap.inMilliseconds}ms) - '
+          'starting at ${startTime.toStringAsFixed(1)}s',
+        );
+        return startTime;
+      }
+      final serverPos =
+          (serverProgress['currentTime'] as num?)?.toDouble() ?? 0;
+      if (serverPos <= 0) return startTime;
+      debugPrint(
+        '[Player] Cached-start: no local position, using server: '
+        '${serverPos}s',
+      );
+      await _progressSync.saveLocal(
+        itemId: pKey,
+        currentTime: serverPos,
+        duration: totalDuration,
+        speed: 1.0,
+      );
+      return serverPos;
+    } catch (e) {
+      debugPrint('[Player] Cached-start progress check failed: $e');
+      return startTime;
     }
   }
 
@@ -9335,6 +9482,9 @@ class AudioPlayerService extends ChangeNotifier {
       }
       final audioTracks = sessionData['audioTracks'] as List<dynamic>?;
       _playbackSessionId = sessionData['id'] as String?;
+      if (_playbackSessionId != null && _playbackSessionId!.isNotEmpty) {
+        unawaited(SessionCache.setActiveSessionId(_playbackSessionId));
+      }
       final sessionSigTracks = (audioTracks != null && audioTracks.isNotEmpty)
           ? audioTracks
           : _lastSourceTracks;
@@ -9682,6 +9832,9 @@ class AudioPlayerService extends ChangeNotifier {
 
     _playbackSessionId = ownSessionId;
     _playbackSessionTrackSignature = null;
+    if (ownSessionId != null && ownSessionId.isNotEmpty) {
+      unawaited(SessionCache.setActiveSessionId(ownSessionId));
+    }
     _captureNowPlayingCredits(sessionData);
     // Sessions know their library; adopt it when the caller couldn't provide
     // one so per-library skip amounts work for lean/merged shelf items.
@@ -9906,13 +10059,7 @@ class AudioPlayerService extends ChangeNotifier {
 
       // Build audio source - one source per track file
       _buildTrackOffsets(audioTracks);
-      _captureStreamUrls(
-        audioTracks,
-        api,
-        sessionId: _playbackSessionId,
-        playMethod: sessionPlayMethod,
-        preferPublicSession: preferPublicSession,
-      );
+      final capturedUrls = <String>[];
       final trackSources = <AudioSource>[];
       for (final t in audioTracks) {
         final track = t as Map<String, dynamic>;
@@ -9924,6 +10071,7 @@ class AudioPlayerService extends ChangeNotifier {
           playMethod: sessionPlayMethod,
           preferPublicSession: preferPublicSession,
         );
+        if (contentUrl.isNotEmpty) capturedUrls.add(fullUrl);
         final ino =
             RegExp(r'/file/([^/?#]+)').firstMatch(contentUrl)?.group(1);
         trackSources.add(
@@ -9934,6 +10082,14 @@ class AudioPlayerService extends ChangeNotifier {
           ),
         );
       }
+      _captureStreamUrlsFromUrls(
+        capturedUrls,
+        audioTracks,
+        api,
+        sessionId: _playbackSessionId,
+        playMethod: sessionPlayMethod,
+        preferPublicSession: preferPublicSession,
+      );
       final source = ConcatenatingAudioSource(children: trackSources);
 
       // If the saved position is at (or past) the end, restart from the beginning
@@ -10312,12 +10468,21 @@ class AudioPlayerService extends ChangeNotifier {
 
     try {
       _currentTrackIndex = 0;
-      ConcatenatingAudioSource buildSource() =>
-          _buildTrackSource(api, audioTracks, itemId);
+      final capturedUrls = <String>[];
+      ConcatenatingAudioSource buildSource() {
+        capturedUrls.clear();
+        return _buildTrackSource(
+          api,
+          audioTracks,
+          itemId,
+          urlsOut: capturedUrls,
+        );
+      }
+
       var source = buildSource();
       _buildTrackOffsets(audioTracks);
       _activeTracksSavedAt = DateTime.now().millisecondsSinceEpoch;
-      _captureStreamUrls(audioTracks, api);
+      _captureStreamUrlsFromUrls(capturedUrls, audioTracks, api);
 
       // Finalize the landing position BEFORE loading the source so it starts
       // on the right track/offset: a post-load seek is silently dropped while
@@ -10406,7 +10571,7 @@ class AudioPlayerService extends ChangeNotifier {
           return _abandonStart(api, null, 'direct-file, after a token refresh');
         }
         source = buildSource();
-        _captureStreamUrls(audioTracks, api);
+        _captureStreamUrlsFromUrls(capturedUrls, audioTracks, api);
         await loadSource();
       }
       _activeConcatSource = source;
@@ -11517,8 +11682,11 @@ class AudioPlayerService extends ChangeNotifier {
     var savedAt = (local?['timestamp'] as num?)?.toInt() ?? 0;
     final stashed = HomeWidgetService.newerStashedNowPlayingPosition(
       spot,
-      await HomeWidgetService()
-          .getStashedNowPlayingPosition(last.itemId, last.episodeId),
+      await HomeWidgetService().getStashedNowPlayingPosition(
+            last.itemId,
+            last.episodeId,
+            expectedTotal: last.duration,
+          ),
     );
     if (stashed != null) {
       spot = stashed;
@@ -15219,6 +15387,11 @@ class AudioPlayerService extends ChangeNotifier {
   DateTime _lastAccrual = DateTime.now();
   double? _lastAccrualPos;
   bool _syncRecoveryInProgress = false;
+  // True while stop() is tearing playback down: a sync that races the stop's
+  // close must never start a replacement /play session for a book the user
+  // just stopped or removed (it used to download several MB during the next
+  // card-removal animation and drop frames).
+  bool _stopping = false;
   bool _positionSyncInProgress = false;
   int _positionSyncFailures = 0;
   DateTime? _noSessionSyncRetryAt;
@@ -15458,6 +15631,19 @@ class AudioPlayerService extends ChangeNotifier {
       _logEvent(PlaybackEventType.syncServer, detail: '+${elapsed}s');
     }
     if (!ok && !_syncRecoveryInProgress) {
+      if (_stopping) {
+        debugPrint(
+          '[Player] Session sync failed during stop (status=$status) - skipping recovery',
+        );
+        if (lost) {
+          _noteMissedSync(streamKey, sessionId, status, sending);
+          // A missing session must not lose the final position: push it
+          // through the per-item progress endpoint instead of opening a new
+          // playback session for a book that is being stopped.
+          await _syncProgressWithoutSession(pos);
+        }
+        return;
+      }
       // Starting a new session makes the server close this one, and the
       // live source may stream through it. A failure that isn't "session
       // gone" is network trouble: keep the session, push progress through
@@ -15501,6 +15687,10 @@ class AudioPlayerService extends ChangeNotifier {
   /// The status [lostTimeListened] got there, or null when it never went out.
   Future<int?> _recoverSession(double currentTime, int lostTimeListened) async {
     if (_api == null || _currentItemId == null || _isLoadingNewItem) return null;
+    if (_stopping) {
+      debugPrint('[Player] Not recovering session: stop in progress');
+      return null;
+    }
     final api = _api!;
     final sessionItemId = _currentItemId!;
     final sessionEpisodeId = _currentEpisodeId;
@@ -19574,134 +19764,168 @@ class AudioPlayerService extends ChangeNotifier {
   Future<void> stop({bool keepSleepTimer = false}) async {
     final sw = Stopwatch()..start();
     debugPrint('[RemoveTrace] stop entry');
-    // A removal stops the old book in the background; the user can tap the
-    // next card before that stop finishes. Capture the session we are stopping
-    // so its later sync/close/engine-stop cannot tear down the new playback.
-    final stopGeneration = _playbackGeneration;
-    final stopItemId = _currentItemId;
-    final stopEpisodeId = _currentEpisodeId;
-    final stopSessionId = _playbackSessionId;
-    final stopApi = _api;
-    final stopPosition = _positionForProgressSave;
-    bool newerStartOwnsPlayback() =>
-        _playbackGeneration != stopGeneration ||
-        _currentItemId != stopItemId ||
-        _currentEpisodeId != stopEpisodeId;
-    // Background item reads (prewarm/refetch/backfill) and chapter prefetch
-    // must not hold the pipe while the session sync and close POSTs below run.
-    _api?.cancelBackgroundItemTransfers();
-    _cancelCachePrefetch();
-    _cancelPendingSessionClients();
-    _pausedForOffline = false;
-    clearShownPaused();
-    _cancelPauseStopTimer();
-    _endAdvanceBuffering();
-    final wasPlaying = _player?.playing ?? false;
-    // Save final position locally
-    if (stopItemId != null) {
-      final pos = stopPosition;
-      debugPrint(
-        '[Player] Saving on stop: ${(pos.inMilliseconds / 1000.0).toStringAsFixed(1)}s',
-      );
-      await _saveProgressLocal(pos);
-      // Credit the final playing tail before the push/close below. Skipped when
-      // stopped from a paused state so the idle span isn't counted.
-      if (wasPlaying) await _accrueListening(pos);
-      debugPrint(
-        '[RemoveTrace] stop local save+accrue ${sw.elapsedMilliseconds}ms',
-      );
-    }
-    if (newerStartOwnsPlayback()) {
-      debugPrint('[Player] stop abandoned before sync - a newer start owns playback');
-      if (stopSessionId != null && stopApi != null) {
-        unawaited(
-          stopApi.closePlaybackSession(stopSessionId).catchError((_) {}),
-        );
-        _forgetCachedSession(stopItemId, stopEpisodeId);
-      }
-      return;
-    }
-
-    // Check manual offline before syncing
-    final manualOffline =
-        (_prefs ?? await SharedPreferences.getInstance()).getBool(
-          'manual_offline_mode',
-        ) ??
-        false;
-
-    if (!manualOffline) {
-      // Try server sync. If stop() was called while already paused, we were
-      // not playing in the interval since the last sync - pass timeListened=0
-      // so the wall-clock diff doesn't inflate server listening stats.
-      if (stopSessionId != null && stopApi != null) {
-        _logEvent(PlaybackEventType.sessionEnd, detail: 'stop');
-        final syncStart = sw.elapsedMilliseconds;
-        await _syncToServer(
-          stopPosition,
-          timeListenedOverride: wasPlaying ? null : 0,
-        );
-        final syncMs = sw.elapsedMilliseconds - syncStart;
+    _stopping = true;
+    try {
+      // A removal stops the old book in the background; the user can tap the
+      // next card before that stop finishes. Capture the session we are stopping
+      // so its later sync/close/engine-stop cannot tear down the new playback.
+      final stopGeneration = _playbackGeneration;
+      final stopItemId = _currentItemId;
+      final stopEpisodeId = _currentEpisodeId;
+      final stopSessionId = _playbackSessionId;
+      final stopApi = _api;
+      final stopPosition = _positionForProgressSave;
+      bool newerStartOwnsPlayback() =>
+          _playbackGeneration != stopGeneration ||
+          _currentItemId != stopItemId ||
+          _currentEpisodeId != stopEpisodeId;
+      // Background item reads (prewarm/refetch/backfill) and chapter prefetch
+      // must not hold the pipe while the session sync and close POSTs below run.
+      _api?.cancelBackgroundItemTransfers();
+      _cancelCachePrefetch();
+      _cancelPendingSessionClients();
+      _pausedForOffline = false;
+      clearShownPaused();
+      _cancelPauseStopTimer();
+      _endAdvanceBuffering();
+      final wasPlaying = _player?.playing ?? false;
+      // Removing/stopping a book while it is still loading has no real position
+      // yet (the engine sits at zero until its start seek lands). Saving or
+      // syncing that would overwrite the book's saved place with 0:00, the same
+      // way pause() already guards against.
+      final stopState = _player?.processingState;
+      final stopWhileLoading = _isLoadingNewItem &&
+          (stopState == null ||
+              stopState == ProcessingState.idle ||
+              stopState == ProcessingState.loading);
+      // Silence the engine right away; the sync/close below can take hundreds
+      // of ms. The removal path no longer calls pause() itself (that ran a
+      // second server sync racing stop's close).
+      if (wasPlaying) {
         try {
-          debugPrint('[Player] Closing session (stop)');
-          await stopApi.closePlaybackSession(stopSessionId);
-          debugPrint(
-            '[RemoveTrace] stop sync ${syncMs}ms + close '
-            '${sw.elapsedMilliseconds - syncStart - syncMs}ms',
+          await _player?.pause();
+        } catch (_) {}
+        debugPrint('[RemoveTrace] stop early pause ${sw.elapsedMilliseconds}ms');
+      }
+      // Save final position locally
+      if (stopItemId != null && !stopWhileLoading) {
+        final pos = stopPosition;
+        debugPrint(
+          '[Player] Saving on stop: ${(pos.inMilliseconds / 1000.0).toStringAsFixed(1)}s',
+        );
+        await _saveProgressLocal(pos);
+        // Credit the final playing tail before the push/close below. Skipped when
+        // stopped from a paused state so the idle span isn't counted.
+        if (wasPlaying) await _accrueListening(pos);
+        debugPrint(
+          '[RemoveTrace] stop local save+accrue ${sw.elapsedMilliseconds}ms',
+        );
+      } else if (stopItemId != null) {
+        debugPrint(
+          '[Player] stop during load - keeping the saved position (no zero save)',
+        );
+      }
+      if (newerStartOwnsPlayback()) {
+        debugPrint('[Player] stop abandoned before sync - a newer start owns playback');
+        if (stopSessionId != null && stopApi != null) {
+          unawaited(
+            stopApi.closePlaybackSession(stopSessionId).catchError((_) {}),
           );
-        } catch (_) {
-          debugPrint('[RemoveTrace] stop sync ${syncMs}ms (close failed)');
+          _forgetCachedSession(stopItemId, stopEpisodeId);
         }
-        _forgetCachedSession(stopItemId, stopEpisodeId);
-      } else if (stopItemId != null && stopApi != null) {
-        await _progressSync.syncToServer(api: stopApi, itemId: stopItemId);
+        return;
       }
-    }
-    if (newerStartOwnsPlayback()) {
-      debugPrint('[Player] stop abandoned before local-session pause - a newer start owns playback');
-      return;
-    }
 
-    // Local-session play: push the final accrued listening, then finalize.
-    // Runs even under manual offline so the session is queued for replay.
-    if (_localSessionMode || _localSessionAccounting) {
-      bool pushed = false;
-      if (!manualOffline && _api != null) {
-        pushed = await LocalSessionService().pushActive(api: _api!);
+      // Check manual offline before syncing
+      final manualOffline =
+          (_prefs ?? await SharedPreferences.getInstance()).getBool(
+            'manual_offline_mode',
+          ) ??
+          false;
+
+      if (!manualOffline) {
+        // Try server sync. If stop() was called while already paused, we were
+        // not playing in the interval since the last sync - pass timeListened=0
+        // so the wall-clock diff doesn't inflate server listening stats.
+        if (stopSessionId != null && stopApi != null) {
+          _logEvent(PlaybackEventType.sessionEnd, detail: 'stop');
+          final syncStart = sw.elapsedMilliseconds;
+          if (!stopWhileLoading) {
+            await _syncToServer(
+              stopPosition,
+              timeListenedOverride: wasPlaying ? null : 0,
+            );
+          } else {
+            debugPrint(
+              '[Player] stop during load - skipping position sync so the saved '
+              'position is kept',
+            );
+          }
+          final syncMs = sw.elapsedMilliseconds - syncStart;
+          try {
+            debugPrint('[Player] Closing session (stop)');
+            await stopApi.closePlaybackSession(stopSessionId);
+            debugPrint(
+              '[RemoveTrace] stop sync ${syncMs}ms + close '
+              '${sw.elapsedMilliseconds - syncStart - syncMs}ms',
+            );
+          } catch (_) {
+            debugPrint('[RemoveTrace] stop sync ${syncMs}ms (close failed)');
+          }
+          _forgetCachedSession(stopItemId, stopEpisodeId);
+        } else if (stopItemId != null && stopApi != null) {
+          await _progressSync.syncToServer(api: stopApi, itemId: stopItemId);
+        }
       }
-      await LocalSessionService().finalizeActive(pushed: pushed);
-    }
+      if (newerStartOwnsPlayback()) {
+        debugPrint('[Player] stop abandoned before local-session pause - a newer start owns playback');
+        return;
+      }
 
-    if (newerStartOwnsPlayback()) {
-      debugPrint('[Player] stop abandoned before engine stop - a newer start owns playback');
-      return;
-    }
-    await _player?.stop();
-    debugPrint('[RemoveTrace] stop engine ${sw.elapsedMilliseconds}ms');
-    if (newerStartOwnsPlayback()) {
-      debugPrint('[Player] stop engine finished after a newer start - keeping its state');
-      return;
-    }
-    _onPlaybackStateChangedCallback?.call(false);
-    unawaited(_persistLastUserPlaying(false));
+      // Local-session play: push the final accrued listening, then finalize.
+      // Runs even under manual offline so the session is queued for replay.
+      if (_localSessionMode || _localSessionAccounting) {
+        bool pushed = false;
+        if (!manualOffline && _api != null) {
+          pushed = await LocalSessionService().pushActive(api: _api!);
+        }
+        await LocalSessionService().finalizeActive(pushed: pushed);
+      }
 
-    _clearState();
-    _chapters = [];
-    _handler?.updateChaptersQueue(const []);
-    // Cancel sleep timer when playback is stopped - unless the caller is
-    // handing off to Chromecast, where an armed timer should keep running
-    // against the cast session rather than vanish (GH #338).
-    if (!keepSleepTimer && SleepTimerService().isActive) {
-      SleepTimerService().cancel();
+      if (newerStartOwnsPlayback()) {
+        debugPrint('[Player] stop abandoned before engine stop - a newer start owns playback');
+        return;
+      }
+      await _player?.stop();
+      debugPrint('[RemoveTrace] stop engine ${sw.elapsedMilliseconds}ms');
+      if (newerStartOwnsPlayback()) {
+        debugPrint('[Player] stop engine finished after a newer start - keeping its state');
+        return;
+      }
+      _onPlaybackStateChangedCallback?.call(false);
+      unawaited(_persistLastUserPlaying(false));
+
+      _clearState();
+      _chapters = [];
+      _handler?.updateChaptersQueue(const []);
+      // Cancel sleep timer when playback is stopped - unless the caller is
+      // handing off to Chromecast, where an armed timer should keep running
+      // against the cast session rather than vanish (GH #338).
+      if (!keepSleepTimer && SleepTimerService().isActive) {
+        SleepTimerService().cancel();
+      }
+      // Release audio focus so other apps can use it - but not during casting,
+      // because deactivating the session can interfere with cast playback.
+      if (!ChromecastService().isCasting) {
+        debugPrint('[Battery] AudioSession DEACTIVATED (stop)');
+        try {
+          (await AudioSession.instance).setActive(false);
+        } catch (_) {}
+      }
+      debugPrint('[RemoveTrace] stop complete ${sw.elapsedMilliseconds}ms');
+    } finally {
+      _stopping = false;
     }
-    // Release audio focus so other apps can use it - but not during casting,
-    // because deactivating the session can interfere with cast playback.
-    if (!ChromecastService().isCasting) {
-      debugPrint('[Battery] AudioSession DEACTIVATED (stop)');
-      try {
-        (await AudioSession.instance).setActive(false);
-      } catch (_) {}
-    }
-    debugPrint('[RemoveTrace] stop complete ${sw.elapsedMilliseconds}ms');
   }
 
   /// Stop playback without saving progress — used by reset progress.

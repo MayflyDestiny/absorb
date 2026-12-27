@@ -8033,24 +8033,29 @@ class SettingsScreenState extends State<SettingsScreen> {
                     }
                   }
                   await dl.setCustomDownloadUri(treeUri);
+                  // Confirm the new location immediately; the folder walk can
+                  // take a moment on a large tree and shouldn't hold the
+                  // toast/dialog state back.
+                  final label = await dl.downloadLocationLabel;
+                  if (mounted) {
+                    setState(() => _downloadLocationLabel = label);
+                    showOverlayToast(context, l.downloadLocationSetTo(label),
+                        icon: Icons.folder_outlined);
+                  }
+                  final scanApi =
+                      mounted ? context.read<AuthProvider>().apiService : null;
                   // One-off scan of the chosen folder: recognize previously
                   // downloaded books (via the .absorb marker) and surface them.
                   // The api lets the service re-fetch covers lost to a data wipe.
                   final scan = await dl.scanAndRegisterExistingDownloads(
                     treeUri.toString(),
-                    api: mounted ? context.read<AuthProvider>().apiService : null,
+                    api: scanApi,
                   );
                   if (scan.recognized > 0 || scan.unknown > 0) {
                     if (mounted) {
                       await _askAboutExistingDownloads(
                           context, scan.recognized, scan.unknown);
                     }
-                  }
-                  final label = await dl.downloadLocationLabel;
-                  if (mounted) {
-                    setState(() => _downloadLocationLabel = label);
-                    showOverlayToast(context, l.downloadLocationSetTo(label),
-                        icon: Icons.folder_outlined);
                   }
                 },
               ),

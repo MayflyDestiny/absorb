@@ -219,6 +219,7 @@ class BookStats extends ChangeNotifier {
 
   bool isAdmin = false;
   bool serverLoading = false;
+  bool serverWideLoaded = false;
   List<BookUserStat> users = [];
 
   /// Progress through the per-user session scan, for the wait message.
@@ -272,19 +273,52 @@ class BookStatsService {
 
   /// Load [itemId]'s stats unless they are fresh or already loading; a
   /// caller arriving mid-load simply waits on the same work.
-  Future<void> ensureLoaded(String itemId, ApiService api,
-      {String? episodeId, required bool isAdmin, bool force = false}) {
+  ///
+  /// [loadServerWide] is false when only the book's own activity is needed
+  /// (opening a detail sheet): the admin server-wide scan downloads every
+  /// user's full session history (several MB), so it is deferred until the
+  /// stats sheet or the "other listeners" list actually asks for it.
+  Future<void> ensureLoaded(
+    String itemId,
+    ApiService api, {
+    String? episodeId,
+    required bool isAdmin,
+    bool force = false,
+    bool loadServerWide = true,
+  }) {
     final s = stats(itemId, episodeId: episodeId);
     final inFlight = s._inFlight;
-    if (inFlight != null) return inFlight;
+    if (inFlight != null) {
+      if (isAdmin && loadServerWide) {
+        // A detail sheet may have started the own-only load; when the stats
+        // sheet joins it, chain the admin scan after that load finishes
+        // instead of silently dropping the request.
+        return inFlight.then((_) => ensureLoaded(
+              itemId,
+              api,
+              episodeId: episodeId,
+              isAdmin: isAdmin,
+              force: force,
+              loadServerWide: true,
+            ));
+      }
+      return inFlight;
+    }
     final loadedAt = s._loadedAt;
-    if (!force &&
+    final fresh = !force &&
         loadedAt != null &&
         DateTime.now().difference(loadedAt) < _freshFor &&
-        (!isAdmin || s.isAdmin)) {
-      return Future.value();
+        (!isAdmin || s.isAdmin);
+    if (fresh) {
+      if (!(isAdmin && loadServerWide && !s.serverWideLoaded)) {
+        return Future.value();
+      }
+      final run = _loadServerWide(s, api, force: force)
+          .whenComplete(() => s._inFlight = null);
+      s._inFlight = run;
+      return run;
     }
-    final run = _load(s, api, isAdmin, force: force)
+    final run = _load(s, api, isAdmin, force: force, loadServerWide: loadServerWide)
         .whenComplete(() => s._inFlight = null);
     s._inFlight = run;
     return run;
@@ -354,6 +388,7 @@ class BookStatsService {
     ApiService api,
     bool isAdmin, {
     bool force = false,
+    bool loadServerWide = true,
   }) async {
     await _loadCache(s);
     if (api is BookOrbitApiService) {
@@ -367,7 +402,7 @@ class BookStatsService {
     // next open of the sheet shows the chart at once from this visit.
     await _saveCache(s);
     if (isAdmin) {
-      await _loadServerWide(s, api, force: force);
+      if (loadServerWide) await _loadServerWide(s, api, force: force);
     } else {
       s.checkedAt = DateTime.now().millisecondsSinceEpoch;
       await _saveCache(s);
@@ -547,6 +582,7 @@ class BookStatsService {
       s.users = found.values.toList()
         ..sort((a, b) => b.seconds.compareTo(a.seconds));
       s.checkedAt = DateTime.now().millisecondsSinceEpoch;
+      s.serverWideLoaded = true;
       await _saveCache(s);
     } catch (e) {
       debugPrint('[BookStats] server-wide scan failed for ${s.itemId}: $e');

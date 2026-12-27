@@ -7724,7 +7724,10 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
   /// BookOrbit keeps its own year in review for its own apps, so this one is
   /// put together from the session timeline and the reading history.
   @override
-  Future<YearReviewSource?> yearReviewSource(ReviewSpan span) async {
+  Future<YearReviewSource?> yearReviewSource(
+    ReviewSpan span, {
+    bool force = false,
+  }) async {
     try {
       final whole = span.wholeYear;
       final (timeline, yearly) =

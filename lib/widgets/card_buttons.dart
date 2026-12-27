@@ -2936,7 +2936,7 @@ class CardActionDelegate {
         );
       case 'remove':
         return CardWideButton(
-          icon: Icons.remove_circle_outline_rounded, label: (compact || short) ? l.remove : Wording.of(context).removeFromAbsorbing,
+          icon: Icons.remove_circle_outline_rounded, label: (compact || short) ? l.remove : Wording.from(l).removeFromAbsorbing,
           accent: Colors.red.shade300, isActive: true, alwaysEnabled: true, large: large, compact: compact, iconsOnly: iconsOnly,
           onTap: () { removeFromAbsorbing(); onRemoveExtra?.call(); },
         );
@@ -3145,7 +3145,7 @@ class CardActionDelegate {
         );
       case 'remove':
         return MoreMenuItem(
-          icon: Icons.remove_circle_outline_rounded, label: Wording.of(context).removeFromAbsorbing,
+          icon: Icons.remove_circle_outline_rounded, label: Wording.from(l).removeFromAbsorbing,
           accent: Colors.red.shade300,
           onTap: () { Navigator.pop(ctx); removeFromAbsorbing(); onRemoveExtra?.call(); },
         );

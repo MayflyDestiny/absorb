@@ -107,6 +107,7 @@ import 'settings_screen.dart';
 import 'app_shell_navigation_policy.dart';
 import '../widgets/library_picker_sheet.dart';
 import '../widgets/beta_logging_notice.dart';
+import '../widgets/download_location_prompt.dart';
 import '../widgets/welcome_sheet.dart';
 import '../widgets/whats_new_prompt.dart';
 import '../services/review_service.dart';
@@ -861,6 +862,8 @@ class _AppShellState extends State<AppShell>
     await WhatsNewPrompt.showIfUpdated(context);
     if (!mounted) return;
     await WelcomeSheet.showIfNeeded(context);
+    if (!mounted) return;
+    await DownloadLocationPrompt.showIfNeeded(context);
     if (!mounted) return;
     await BetaLoggingNotice.showIfPending(context);
   }

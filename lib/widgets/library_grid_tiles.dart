@@ -25,6 +25,7 @@ import 'library_list_row.dart';
 import '../utils/duration_format.dart';
 import '../services/upcoming_releases_service.dart';
 import '../services/serial_tracking_service.dart';
+import '../services/api_service.dart';
 import 'series_books_sheet.dart';
 import 'author_books_sheet.dart';
 import '../utils/local_path.dart';
@@ -37,6 +38,45 @@ import 'adaptive_modal.dart';
 // ═══════════════════════════════════════════════════════════════
 // Grid book tile (cover + title + author)
 // ═══════════════════════════════════════════════════════════════
+
+/// Starts the detail item read from a tile tap only when the cached item
+/// cannot already answer the detail sheet. A fresh full cached item is the
+/// common repeat-open case: fetching it again would spend 0.7-2.5 MB on a
+/// request the sheet immediately replaces with the same cached payload.
+Future<void> _prefetchDetailItemFromTile(
+  ApiService api,
+  String itemId,
+  LibraryProvider lib, {
+  Map<String, dynamic>? shelfItem,
+}) async {
+  int? expectedTs = lib.itemUpdatedAt(itemId);
+  final shelfTs = (shelfItem?['updatedAt'] as num?)?.toInt();
+  if (shelfTs != null && (expectedTs == null || shelfTs > expectedTs)) {
+    expectedTs = shelfTs;
+  }
+  try {
+    final cached = await api.getCachedLibraryItem(itemId);
+    final media = cached?['media'];
+    final hasFullPayload = media is Map &&
+        (((media['chapters'] as List?)?.isNotEmpty ?? false) ||
+            ((media['audioFiles'] as List?)?.isNotEmpty ?? false) ||
+            ((media['episodes'] as List?)?.isNotEmpty ?? false));
+    final cacheTs = (cached?['updatedAt'] as num?)?.toInt();
+    if (cached != null &&
+        cacheTs != null &&
+        expectedTs != null &&
+        cacheTs >= expectedTs &&
+        hasFullPayload) {
+      return;
+    }
+  } catch (_) {
+    // A broken cache must not block the normal prefetch path.
+  }
+  unawaited(
+    api.getLibraryItem(itemId, expanded: false).catchError((_) => null),
+  );
+}
+
 class GridBookTile extends StatefulWidget {
   final Map<String, dynamic> item;
   final double coverAspectRatio;
@@ -173,6 +213,18 @@ class _GridBookTileState extends State<GridBookTile> {
           if (lib.isPodcastItem(widget.item)) {
             EpisodeListSheet.show(context, widget.item);
           } else {
+            // Start the full item read on tap so the detail sheet joins the
+            // in-flight request instead of starting it after the open frame;
+            // chapters then arrive sooner.
+            final api = context.read<AuthProvider>().apiService;
+            if (api != null) {
+              unawaited(_prefetchDetailItemFromTile(
+                api,
+                itemId,
+                lib,
+                shelfItem: widget.item,
+              ));
+            }
             showBookDetailSheet(context, itemId, initialItem: widget.item);
           }
         }
@@ -1386,6 +1438,15 @@ class _LibraryBookListTileState extends State<LibraryBookListTile> {
           if (lib.isPodcastLibrary) {
             EpisodeListSheet.show(context, item);
           } else {
+            final api = context.read<AuthProvider>().apiService;
+            if (api != null) {
+              unawaited(_prefetchDetailItemFromTile(
+                api,
+                itemId,
+                lib,
+                shelfItem: item,
+              ));
+            }
             showBookDetailSheet(context, itemId);
           }
         }

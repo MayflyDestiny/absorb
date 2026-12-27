@@ -79,6 +79,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   final Set<String> _selected = {};
   bool _mergeLibraries = false;
   bool _metadataRefreshScheduled = false;
+  int _lastRegistryVersion = 0;
+  Timer? _externalReloadDebounce;
+  Future<void>? _loadInFlight;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
   _DownloadSort _sort = _DownloadSort.recent;
@@ -92,6 +95,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     // filled in by [_load] as they resolve. The static snapshot supplies the
     // previous sort keys so rows don't jump on the second open.
     final dl = DownloadService();
+    _lastRegistryVersion = dl.externalRegistryVersion;
+    dl.addListener(_onExternalRegistryChanged);
     final items = dl.downloadedItems;
     _items = items;
     _itemIds = {for (final item in items) item.itemId};
@@ -109,8 +114,29 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   @override
   void dispose() {
+    DownloadService().removeListener(_onExternalRegistryChanged);
+    _externalReloadDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// A folder scan (e.g. picking a custom download location) can restore audio
+  /// and ebook records from outside the normal download flow. Those records
+  /// change not just the live list but also this screen's cached sizes, sort
+  /// timestamps and exported-ebook ids, so reload the metadata without the
+  /// expensive file-validation walk. Regular progress ticks never bump the
+  /// version, so this stays a no-op during normal downloads.
+  void _onExternalRegistryChanged() {
+    final dl = DownloadService();
+    if (!mounted || dl.externalRegistryVersion == _lastRegistryVersion) return;
+    _lastRegistryVersion = dl.externalRegistryVersion;
+    // A folder scan bumps the version as each audio/ebook record is restored;
+    // debounce so N records trigger one metadata reload instead of N.
+    _externalReloadDebounce?.cancel();
+    _externalReloadDebounce = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted) return;
+      unawaited(_load(validate: false));
+    });
   }
 
   /// [validate] walks every downloaded file to drop entries whose audio was
@@ -119,14 +145,41 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   /// File.exists() per remaining track, which on a large library is seconds of
   /// queued IO for information we don't need.
   Future<void> _load({bool validate = true}) async {
+    final inFlight = _loadInFlight;
+    if (inFlight != null && !validate) return inFlight;
+    final future = _doLoad(validate: validate);
+    _loadInFlight = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_loadInFlight, future)) _loadInFlight = null;
+    }
+  }
+
+  Future<void> _doLoad({required bool validate}) async {
     final dl = DownloadService();
+    final sw = Stopwatch()..start();
+    // A folder scan (changing the download location) just walked the same
+    // tree; running validateDownloads immediately would probe every file a
+    // second time before the list can paint.
+    var doValidate = validate;
+    final lastScan = dl.lastScanAt;
+    if (doValidate &&
+        lastScan != null &&
+        DateTime.now().difference(lastScan) < const Duration(seconds: 20)) {
+      doValidate = false;
+      debugPrint(
+        '[DownloadTrace] skip validate after recent scan '
+        '(${DateTime.now().difference(lastScan).inMilliseconds}ms ago)',
+      );
+    }
     // Warm the ebook cache directory handle: the kept-ebook rows below (and
     // their share of the summary) read their sizes through the synchronous
     // accessor, which sees nothing until the handle exists.
     await hydrateEbookCacheDir();
     // Re-check downloaded files before rendering so entries whose audio was
     // deleted externally (SAF content URIs especially) drop off the list.
-    if (validate) await dl.validateDownloads();
+    if (doValidate) await dl.validateDownloads();
     final items = dl.downloadedItems;
     // Size / newest-timestamp are per-file synchronous stat calls. Run them on
     // a background isolate: opening a large download library used to block the
@@ -138,7 +191,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       // After our own delete, surviving rows already have their size / timestamp
       // / podcast flag cached. Re-stat-ing every remaining file is what made
       // removing one book out of a large library feel like a freeze.
-      final cached = !validate && _itemIds.contains(item.itemId);
+      final cached = !doValidate && _itemIds.contains(item.itemId);
       if (cached) {
         cachedIds.add(item.itemId);
       } else {
@@ -243,6 +296,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       _dropping.clear();
     });
     _storeSnapshot();
+    debugPrint(
+      '[DownloadTrace] load items=${items.length} validate=$doValidate '
+      'facets=${sw.elapsedMilliseconds}ms',
+    );
     // Resolve the on-device ebooks no record lists in the background: a cached
     // copy is a local read, a cache miss is a network fetch. Neither should
     // hold back the sizes/timestamps painted just above. Rows fade in as they
@@ -269,26 +326,49 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   /// Sizes for books in a custom folder and when each download was last used,
   /// filled in after the list is up since they mean reading every file's date.
   Future<void> _loadCleanupFacts(List<DownloadInfo> items) async {
+    final sw = Stopwatch()..start();
     final lib = context.read<LibraryProvider>();
+    final dl = DownloadService();
     final sizes = <String, int>{};
     final used = <String, DateTime?>{};
-    for (final info in items) {
-      final id = info.itemId;
-      if ((_fileSizes[id] ?? 0) == 0) {
-        final on = await DownloadService().onPhone(id);
-        sizes[id] = (on.audioBytes ?? 0) + (on.ebookBytes ?? 0);
+    // Each item does a FileStat.stat (via onPhone/downloadedAt) plus a saved
+    // timestamp read. Doing them serially on the main isolate made a large
+    // restored library take seconds to fill in cleanup chips; a bounded batch
+    // keeps the IO concurrent without opening hundreds of descriptors at once.
+    const concurrency = 8;
+    for (var start = 0; start < items.length; start += concurrency) {
+      final batch = items.skip(start).take(concurrency).toList();
+      final results = await Future.wait(batch.map((info) async {
+        final id = info.itemId;
+        final sizeFuture = (_fileSizes[id] ?? 0) == 0
+            ? dl.onPhone(id).then(
+                (on) => (on.audioBytes ?? 0) + (on.ebookBytes ?? 0),
+              )
+            : Future<int?>.value(null);
+        final progress = id.length > 36
+            ? lib.getEpisodeProgressData(id.substring(0, 36), id.substring(37))
+            : lib.getProgressData(id);
+        final usedFuture = DownloadCleanup.lastUsed(
+          info,
+          progressUpdatedMs: (progress?['lastUpdate'] as num?)?.toInt(),
+        );
+        return MapEntry(id, (size: await sizeFuture, used: await usedFuture));
+      }));
+      for (final entry in results) {
+        if (entry.value.size != null) sizes[entry.key] = entry.value.size!;
+        used[entry.key] = entry.value.used;
       }
-      final progress = id.length > 36
-          ? lib.getEpisodeProgressData(id.substring(0, 36), id.substring(37))
-          : lib.getProgressData(id);
-      used[id] = await DownloadCleanup.lastUsed(info,
-          progressUpdatedMs: (progress?['lastUpdate'] as num?)?.toInt());
+      if (!mounted) return;
     }
     if (!mounted) return;
     setState(() {
       _fileSizes = {..._fileSizes, ...sizes};
       _lastUsed = used;
     });
+    debugPrint(
+      '[DownloadTrace] cleanupFacts items=${items.length} '
+      'total=${sw.elapsedMilliseconds}ms',
+    );
   }
 
   Map<CleanupPick, Set<String>> _cleanupPicks() {

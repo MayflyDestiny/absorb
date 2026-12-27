@@ -83,11 +83,13 @@ public class MainMethodCallHandler implements MethodCallHandler {
             Map<String, String> headers = call.argument("headers");
             String cacheKey = call.argument("cacheKey");
             Number bytes = call.argument("bytes");
+            Number startPosition = call.argument("startPosition");
             AudioPlayer.prefetchToCache(
                 applicationContext,
                 url,
                 headers,
                 cacheKey,
+                startPosition == null ? 0L : startPosition.longValue(),
                 bytes == null ? 0L : bytes.longValue());
             result.success(null);
             break;

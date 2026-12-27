@@ -2850,7 +2850,7 @@ class ApiService {
       );
 
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        return await decodeJsonMap(response.body);
       }
     } catch (_) {}
     return null;
@@ -3421,6 +3421,15 @@ class ApiService {
   /// The media player a reading session is marked with.
   static const readingMediaPlayer = 'ebook-reader';
 
+  /// Absorb asks supporting servers to omit the unused expanded
+  /// `libraryItem` copy from `/play` responses (the optional gzip patch drops
+  /// it before JSON serialization). Older servers ignore the query parameter
+  /// and return the full response, which the client already handles.
+  String _playSessionUrl(String itemId, {String? episodeId}) {
+    final epPath = episodeId != null ? '/$episodeId' : '';
+    return '$_cleanBaseUrl/api/items/$itemId/play$epPath?absorbPlayLite=1';
+  }
+
   /// The shared `/play` request body, so the cancellable background variant
   /// sends exactly what the normal start sends.
   Map<String, dynamic> _playSessionBody({
@@ -3467,8 +3476,7 @@ class ApiService {
     NetBodyGate? bodyGate,
   }) async {
     final sw = Stopwatch()..start();
-    final epPath = episodeId != null ? '/$episodeId' : '';
-    final url = '$_cleanBaseUrl/api/items/$itemId/play$epPath';
+    final url = _playSessionUrl(itemId, episodeId: episodeId);
     try {
       await _ensureFreshAccessToken();
       final request = http.Request('POST', Uri.parse(url))
@@ -3520,8 +3528,7 @@ class ApiService {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     final sw = Stopwatch()..start();
-    final epPath = episodeId != null ? '/$episodeId' : '';
-    final url = '$_cleanBaseUrl/api/items/$itemId/play$epPath';
+    final url = _playSessionUrl(itemId, episodeId: episodeId);
     try {
       await _ensureFreshAccessToken();
       final request = http.Request('POST', Uri.parse(url))
@@ -3577,8 +3584,7 @@ class ApiService {
   }) async {
     final sw = Stopwatch()..start();
     try {
-      final epPath = episodeId != null ? '/$episodeId' : '';
-      final url = '$_cleanBaseUrl/api/items/$itemId/play$epPath';
+      final url = _playSessionUrl(itemId, episodeId: episodeId);
       debugPrint(
         '[ABS] Starting playback session: POST $url (forceDirectPlay: $forceDirectPlay, forceTranscode: $forceTranscode)',
       );
@@ -3652,6 +3658,37 @@ class ApiService {
     int? playMethod,
     bool preferPublicSession = true,
   }) {
+    // Fast path for the common cached-track shape: a direct ABS item-file
+    // contentUrl addressed through a live public session. Building the URL
+    // with string concat avoids Uri.parse twice and the canonical regex on
+    // every one of 1000-2700 tracks (measured 100-300 ms per start otherwise).
+    if (preferPublicSession &&
+        sessionId != null &&
+        sessionId.isNotEmpty &&
+        trackIndex != null &&
+        playMethod == 0 &&
+        _hasPublicSessionTracks) {
+      // Match the canonical `/api/items/[^/?#]+/file/[^/?#]+` path rule
+      // without Uri.parse or a regex on every track: query/fragment are
+      // excluded so an external URL only mentioning that path in a parameter
+      // never takes the public-session form.
+      var pathEnd = contentUrl.length;
+      final queryPos = contentUrl.indexOf('?');
+      final hashPos = contentUrl.indexOf('#');
+      if (queryPos >= 0 && queryPos < pathEnd) pathEnd = queryPos;
+      if (hashPos >= 0 && hashPos < pathEnd) pathEnd = hashPos;
+      final itemPos = contentUrl.indexOf('/api/items/');
+      if (itemPos >= 0 && itemPos < pathEnd) {
+        final itemStart = itemPos + 11;
+        final filePos = contentUrl.indexOf('/file/', itemStart);
+        if (filePos > itemStart &&
+            filePos + 6 < pathEnd &&
+            !contentUrl.substring(itemStart, filePos).contains('/') &&
+            !contentUrl.substring(filePos + 6, pathEnd).contains('/')) {
+          return '$_cleanBaseUrl/public/session/$sessionId/track/$trackIndex';
+        }
+      }
+    }
     // Canonical rule (see track_url.dart): an ABS item-file URL is identified
     // only by its server-relative path. Any authority or token baked into a
     // cached contentUrl is discarded here and re-derived from the current
@@ -4540,7 +4577,7 @@ class ApiService {
   }) async {
     final sw = Stopwatch()..start();
     try {
-      final url = '$_cleanBaseUrl/api/items/$itemId/play/$episodeId';
+      final url = _playSessionUrl(itemId, episodeId: episodeId);
       debugPrint(
         '[ABS] Starting episode session: POST $url (forceTranscode: $forceTranscode)',
       );
@@ -5391,6 +5428,7 @@ class ApiService {
     final sw = Stopwatch()..start();
     final streamed = await client.send(request).timeout(timeout);
     final headersMs = sw.elapsedMilliseconds;
+    final playLite = streamed.headers['x-absorb-play-lite'];
     debugPrint(
       '[NetPhase] $label headers=${headersMs}ms '
       'status=${streamed.statusCode} '
@@ -5401,7 +5439,8 @@ class ApiService {
       'vary=${streamed.headers['vary'] ?? '?'} '
       'cfCache=${streamed.headers['cf-cache-status'] ?? '?'} '
       'server=${streamed.headers['server'] ?? '?'} '
-      'cfRay=${streamed.headers['cf-ray'] ?? '?'}',
+      'cfRay=${streamed.headers['cf-ray'] ?? '?'}'
+      '${playLite != null ? ' playLite=$playLite' : ''}',
     );
     final remaining = timeout - Duration(milliseconds: headersMs);
     if (remaining <= Duration.zero) {
@@ -6986,9 +7025,169 @@ class ApiService {
     return null;
   }
 
+  static final Map<String, ({DateTime at, YearReviewSource source})>
+      _yearReviewCache = {};
+  static final Map<String, Future<YearReviewSource?>> _yearReviewInFlight = {};
+  static final Map<String, ({DateTime at, Map<String, dynamic> body})>
+      _listeningSessionsPageCache = {};
+  static final Map<String, Future<Map<String, dynamic>?>>
+      _listeningSessionsPageInFlight = {};
+  static List<Map<String, dynamic>>? _yearReviewProgressCache;
+  static DateTime? _yearReviewProgressAt;
+  static String? _yearReviewProgressKey;
+  static const _yearReviewCacheTtl = Duration(seconds: 90);
+  // Bumped on every clear so a fetch that started before the clear cannot
+  // repopulate the caches with pre-refresh data when it finishes.
+  static int _yearReviewCacheGeneration = 0;
+
+  String _yearReviewKey(ReviewSpan span) =>
+      '$_cleanBaseUrl|${tokenFp(_accessToken)}|${span.period.name}|'
+      '${span.from.millisecondsSinceEpoch}|${span.to.millisecondsSinceEpoch}|'
+      '${span.rolling}|${span.wholeYear ?? ''}';
+
+  /// Drop the short-lived review caches so a manual refresh reads the server
+  /// again instead of reusing the last aggregation.
+  void clearYearReviewCache() {
+    _yearReviewCacheGeneration++;
+    _yearReviewCache.clear();
+    _yearReviewInFlight.clear();
+    _listeningSessionsPageCache.clear();
+    _listeningSessionsPageInFlight.clear();
+    _yearReviewProgressCache = null;
+    _yearReviewProgressAt = null;
+    _yearReviewProgressKey = null;
+  }
+
+  /// One page of `/api/me/listening-sessions`, shared between every review
+  /// span (week/month/past year) that pages through the same history. The
+  /// server returns newest-first pages that do not depend on the span, so two
+  /// spans loading together used to fetch the same 300 KB pages twice.
+  Future<Map<String, dynamic>?> _listeningSessionsPage(
+    int page,
+    int perPage,
+  ) {
+    final key = '$_cleanBaseUrl|${tokenFp(_accessToken)}|$perPage|$page';
+    final cached = _listeningSessionsPageCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < _yearReviewCacheTtl) {
+      return Future.value(cached.body);
+    }
+    final running = _listeningSessionsPageInFlight[key];
+    if (running != null) return running;
+    final generation = _yearReviewCacheGeneration;
+    late final Future<Map<String, dynamic>?> future;
+    future = _fetchListeningSessionsPage(page, perPage).then((body) {
+      if (generation == _yearReviewCacheGeneration && body != null) {
+        final now = DateTime.now();
+        _listeningSessionsPageCache[key] = (at: now, body: body);
+        if (_listeningSessionsPageCache.length > 40) {
+          _listeningSessionsPageCache.removeWhere(
+            (_, v) => now.difference(v.at) > _yearReviewCacheTtl,
+          );
+          while (_listeningSessionsPageCache.length > 40) {
+            _listeningSessionsPageCache.remove(
+              _listeningSessionsPageCache.keys.first,
+            );
+          }
+        }
+      }
+      return body;
+    }).whenComplete(() {
+      if (generation == _yearReviewCacheGeneration &&
+          identical(_listeningSessionsPageInFlight[key], future)) {
+        _listeningSessionsPageInFlight.remove(key);
+      }
+    });
+    _listeningSessionsPageInFlight[key] = future;
+    return future;
+  }
+
+  Future<Map<String, dynamic>?> _fetchListeningSessionsPage(
+    int page,
+    int perPage,
+  ) async {
+    try {
+      final r = await _authGet(
+        Uri.parse(
+          '$_cleanBaseUrl/api/me/listening-sessions?itemsPerPage=$perPage&page=$page',
+        ),
+        timeout: const Duration(seconds: 45),
+      );
+      if (r.statusCode == 200) {
+        // A year page is now 1-1.6 MB decoded; keep that JSON parse off the UI
+        // isolate so it cannot stall the stats screen while the response
+        // arrives.
+        return await decodeJsonMap(r.body);
+      }
+      debugPrint(
+        '[API] Review: sessions page $page (perPage=$perPage) gave ${r.statusCode}',
+      );
+    } catch (e) {
+      debugPrint(
+        '[API] Review: sessions page $page (perPage=$perPage) failed: $e',
+      );
+    }
+    return null;
+  }
+
+  Future<List<Map<String, dynamic>>?> _yearReviewProgress() async {
+    final key = '$_cleanBaseUrl|${tokenFp(_accessToken)}';
+    final at = _yearReviewProgressAt;
+    if (_yearReviewProgressKey == key &&
+        at != null &&
+        DateTime.now().difference(at) < _yearReviewCacheTtl) {
+      return _yearReviewProgressCache;
+    }
+    final generation = _yearReviewCacheGeneration;
+    final me = await getMe();
+    final list = (me?['mediaProgress'] as List<dynamic>?)
+        ?.whereType<Map>()
+        .map((p) => Map<String, dynamic>.from(p))
+        .toList();
+    if (list != null && generation == _yearReviewCacheGeneration) {
+      _yearReviewProgressCache = list;
+      _yearReviewProgressAt = DateTime.now();
+      _yearReviewProgressKey = key;
+    }
+    return list;
+  }
+
   /// What a shareable review of [span] is built from. Null where the server
-  /// can't supply it or the fetch failed.
-  Future<YearReviewSource?> yearReviewSource(ReviewSpan span) async {
+  /// can't supply it or the fetch failed. Results are cached briefly and
+  /// concurrent callers (stats card + review screen, or a span switch) share
+  /// one fetch instead of re-paging the whole history each time.
+  Future<YearReviewSource?> yearReviewSource(
+    ReviewSpan span, {
+    bool force = false,
+  }) {
+    final key = _yearReviewKey(span);
+    if (!force) {
+      final cached = _yearReviewCache[key];
+      if (cached != null &&
+          DateTime.now().difference(cached.at) < _yearReviewCacheTtl) {
+        return Future.value(cached.source);
+      }
+      final running = _yearReviewInFlight[key];
+      if (running != null) return running;
+    }
+    final generation = _yearReviewCacheGeneration;
+    late final Future<YearReviewSource?> future;
+    future = _buildYearReviewSource(span).then((source) {
+      if (source != null && generation == _yearReviewCacheGeneration) {
+        _yearReviewCache[key] = (at: DateTime.now(), source: source);
+      }
+      return source;
+    }).whenComplete(() {
+      if (generation == _yearReviewCacheGeneration &&
+          identical(_yearReviewInFlight[key], future)) {
+        _yearReviewInFlight.remove(key);
+      }
+    });
+    _yearReviewInFlight[key] = future;
+    return future;
+  }
+
+  Future<YearReviewSource?> _buildYearReviewSource(ReviewSpan span) async {
     try {
       // Sessions come newest first, so paging stops at the first one from
       // before the span. Two days of slack cover a server in another time
@@ -6996,28 +7195,15 @@ class ApiService {
       const slack = Duration(days: 2);
       final from = span.from.subtract(slack).millisecondsSinceEpoch;
       final to = span.to.add(slack).millisecondsSinceEpoch;
-      final perPage = span.period == ReviewPeriod.year ? 500 : 100;
+      final perPage = switch (span.period) {
+        ReviewPeriod.year => 500,
+        ReviewPeriod.month => 500,
+        ReviewPeriod.week => 300,
+      };
       final sessions = <Map<String, dynamic>>[];
       var complete = true;
       for (var page = 0; ; page++) {
-        Map<String, dynamic>? body;
-        try {
-          final r = await _authGet(
-            Uri.parse(
-              '$_cleanBaseUrl/api/me/listening-sessions?itemsPerPage=$perPage&page=$page',
-            ),
-            timeout: const Duration(seconds: 45),
-          );
-          if (r.statusCode == 200) {
-            body = jsonDecode(r.body) as Map<String, dynamic>;
-          } else {
-            debugPrint(
-              '[API] Review: sessions page $page gave ${r.statusCode}',
-            );
-          }
-        } catch (e) {
-          debugPrint('[API] Review: sessions page $page failed: $e');
-        }
+        final body = await _listeningSessionsPage(page, perPage);
         if (body == null) {
           if (page == 0) return null;
           complete = false;
@@ -7038,10 +7224,7 @@ class ApiService {
         if (reachedOlder || list.isEmpty || page + 1 >= pages) break;
       }
 
-      final progress = ((await getMe())?['mediaProgress'] as List<dynamic>?)
-          ?.whereType<Map>()
-          .map((p) => Map<String, dynamic>.from(p))
-          .toList();
+      final progress = await _yearReviewProgress();
       int? finishedCount;
       if (progress == null) {
         final year = span.wholeYear;

@@ -261,6 +261,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
   // background channel answers null instead of queueing behind audio, and a
   // bounded retry picks it up once the pipe is free again.
   Timer? _itemFetchRetryTimer;
+  Timer? _deferredActiveFetchTimer;
   int _itemFetchRetries = 0;
   StreamSubscription<Duration>? _chapterTrackSub;
   int _lastChapterIdx = -1;
@@ -899,6 +900,19 @@ class AbsorbingCardState extends State<AbsorbingCard>
     });
   }
 
+  void _scheduleDeferredActiveFetch({bool force = false}) {
+    if (_deferredActiveFetchTimer != null) return;
+    _deferredActiveFetchTimer = Timer(const Duration(seconds: 2), () {
+      _deferredActiveFetchTimer = null;
+      if (!mounted || widget.preview || !_isPlaybackActive) return;
+      if (!widget.player.backgroundItemFetchAllowed) {
+        _scheduleDeferredActiveFetch(force: force);
+        return;
+      }
+      unawaited(_fetchChaptersIfNeeded(force: force));
+    });
+  }
+
   Future<void> _fetchChaptersIfNeeded({
     bool prioritize = false,
     bool force = false,
@@ -939,6 +953,18 @@ class AbsorbingCardState extends State<AbsorbingCard>
       // becomes active or when an ebook action asks for it.
       if (!prioritize && !_isPlaybackActive) return;
     } else if (widget.preview) {
+      return;
+    }
+    // A playback start owns the tunnel for its first bytes. The forced
+    // fetches (serial structure catch-up / server-revision refresh) used to
+    // run right when a card became active, and their 2-4 MB body raced the
+    // first audio range (start ready delayed 1.2-1.9 s in the 12-27 log).
+    // Wait until the player allows low-priority item reads again (steady
+    // playback or paused), then fill the card in.
+    if (!prioritize &&
+        _isPlaybackActive &&
+        !widget.player.backgroundItemFetchAllowed) {
+      _scheduleDeferredActiveFetch(force: force);
       return;
     }
     // Fetch full item to fill in whatever's missing / whatever changed.
@@ -1157,6 +1183,8 @@ class AbsorbingCardState extends State<AbsorbingCard>
     final wasPlaybackActive = _wasPlaybackActive;
     if (oldId != _itemId) {
       // Item changed — reset all stale state
+      _deferredActiveFetchTimer?.cancel();
+      _deferredActiveFetchTimer = null;
       _rawCoverScheme = null;
       _coverBrightness = null;
       _coverProvider = null;
@@ -1180,6 +1208,8 @@ class AbsorbingCardState extends State<AbsorbingCard>
     if (!nowPlaybackActive) {
       _itemFetchRetryTimer?.cancel();
       _itemFetchRetryTimer = null;
+      _deferredActiveFetchTimer?.cancel();
+      _deferredActiveFetchTimer = null;
     }
     if (oldId == _itemId && nowPlaybackActive && !wasPlaybackActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1329,10 +1359,18 @@ class AbsorbingCardState extends State<AbsorbingCard>
 
   @override
   void dispose() {
+    final route = _route;
+    final nav = route?.navigator;
     if (identical(MiniWindow.standby, this)) MiniWindow.standby = null;
     AbsorbingCard._all.remove(this);
     _unregisterShown();
+    _endLift();
     _removeGrowEntry();
+    if (route != null && nav != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive) nav.pop();
+      });
+    }
     _tvPlayFocus.dispose();
     _grow.dispose();
     LyricsService.instance.removeListener(_onWords);
@@ -1357,6 +1395,8 @@ class AbsorbingCardState extends State<AbsorbingCard>
     widget.player.removeListener(_onSpeedMaybeChanged);
     _chapterTrackSub?.cancel();
     _itemFetchRetryTimer?.cancel();
+    _deferredActiveFetchTimer?.cancel();
+    _deferredActiveFetchTimer = null;
     _discardBlurredCover();
     _placeholderBlurLease?.release();
     _edgeBarExpanded.dispose();
@@ -3219,6 +3259,7 @@ class AbsorbingCardState extends State<AbsorbingCard>
   bool? _liftCompact;
   Rect? _liftFrom;
   _CardLiftRoute? _route;
+  Completer<void>? _liftClosed;
   late final AnimationController _grow = AnimationController(vsync: this);
   OverlayEntry? _growEntry;
   bool _growSettling = false;
@@ -3319,12 +3360,40 @@ class AbsorbingCardState extends State<AbsorbingCard>
   void _endLift() {
     _route = null;
     widget.player.removeListener(_onPlaybackMoved);
-    if (!mounted || !_lifted) return;
-    setState(() {
-      _lifted = false;
-      _liftCompact = null;
-    });
-    AppShell.setExpandedOpen(false);
+    final wasLifted = _lifted;
+    // Always release the shell's expanded-player flag even when the card has
+    // already been removed from the list: a route closing after disposal used
+    // to return early here and leave the shell thinking the player was open.
+    if (wasLifted) AppShell.setExpandedOpen(false);
+    if (mounted && wasLifted) {
+      setState(() {
+        _lifted = false;
+        _liftCompact = null;
+      });
+    }
+    final closed = _liftClosed;
+    _liftClosed = null;
+    if (closed != null && !closed.isCompleted) closed.complete();
+  }
+
+  /// Collapse any in-flight full-screen lift before this card is removed. The
+  /// lift route renders from this State; disposing the State while the route
+  /// is still animating left a half-grown card stuck over the list.
+  Future<void> _closeLiftForRemoval() async {
+    if (!_lifted) return;
+    final done = _liftClosed ??= Completer<void>();
+    final route = _route;
+    if (route != null && route.isActive) {
+      route.navigator?.pop();
+    } else if (_growEntry != null) {
+      _grow.stop();
+      _removeGrowEntry();
+      _growSettling = false;
+      _endLift();
+    } else {
+      _endLift();
+    }
+    await done.future.timeout(const Duration(milliseconds: 600), onTimeout: () {});
   }
 
   _CardLiftRoute? _openLiftRoute({bool openedByDrag = false}) {
@@ -3625,18 +3694,21 @@ class AbsorbingCardState extends State<AbsorbingCard>
     debugPrint(
       '[RemoveTrace] card tap item=$_itemId current=${widget.player.currentItemId}',
     );
+    // If the full-screen player is opening/open for this card, collapse it
+    // first: its route renders from this State, and removing the list entry
+    // underneath it left a half-grown card frozen over the Absorbing page.
+    await _closeLiftForRemoval();
     if (!mounted) return;
     final lib = context.read<LibraryProvider>();
     // Use compound key for podcast episodes
     final key = _episodeId != null ? '$_itemId-$_episodeId' : _itemId;
-    // Put the card on its way first. Pausing and stopping the engine costs a
-    // beat, and the dismissal used to wait behind it, which is what read as
-    // the card hanging before it moved.
+    // Put the card on its way first. Stop handles local silence itself; calling
+    // pause() here as well used to run a second server sync that raced stop's
+    // close (404 -> a stray recovery /play during the next removal animation).
     await _playRemovalSnapshot();
     Future<void>? stopFuture;
     if (widget.player.currentItemId == _itemId) {
       context.read<AuthProvider>().apiService?.cancelBackgroundItemTransfers();
-      unawaited(widget.player.pause());
       // Server progress sync/close still runs inside stop(), but the removal
       // is a local decision; don't make the list wait for the network. The
       // notification is retargeted to the first remaining book once stop()
@@ -4151,15 +4223,19 @@ class _CardLiftRoute extends PageRoute<void> {
   }
 
   @override
-  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
-      KeepInsets(
-        child: _CardLiftHost(
-          progress: animation,
-          shownAt: _shownAt,
-          from: card._slotRect,
-          child: card._liftedBody(),
-        ),
-      );
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
+    // A removal can dispose the card while this route is still reversing;
+    // never render from a disposed State (its notifiers are already gone).
+    if (!card.mounted) return const SizedBox.shrink();
+    return KeepInsets(
+      child: _CardLiftHost(
+        progress: animation,
+        shownAt: _shownAt,
+        from: card._slotRect,
+        child: card._liftedBody(),
+      ),
+    );
+  }
 
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>

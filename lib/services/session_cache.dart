@@ -27,6 +27,42 @@ class SessionCache {
         : '${prefix}session_cache_$itemId';
   }
 
+  static String _activeSessionKey() {
+    final scope = UserAccountService().activeScopeKey;
+    final prefix = scope.isEmpty ? '' : '$scope:';
+    return '${prefix}session_cache_active_id';
+  }
+
+  /// The server keeps one live playback session per device; creating a new
+  /// one closes the previous. Remember which id is the newest so cached ids
+  /// from other books are not tried as `/public/session/<id>` sources after
+  /// the server already invalidated them (which cost a 404 stall before the
+  /// direct-file fallback took over).
+  static Future<String?> activeSessionId() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final id = prefs.getString(_activeSessionKey());
+      return (id == null || id.isEmpty) ? null : id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setActiveSessionId(String? id) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _activeSessionKey();
+      if (id == null || id.isEmpty) {
+        await prefs.remove(key);
+        return;
+      }
+      if (prefs.getString(key) == id) return;
+      await prefs.setString(key, id);
+    } catch (e) {
+      debugPrint('[SessionCache] Failed to set active session: $e');
+    }
+  }
+
   /// A URL kept for a later play must not keep the host or the access token it
   /// was minted with: the token rotates, the active server address can change
   /// (local LAN vs remote proxy), while the cached descriptor does not. Both

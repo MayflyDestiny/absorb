@@ -129,7 +129,16 @@ class ReaderFrame extends StatefulWidget {
   final ({Color bg, Color fg})? paper;
   final Widget child;
 
-  const ReaderFrame({super.key, required this.title, this.paper, required this.child});
+  /// Called the first time this reader reports its page is on screen.
+  final VoidCallback? onReady;
+
+  const ReaderFrame({
+    super.key,
+    required this.title,
+    this.paper,
+    required this.child,
+    this.onReady,
+  });
 
   /// The page is drawn, or never will be and there is something to say.
   static void ready(BuildContext context) => context.findAncestorStateOfType<_ReaderFrameState>()?._ready();
@@ -145,7 +154,9 @@ class _ReaderFrameState extends State<ReaderFrame> {
   bool _gone = false;
 
   void _ready() {
-    if (mounted && !_shown) setState(() => _shown = true);
+    if (!mounted || _shown) return;
+    setState(() => _shown = true);
+    widget.onReady?.call();
   }
 
   @override

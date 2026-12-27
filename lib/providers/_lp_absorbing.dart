@@ -3,6 +3,7 @@ part of 'library_provider.dart';
 mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
   int _staleSourceCleanupGeneration = 0;
   String? _lastStaleSourceCheckedKey;
+  Timer? _absorbingCacheSaveTimer;
 
   /// Books currently in Absorbing, straight from the local cache, for the
   /// repair picker's pinned group. Optionally limited to one library. No
@@ -93,20 +94,37 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
     }
   }
 
-  Future<void> _saveManualAbsorbing() async {
+  Future<void> _saveManualAbsorbing({bool writeCache = true}) async {
     _dedupeAbsorbingIds();
-    await ScopedPrefs.setStringList(
-        'absorbing_manual_adds', _manualAbsorbAdds.toList());
-    await ScopedPrefs.setStringList(
-      'absorbing_finished_manual_adds',
-      _finishedManualAbsorbAdds.toList(),
-    );
-    await ScopedPrefs.setStringList(
-        'absorbing_manual_removes', _manualAbsorbRemoves.toList());
-    await ScopedPrefs.setStringList(
-        'absorbing_seen_ids', _absorbingBookIds.toList());
-    await ScopedPrefs.setStringList('absorbing_item_cache_v2',
-        _absorbingItemCache.values.map((e) => jsonEncode(e)).toList());
+    // Write independent keys together instead of five sequential platform
+    // round trips; the removal animation runs on the same main isolate.
+    await Future.wait([
+      ScopedPrefs.setStringList(
+          'absorbing_manual_adds', _manualAbsorbAdds.toList()),
+      ScopedPrefs.setStringList(
+        'absorbing_finished_manual_adds',
+        _finishedManualAbsorbAdds.toList(),
+      ),
+      ScopedPrefs.setStringList(
+          'absorbing_manual_removes', _manualAbsorbRemoves.toList()),
+      ScopedPrefs.setStringList(
+          'absorbing_seen_ids', _absorbingBookIds.toList()),
+      if (writeCache)
+        ScopedPrefs.setStringList('absorbing_item_cache_v2',
+            _absorbingItemCache.values.map((e) => jsonEncode(e)).toList()),
+    ]);
+  }
+
+  /// The item cache is large and not needed to make a removal stick:
+  /// `absorbing_seen_ids` is written immediately, so a removed card cannot
+  /// come back even if the cache still has its old entry. Rewrite the cache
+  /// after the dismissal animation, coalescing rapid removals.
+  void _scheduleAbsorbingCacheSave() {
+    _absorbingCacheSaveTimer?.cancel();
+    _absorbingCacheSaveTimer = Timer(const Duration(milliseconds: 800), () {
+      _absorbingCacheSaveTimer = null;
+      unawaited(_saveManualAbsorbing());
+    });
   }
 
   static const _downloadSeenKey = 'download_seen_at';
@@ -879,9 +897,12 @@ mixin _AbsorbingMixin on ChangeNotifier, _StateMixin, _CoreMixin {
     // Paint the removal immediately; persisting the manual-remove list can
     // take hundreds of ms and must not hold the card on screen.
     notifyListeners();
-    await _saveManualAbsorbing();
+    final saveStart = sw.elapsedMilliseconds;
+    await _saveManualAbsorbing(writeCache: false);
+    _scheduleAbsorbingCacheSave();
     debugPrint(
-      '[RemoveTrace] provider remove $key saved ${sw.elapsedMilliseconds}ms',
+      '[RemoveTrace] provider remove $key saved ${sw.elapsedMilliseconds}ms '
+      '(prefs=${sw.elapsedMilliseconds - saveStart}ms, cache deferred)',
     );
     unawaited(_catchUpQueueAutoDownloads());
   }

@@ -19,8 +19,18 @@ class Wording {
   final bool classic;
   const Wording._(this._l, this.classic);
 
-  static Wording of(BuildContext context) =>
-      Wording._(AppLocalizations.of(context)!, classicWordingNotifier.value);
+  /// Uses the context's locale when available, and falls back safely when a
+  /// transient route (e.g. a dismissing bottom sheet) is already detached
+  /// from the Localizations ancestor. A null-safe fallback here avoids a
+  /// FlutterError frame during rapid sheet dismissal + card removal.
+  static Wording of(BuildContext context) {
+    final l = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+          Localizations.maybeLocaleOf(context) ??
+              AppLocalizations.supportedLocales.first,
+        );
+    return Wording._(l, classicWordingNotifier.value);
+  }
 
   /// For code that already holds the strings but has no context to hand -
   /// helpers called from a build method's callee, mostly.

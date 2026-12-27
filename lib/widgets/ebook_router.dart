@@ -114,6 +114,7 @@ Future<void> openEbookReader(
 }) async {
   final ext = ebookExt(ebookFile);
   final Widget viewer;
+  final readerReady = Completer<void>();
   ({Color bg, Color fg})? paper;
   if (ext == 'epub') {
     final themeId = await ScopedPrefs.getString(EbookReaderView.themeKey) ?? '';
@@ -123,6 +124,7 @@ Future<void> openEbookReader(
       itemId: itemId,
       title: title,
       ebookFile: ebookFile,
+      readerReady: readerReady.future,
       epubReader: (file) => EbookReaderView(
           itemId: itemId, title: title, ebookFile: file, openAtCfi: openAtCfi,
           findText: findText, findChapterHint: findChapterHint,
@@ -141,7 +143,16 @@ Future<void> openEbookReader(
     return;
   }
   final route = MaterialPageRoute<void>(
-      builder: (_) => SolidPopups(child: ReaderFrame(title: title, paper: paper, child: viewer)));
+      builder: (_) => SolidPopups(
+            child: ReaderFrame(
+              title: title,
+              paper: paper,
+              onReady: () {
+                if (!readerReady.isCompleted) readerReady.complete();
+              },
+              child: viewer,
+            ),
+          ));
   WebAddress.instance.opened(route, WebLocation.readerPopup(itemId));
   try {
     final closed = Navigator.of(context, rootNavigator: true).push(route);
@@ -160,12 +171,14 @@ class _EpubGate extends StatefulWidget {
   final String itemId;
   final String title;
   final Map<String, dynamic> ebookFile;
+  final Future<void> readerReady;
   final Widget Function(Map<String, dynamic> ebookFile) epubReader;
 
   const _EpubGate({
     required this.itemId,
     required this.title,
     required this.ebookFile,
+    required this.readerReady,
     required this.epubReader,
   });
 
@@ -177,6 +190,13 @@ class _EpubGateState extends State<_EpubGate> {
   bool _decided = false;
   File? _imageEpub;
   late Map<String, dynamic> _ebookFile = widget.ebookFile;
+  final Completer<void> _disposed = Completer<void>();
+
+  @override
+  void dispose() {
+    if (!_disposed.isCompleted) _disposed.complete();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -210,11 +230,11 @@ class _EpubGateState extends State<_EpubGate> {
               'instead of ${widget.ebookFile['ino']}');
           _ebookFile = readAlong;
         } else if (!ReadAlongFiles.looked(widget.itemId)) {
-          // A book not looked into yet gets its look in the background: a
-          // cached book must open at once, not wait out the full item fetch
-          // and EPUB probe first (that wait timed out at 5s on every open
-          // before the look was remembered).
-          unawaited(_lookForReadAlong(api));
+          // A book not looked into yet gets its look in the background once
+          // the reader has painted its first page: a cached book must open at
+          // once, and the EPUB scan must not race the first page's Range
+          // reads. A reader closed before that never starts the scan.
+          unawaited(_lookForReadAlongAfterReady(api));
         }
       }
       // The image-book check needs a real file, and a book with no local copy
@@ -249,14 +269,30 @@ class _EpubGateState extends State<_EpubGate> {
     if (imageEpub != null) ReaderFrame.ready(context);
   }
 
+  Future<void> _lookForReadAlongAfterReady(ApiService api) async {
+    await Future.any<void>([widget.readerReady, _disposed.future]);
+    if (!mounted) return;
+    // Let the first page settle its Range reads before scanning EPUBs.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (!mounted) return;
+    await _lookForReadAlong(api);
+  }
+
   Future<void> _lookForReadAlong(ApiService api) async {
-    // Let the first page paint before using the network for this look.
-    await Future<void>.delayed(const Duration(seconds: 2));
     try {
-      final item = await api.getLibraryItem(widget.itemId).timeout(const Duration(seconds: 12));
-      if (item == null) return;
+      // Reuse the item the detail sheet already fetched (or the disk cache);
+      // fall back to the light endpoint. The old default expanded fetch was a
+      // multi-MB payload competing with the first page's Range reads.
+      var item = await api.getCachedLibraryItem(widget.itemId);
+      if (!mounted) return;
+      item ??= await api
+          .getLibraryItem(widget.itemId, expanded: false)
+          .timeout(const Duration(seconds: 12));
+      if (!mounted || item == null) return;
       if (NarrationService.instance.hasReadAlongToLookFor(api, item)) {
-        await NarrationService.instance.findReadAlong(api, item).timeout(const Duration(seconds: 12));
+        await NarrationService.instance
+            .findReadAlong(api, item, cancelled: () => !mounted)
+            .timeout(const Duration(seconds: 12));
       } else {
         await ReadAlongFiles.remember(widget.itemId, checked: const []);
       }

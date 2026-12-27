@@ -163,10 +163,11 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
 
   OverlayEntry? _pendingRemovalEntry;
   Completer<void>? _pendingRemovalStart;
-  bool _pendingRemovalStarted = false;
   Timer? _pendingRemovalDisposeTimer;
-  // Starts at 1 so ordinary builds are untouched; reset to 0 before the list
-  // swap so the next card grows from the stack while the old one drops.
+  // Kept neutral: any removal may target a scrolled-to card, so the row must
+  // never shrink/grow on removal (that read as deformation). The snapshot
+  // overlay and page-clamped card layout handle the handoff.
+  // Starts at 1 so ordinary builds are untouched.
   late final AnimationController _removalStageController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 420),
@@ -213,17 +214,25 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
         style: _dismissStyle,
         start: start.future,
         onDone: () {
-          if (entry.mounted) entry.remove();
+          // Only the entry still owned by this state may be disposed. A slower
+          // dismissal finishing during a newer removal must not kill it, and
+          // OverlayEntry.remove() must never be called twice (mounted stays
+          // true until the next frame's unmount).
+          if (identical(_pendingRemovalStart, start)) {
+            _disposePendingRemovalSnapshot();
+          }
         },
       ),
     );
     overlay.insert(entry);
     _pendingRemovalEntry = entry;
     _pendingRemovalStart = start;
-    _pendingRemovalStarted = false;
-    // The next card must already sit at the back-of-stack size on the frame
-    // the list swaps, or it pops in at full size first.
-    _removalStageController.value = 0;
+    // A removal must never scale the row: a scrolled-to card is just as wide
+    // as the front one, so the old width heuristic squashed the row on
+    // back-of-list removals too. Keep the stage neutral; the list swap plus
+    // the page clamp in _styleCard keeps the replacement card at full size.
+    _removalStageController.stop();
+    _removalStageController.value = 1;
     _pendingRemovalDisposeTimer = Timer(const Duration(seconds: 2), () {
       if (!identical(_pendingRemovalStart, start)) return;
       debugPrint('[RemoveTrace] pending removal snapshot timed out');
@@ -237,13 +246,15 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     final entry = _pendingRemovalEntry;
     _pendingRemovalEntry = null;
     _pendingRemovalStart = null;
+    // `_pendingRemovalEntry` is cleared first, so this entry is removed once
+    // even if an old onDone or the timeout fires again.
     if (entry != null && entry.mounted) entry.remove();
     // A snapshot that never got its list change must not leave the stage
     // frozen at the back-of-stack size.
-    if (!_pendingRemovalStarted && _removalStageController.value == 0) {
+    if (_removalStageController.value < 1) {
+      _removalStageController.stop();
       _removalStageController.value = 1;
     }
-    _pendingRemovalStarted = false;
   }
 
   /// Captures the card the user is looking at while it sits still, so a
@@ -270,11 +281,10 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     if (start == null) return;
     _pendingRemovalDisposeTimer?.cancel();
     _pendingRemovalDisposeTimer = null;
-    _pendingRemovalStarted = true;
     if (!start.isCompleted) start.complete();
-    // The next card sits under the snapshot; scale it up from the stack while
-    // the old card drops away, matching the iOS card-stack dismissal.
-    _removalStageController.forward();
+    // Keep the stage neutral: the page clamp in _styleCard keeps the
+    // replacement card at full size while the snapshot dismisses.
+    _removalStageController.value = 1;
     // Warm the card that just took over, for the next removal.
     WidgetsBinding.instance.addPostFrameCallback((_) => _warmVisibleShot());
   }
@@ -422,7 +432,10 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
       alignment: Alignment.center,
       transform: Matrix4.identity()
         ..translate(translateX, 0.0, 0.0)
-        ..scale(scaleX, 1.0, 1.0),
+        // Uniform scale: squashing only X distorted the neighbouring card
+        // into a flattened sliver that stayed squashed when a rapid removal
+        // interrupted the stage animation.
+        ..scale(scaleX, scaleX, 1.0),
       child: Padding(padding: padding, child: child),
     );
   }
@@ -527,9 +540,9 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _pageReconcileScheduled = false;
       if (!mounted || !_pageController.hasClients) return;
-      final page = (_pageController.page ?? 0).round();
-      if (page != target) {
-        debugPrint('[PageTrace] jumpToPage $page->$target');
+      final rawPage = _pageController.page ?? 0;
+      if ((rawPage - target).abs() > 0.01) {
+        debugPrint('[PageTrace] jumpToPage ${rawPage.toStringAsFixed(2)}->$target');
         _pageController.jumpToPage(target);
       } else {
         debugPrint('[PageTrace] already on target $target');
@@ -1662,7 +1675,9 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
                                                   ? _frontMoveT
                                                   : 0.0;
                                           final page =
-                                              _livePage ?? (i + shift);
+                                              (_livePage ?? (i + shift))
+                                                  .clamp(0.0, (books.length - 1).toDouble())
+                                                  .toDouble();
                                           final card = _styleCard(
                                             rawDist: page - (i + shift),
                                             cardWidth: cardWidth,
@@ -1694,7 +1709,9 @@ class _AbsorbingScreenState extends State<AbsorbingScreen>
                                           builder: (context, child) {
                                             final at = movingIdx *
                                                 (1 - _frontMoveT);
-                                            final page = _livePage ?? at;
+                                            final page = (_livePage ?? at)
+                                                .clamp(0.0, (books.length - 1).toDouble())
+                                                .toDouble();
                                             return Positioned(
                                               left: (viewport.maxWidth -
                                                           cardWidth) /

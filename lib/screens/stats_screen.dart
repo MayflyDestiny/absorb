@@ -334,7 +334,13 @@ class _StatsScreenState extends State<StatsScreen>
       'totalListeningSessions': all.sessions,
       'numBooksFinished': books.booksFinished,
       'numBooksListened': books.booksOpened,
-      'booksWithCovers': [for (final b in books.books.take(30)) if (b.id.isNotEmpty) b.id],
+      'booksWithCovers': [
+        for (final b in books.books.take(30))
+          // Sessions can still name a book deleted from the library (the
+          // server keeps its listening history); its cover endpoint is 404,
+          // so leave it out of the cover strip instead of showing a blank tile.
+          if (b.id.isNotEmpty && lib.getProgressData(b.id) != null) b.id,
+      ],
       'topAuthors': [for (final a in books.topAuthors) {'name': a.name, 'time': a.seconds}],
       if (span.period == ReviewPeriod.year && top != null)
         'mostListenedMonth': {'month': span.bars[top].month - 1},
@@ -479,6 +485,7 @@ class _StatsScreenState extends State<StatsScreen>
         UserAccountService().activeScopeKey == accountScope;
     final api = context.read<AuthProvider>().apiService;
     final lib = context.read<LibraryProvider>();
+    if (force && api != null) api.clearYearReviewCache();
     final prefs = await SharedPreferences.getInstance();
     final statsCacheKey = ScopedPrefs.keyForScope(accountScope, _kStats);
     final sessionsCacheKey = ScopedPrefs.keyForScope(accountScope, _kSessions);

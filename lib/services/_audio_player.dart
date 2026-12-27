@@ -172,6 +172,7 @@ class AudioPlayer {
     Map<String, String>? headers,
     required String cacheKey,
     int bytes = 2 * 1024 * 1024,
+    int startPosition = 0,
   }) async {
     if (AppPlatform.isIOS) return;
     await ja.AudioPlayer.prefetchToCache(
@@ -179,6 +180,7 @@ class AudioPlayer {
       headers: headers,
       cacheKey: cacheKey,
       bytes: bytes,
+      startPosition: startPosition,
     );
   }
 

@@ -666,9 +666,14 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     // reader. Finding one only takes Sync position away.
     if (!PlayerSettings.isEbookOnly(item, countNarration: false)) {
       if (narration.hasReadAlongToLookFor(api, item)) {
-        unawaited(narration.findReadAlong(api, item).then((o) {
-          if (o != null && mounted) setState(() {});
-        }));
+        // Remote EPUB probing costs range requests and can run for seconds;
+        // let the detail sheet paint and start its item read first.
+        Future<void>.delayed(const Duration(milliseconds: 450), () {
+          if (!mounted) return;
+          unawaited(narration.findReadAlong(api, item).then((o) {
+            if (o != null && mounted) setState(() {});
+          }));
+        });
       }
       return;
     }
@@ -815,6 +820,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     if (widget.initialItem != null) {
       _item = widget.initialItem;
       _isLoading = false;
+      unawaited(_seedChaptersFromCache());
       _shortCopy = !widget.quick &&
           !context.read<LibraryProvider>().isOffline &&
           WholeBooks.of(context.read<AuthProvider>(), widget.itemId) == null;
@@ -856,6 +862,28 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
       final lib = context.read<LibraryProvider>();
       lib.observeSerialItem(widget.itemId, item, source: 'detail');
     } catch (_) {}
+  }
+
+  /// Runs a non-visual follow-up once the sheet/card has stopped moving.
+  /// The multi-MB item response already lands while the card is opening; the
+  /// network probes and similar-books work that follow it must not land on
+  /// the same frames as the first full-detail rebuild.
+  void _runWhenSettled(VoidCallback fn) {
+    final route = context.getInheritedWidgetOfExactType<BookDetailsCardScope>()?.route;
+    final wait = route == null
+        ? Future<void>.delayed(const Duration(milliseconds: 380))
+        : route.settled.timeout(
+            const Duration(milliseconds: 520),
+            onTimeout: () {},
+          );
+    unawaited(
+      wait.then((_) {
+        if (!mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) fn();
+        });
+      }),
+    );
   }
 
   @override
@@ -955,8 +983,15 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     final auth = context.read<AuthProvider>();
     final api = auth.apiService;
     if (api == null) return;
-    unawaited(BookStatsService.instance
-        .ensureLoaded(widget.itemId, api, isAdmin: auth.isAdmin));
+    // Detail paint only needs this book's own activity. The admin server-wide
+    // scan downloads every user's full session list (several MB), so leave it
+    // for the stats sheet / "other listeners" action.
+    unawaited(BookStatsService.instance.ensureLoaded(
+      widget.itemId,
+      api,
+      isAdmin: auth.isAdmin,
+      loadServerWide: false,
+    ));
   }
 
   Widget _listeningStatsBlock(BuildContext context, ColorScheme cs, TextTheme tt, Color accent, String title) {
@@ -1013,6 +1048,32 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
     setState(() {
       _rating = saved;
       _asin = saved['asin'] as String?;
+    });
+  }
+
+  /// A tile's item is minified (no chapters). The player/detail cache already
+  /// keeps chapters for books seen before, so paint those before the multi-MB
+  /// item GET lands.
+  Future<void> _seedChaptersFromCache() async {
+    final item = _item;
+    if (item == null) return;
+    final media = item['media'];
+    if (media is Map && ((media['chapters'] as List?)?.isNotEmpty ?? false)) {
+      return;
+    }
+    final chapters = await ChapterCache.read(widget.itemId);
+    if (chapters == null || chapters.isEmpty || !mounted) return;
+    final current = _item;
+    if (current == null) return;
+    final currentMedia = current['media'];
+    if (currentMedia is Map &&
+        ((currentMedia['chapters'] as List?)?.isNotEmpty ?? false)) {
+      return;
+    }
+    final merged = Map<String, dynamic>.from(currentMedia as Map? ?? const {});
+    merged['chapters'] = chapters;
+    setState(() {
+      _item = {...current, 'media': merged};
     });
   }
 
@@ -1231,7 +1292,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
             setState(() { _item = finalItem; _isLoading = false; _shortCopy = false; });
           }
           _observeSerialItem(finalItem);
-          unawaited(_probeNarration());
+          _runWhenSettled(() => unawaited(_probeNarration()));
           _loadCoverShape();
           if (BookDockInfo.of(finalItem)?.isWorking ?? false) {
             _dockPoll?.cancel();
@@ -1249,7 +1310,7 @@ class _BookDetailSheetContentState extends State<_BookDetailSheetContent> with S
           }
           if (api.isBookOrbit && !_similarLoaded && !ApiService.isBookDockItem(widget.itemId)) {
             _similarLoaded = true;
-            unawaited(_loadSimilar(api));
+            _runWhenSettled(() => unawaited(_loadSimilar(api)));
           }
           // Server item is in: the eBook pills can fade in via the grid's
           // trailing dynamic section on the rebuild this block triggers.

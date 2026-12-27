@@ -3,6 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'user_account_service.dart';
 
+/// Runs on a worker isolate: the manifest for a 2,000-file book encodes to
+/// tens of KB, and doing that on the UI isolate briefly stalls the sheet that
+/// just received the multi-MB item.
+String _encodeManifestData(Map<String, dynamic> data) => jsonEncode(data);
+
 /// A tiny per-book "start manifest": only what is needed to build a playable
 /// source - each file's `ino` and duration, and the book's total length.
 ///
@@ -25,7 +30,6 @@ import 'user_account_service.dart';
 /// existing paths.
 class PlaybackManifest {
   PlaybackManifest._();
-
   /// Matches the item cache's retention: the file ids stay valid as long as the
   /// item does, and a server-side re-upload refreshes the manifest on the next
   /// fetch anyway.
@@ -87,7 +91,7 @@ class PlaybackManifest {
         'savedAt': DateTime.now().millisecondsSinceEpoch,
       };
 
-      final encoded = jsonEncode(data);
+      final encoded = await compute(_encodeManifestData, data);
       final bytes = utf8.encode(encoded).length;
       if (bytes > _maxBytes) {
         debugPrint(

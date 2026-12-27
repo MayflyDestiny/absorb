@@ -204,8 +204,14 @@ class _YearReviewScreenState extends State<YearReviewScreen> {
   Widget _cover(ApiService api, ColorScheme cs, String bookId) {
     final blank = ColoredBox(color: cs.surfaceContainerHighest);
     if (bookId.isEmpty) return blank;
+    // A book deleted from the library still appears in old listening
+    // sessions, but its cover endpoint is 404. Draw the blank placeholder
+    // rather than firing a request that cannot succeed.
+    final lib = context.read<LibraryProvider?>();
+    if (lib != null && lib.getProgressData(bookId) == null) return blank;
     return CachedNetworkImage(
       imageUrl: api.getCoverUrl(bookId, width: 400),
+      memCacheWidth: 256,
       fit: BoxFit.cover,
       fadeInDuration: Duration.zero,
       placeholder: (_, __) => blank,

@@ -963,6 +963,7 @@ class DownloadService extends ChangeNotifier {
     ApiService? api,
   }) async {
     if (!Platform.isAndroid) return (recognized: 0, unknown: 0);
+    final sw = Stopwatch()..start();
     Map? res;
     try {
       res = await _storageChannel.invokeMethod<Map>('scanSafDirectory', {
@@ -972,6 +973,7 @@ class DownloadService extends ChangeNotifier {
       debugPrint('[Download] scanSafDirectory failed: $e');
       return (recognized: 0, unknown: 0);
     }
+    final scanMs = sw.elapsedMilliseconds;
     final known = (res?['known'] as List<dynamic>?) ?? const <dynamic>[];
     var recognized = 0;
     final alreadySeen = <String>{};
@@ -1017,16 +1019,31 @@ class DownloadService extends ChangeNotifier {
         debugPrint('[Download] scan entry failed: $e');
       }
     }
-    if (recognized > 0) {
-      await _save();
-      notifyListeners();
-    }
-
     // Restore ebook exports: metadata written at export time (`ebooks/` sibling
     // of the audiobooks) lets a scan after reinstall bring back the "exported"
     // state and the delete entry, even though the audio scan ignores ebooks.
+    final ebookSw = Stopwatch()..start();
     final ebookCount = await _restoreEbookExports(res?['ebooks']);
+    final ebookMs = ebookSw.elapsedMilliseconds;
     final unknown = (res?['unknownCount'] as num?)?.toInt() ?? 0;
+    // Notify once after both audio and ebook records are registered. A scan
+    // that only restores ebooks previously sent no notification at all, and
+    // even for audio the screen's cached ebook/size state stayed stale until
+    // the next full load (i.e. an app restart).
+    var saveMs = 0;
+    if (recognized > 0 || ebookCount > 0) {
+      final saveSw = Stopwatch()..start();
+      await _save();
+      saveMs = saveSw.elapsedMilliseconds;
+      _externalRegistryVersion++;
+      notifyListeners();
+    }
+    _lastScanAt = DateTime.now();
+    debugPrint(
+      '[DownloadTrace] scanAndRegister scan=${scanMs}ms '
+      'ebooks=${ebookMs}ms save=${saveMs}ms recognized=$recognized '
+      'ebookCount=$ebookCount unknown=$unknown total=${sw.elapsedMilliseconds}ms',
+    );
     // Cover bytes only ever lived in app-private storage (a data wipe deletes
     // them) and the marker holds a server URL, not the image, so re-fetch the
     // artwork for the restored records in the background.
@@ -1039,7 +1056,8 @@ class DownloadService extends ChangeNotifier {
   /// Returns how many copies were (re)registered.
   Future<int> _restoreEbookExports(dynamic rawEbooks) async {
     final entries = (rawEbooks as List<dynamic>?) ?? const <dynamic>[];
-    var restored = 0;
+    final rows =
+        <({String itemId, String fileUri, String? metaUri, String? version})>[];
     for (final entry in entries.cast<Map>()) {
       final meta = entry['meta'] as String?;
       final fileUri = entry['fileUri'] as String?;
@@ -1051,44 +1069,121 @@ class DownloadService extends ChangeNotifier {
         final m = jsonDecode(meta) as Map<String, dynamic>;
         final itemId = m['itemId'] as String?;
         if (itemId == null || itemId.isEmpty) continue;
-        await recordSavedEbook(itemId, fileUri, metaUri, m['ino'] as String?);
-        restored++;
+        rows.add((
+          itemId: itemId,
+          fileUri: fileUri,
+          metaUri: metaUri,
+          version: m['ino'] as String?,
+        ));
       } catch (e) {
         debugPrint('[Download] ebook scan entry failed: $e');
       }
     }
-    return restored;
+    if (rows.isEmpty) return 0;
+    await _recordSavedEbooksBatch(rows);
+    return rows.length;
+  }
+
+  /// One read-modify-write for every exported ebook found by a folder scan;
+  /// calling recordSavedEbook per file rewrote the prefs map N times.
+  Future<void> _recordSavedEbooksBatch(
+    List<({String itemId, String fileUri, String? metaUri, String? version})>
+        rows,
+  ) async {
+    final saved = await ScopedPrefs.getStringList('saved_ebooks');
+    var changed = false;
+    for (final r in rows) {
+      if (!saved.contains(r.itemId)) {
+        saved.add(r.itemId);
+        changed = true;
+      }
+    }
+    if (changed) await ScopedPrefs.setStringList('saved_ebooks', saved);
+    await _writeEbookRefs((refs) {
+      for (final r in rows) {
+        final versions = _toVersionMap(refs[r.itemId]);
+        versions[r.version ?? ''] = {
+          'uri': r.fileUri,
+          if (r.metaUri != null && r.metaUri!.isNotEmpty) 'meta': r.metaUri,
+        };
+        refs[r.itemId] = versions;
+      }
+    });
   }
 
   /// Re-fetch covers for restored downloads whose local cover is gone (e.g.
   /// after clearing app data and re-adding the download folder). Cover bytes
   /// only ever lived in app-private storage, and the marker stores a server URL
   /// rather than the image, so the artwork can only come back from the server.
-  /// Runs fire-and-forget; each cover that lands updates its record and notifies
-  /// listeners. Covers missing from a marker-identified download are skipped.
+  /// Runs fire-and-forget after a short idle delay; covers are fetched in
+  /// bounded batches with one `_save()` + `notifyListeners()` per batch instead
+  /// of one full SharedPreferences write and rebuild per book. Covers missing
+  /// from a marker-identified download are skipped.
   Future<void> _refreshMissingCovers(ApiService api) async {
+    final generation = ++_coverRefreshGeneration;
+    final sw = Stopwatch()..start();
+    // Give the route/scan IO a head start: a fresh download-location setup
+    // already has SAF stat calls and item GETs in flight, and this backfill
+    // used to compete with them for bandwidth and the main isolate.
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (generation != _coverRefreshGeneration) return;
     final ids = _downloads.entries
         .where((e) => e.value.status == DownloadStatus.downloaded)
         .map((e) => e.key)
         .toList();
-    for (final itemId in ids) {
-      if (syncLocalCoverProbe(itemId) != null) continue;
-      final info = _downloads[itemId];
-      if (info == null) continue;
-      // Podcast episodes are keyed `<itemId>-<episodeId>`; the cover endpoint
-      // wants the base 36-char item id (same rule as LibraryProvider).
-      final apiItemId = itemId.length > 36 ? itemId.substring(0, 36) : itemId;
-      try {
-        final path = await _cacheCover(
-            api, itemId, api.getCoverUrl(apiItemId, width: 800));
-        if (path == null) continue;
-        _downloads[itemId] = info.copyWith(localCoverPath: path);
-        await _save();
-        notifyListeners();
-      } catch (e) {
-        debugPrint('[Download] cover refresh failed for $itemId: $e');
+    const batchSize = 4;
+    var landedCount = 0;
+    var dirty = false;
+    for (var start = 0; start < ids.length; start += batchSize) {
+      if (generation != _coverRefreshGeneration) {
+        // A newer scan owns _downloads now; leave persistence to it so a stale
+        // backfill cannot write old-directory cover paths into the new registry.
+        return;
       }
+      final batch = ids.skip(start).take(batchSize).toList();
+      final results = await Future.wait(
+        batch.map((itemId) async {
+          if (syncLocalCoverProbe(itemId) != null) return null;
+          final info = _downloads[itemId];
+          if (info == null) return null;
+          // Podcast episodes are keyed `<itemId>-<episodeId>`; the cover
+          // endpoint wants the base 36-char item id (same rule as
+          // LibraryProvider).
+          final apiItemId =
+              itemId.length > 36 ? itemId.substring(0, 36) : itemId;
+          // Reuse the `ts` cache-buster from the stored URL when present so
+          // ABS sends `Cache-Control: private, max-age=86400` for the cover.
+          final ts = Uri.tryParse(info.coverUrl ?? '')?.queryParameters['ts'];
+          final updatedAt = ts != null ? int.tryParse(ts) : null;
+          try {
+            final path = await _cacheCover(
+              api,
+              itemId,
+              api.getCoverUrl(apiItemId, width: 800, updatedAt: updatedAt),
+            );
+            if (path == null) return null;
+            return MapEntry(itemId, info.copyWith(localCoverPath: path));
+          } catch (e) {
+            debugPrint('[Download] cover refresh failed for $itemId: $e');
+            return null;
+          }
+        }),
+      );
+      final landed = results.whereType<MapEntry<String, DownloadInfo>>();
+      if (landed.isEmpty) continue;
+      for (final entry in landed) {
+        _downloads[entry.key] = entry.value;
+        landedCount++;
+      }
+      dirty = true;
+      // Paint each batch as it lands, but pay the full-registry _save() once.
+      notifyListeners();
     }
+    if (dirty && generation == _coverRefreshGeneration) await _save();
+    debugPrint(
+      '[DownloadTrace] coverBackfill covers=$landedCount/${ids.length} '
+      'total=${sw.elapsedMilliseconds}ms',
+    );
   }
 
   Future<bool> _migrateOneDownload(DownloadInfo info, String? treeUri) async {
@@ -1502,6 +1597,23 @@ class DownloadService extends ChangeNotifier {
   // tally SAF space without a second native walk of the same content:// URIs.
   Map<String, int> _lastProbedSafSizes = const {};
   Map<String, int> get probedSafSizes => _lastProbedSafSizes;
+
+  /// Bumped when a folder scan/migration registers downloads from outside the
+  /// normal enqueue/finalize flow. Regular progress ticks also call
+  /// [notifyListeners], so the Manage Downloads screen uses this version to
+  /// tell "new records appeared" from "a byte counter moved" and re-run its
+  /// full metadata/size/ebook refresh only when needed.
+  int _externalRegistryVersion = 0;
+  int get externalRegistryVersion => _externalRegistryVersion;
+  // Bumped whenever a new folder scan starts a cover backfill so a stale
+  // backfill from the previous directory cannot keep writing into _downloads.
+  int _coverRefreshGeneration = 0;
+  DateTime? _lastScanAt;
+
+  /// When the user last picked/scanned a download folder. The downloads
+  /// screen uses this to skip an immediate full file-validation walk: the
+  /// scan just read the same tree.
+  DateTime? get lastScanAt => _lastScanAt;
 
   static const _storageChannel = MethodChannel('com.absorb.storage');
   static const _widgetChannel = MethodChannel('com.absorb.widget');

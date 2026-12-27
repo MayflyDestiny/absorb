@@ -171,6 +171,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         String url,
         Map<String, String> headers,
         String cacheKey,
+        long startPosition,
         long bytes
     ) {
         final SimpleCache cache = sCache;
@@ -205,7 +206,10 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                     .setCacheWriteDataSinkFactory(
                         new CacheDataSink.Factory()
                             .setCache(cache)
-                            .setFragmentSize(256 * 1024))
+                            // 64 KB fragments commit while a prefetch is
+                            // still running, so ExoPlayer can read what has
+                            // landed even if it starts before we finish.
+                            .setFragmentSize(64 * 1024))
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
                 if (cacheKey != null && !cacheKey.isEmpty()) {
                     final String key = cacheKey;
@@ -214,7 +218,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 source = cacheFactory.createDataSource();
                 DataSpec spec = new DataSpec.Builder()
                     .setUri(Uri.parse(url))
-                    .setPosition(0)
+                    .setPosition(startPosition)
                     .setLength(bytes)
                     .setKey(cacheKey == null ? "" : cacheKey)
                     .build();
@@ -227,6 +231,9 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                     total += read;
                     if (total >= bytes) break;
                 }
+                Log.d(TAG, "StreamCache prefetch done start=" + startPosition
+                    + " read=" + total + " ms="
+                    + (System.currentTimeMillis() - startedAt));
             } catch (Exception e) {
                 android.util.Log.w(TAG, "Prefetch failed after "
                     + (System.currentTimeMillis() - startedAt) + "ms for "
@@ -987,6 +994,27 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 final String key = customCacheKey;
                 cacheFactory.setCacheKeyFactory(dataSpec -> key);
             }
+            // Log cache hits in coarse 512KB steps so a start that still took
+            // a second can be told apart from one that missed the disk cache.
+            final long[] cachedBytes = {0};
+            final long[] loggedBytes = {0};
+            cacheFactory.setEventListener(new CacheDataSource.EventListener() {
+                @Override
+                public void onCachedBytesRead(long cacheSize, long bytesRead) {
+                    cachedBytes[0] += bytesRead;
+                    if (cachedBytes[0] - loggedBytes[0] >= 512 * 1024) {
+                        loggedBytes[0] = cachedBytes[0];
+                        Log.d(TAG, "StreamCache hit read="
+                            + (cachedBytes[0] / 1024) + "KB cache="
+                            + (cacheSize / (1024 * 1024)) + "MB");
+                    }
+                }
+
+                @Override
+                public void onCacheIgnored(int reason) {
+                    Log.d(TAG, "StreamCache ignored reason=" + reason);
+                }
+            });
             return cacheFactory;
         }
         return chunkedFactory;
