@@ -145,28 +145,26 @@ android {
             // picking the download for the device.
             //
             // The GMS-free (fdroid) flavor ships the same release with
-            // "-fdroid-" and ELF architecture names instead - aarch64 /
-            // armv7 / amd64, and "all" rather than "universal" for the
-            // every-ABI APK. The deliberately different tokens are the
-            // safety: an updater picks its download by those tokens, so a
-            // Google-services install can never be offered a GMS-free APK or
-            // the other way round, however old the updater is. (Installing
-            // the wrong flavor would put Google Play Services back on a
-            // device that asked not to have them, or break one that needs
-            // them.) The release workflow's fdroid staging step appends
-            // these names; this flavor's gradle name is what lands on the
-            // release directly.
+            // "-fdroid-" and the same Android ABI tokens (all-universal,
+            // arm64-v8a, armeabi-v7a, x86_64). The "-fdroid-" infix is the
+            // safety gate: the in-app updater filters assets by that token,
+            // so a Google-services install can never be offered a GMS-free
+            // APK or the other way round. (Installing the wrong flavor would
+            // put Google Play Services back on a device that asked not to
+            // have them, or break one that needs them.) The release
+            // workflow's fdroid staging step appends these names; this
+            // flavor's gradle name is what lands on the release directly.
             //
-            // Ordering: f sorts above g, so the GMS-free family sits on top
-            // of the page and this one below - on purpose. Within THIS family
-            // the every-ABI APK sorts first ("all-universal" rather than
-            // "universal" so it beats arm64-v8a/armeabi-v7a; the fdroid
-            // family's own order is the workflow's business). A prerelease
-            // "-pre" goes last on both families so the grouping survives beta
-            // lists. Updaters select by token and the fdroid marker, never by
-            // order, so the grouping costs them nothing. "-gms" is an
-            // addition only: the name still carries no fdroid tokens, so both
-            // current and shipped updaters classify these exactly as before.
+            // Ordering: "-fdroid-" sorts above "-gms-", so the GMS-free
+            // family sits on top of the page and this one below - on purpose.
+            // Within each family the every-ABI APK sorts first
+            // ("all-universal" rather than "universal" so it beats
+            // arm64-v8a/armeabi-v7a). A prerelease "-pre" goes last on both
+            // families so the grouping survives beta lists. Updaters select
+            // by ABI token plus the fdroid marker, never by order, so the
+            // grouping costs them nothing. "-gms" is an addition only: the
+            // name still carries no fdroid token, so both current and shipped
+            // updaters classify these exactly as before.
             val packageKind = abi ?: "all-universal"
             val flavorTag = when (variant.flavorName) {
                 "dev" -> "-dev"

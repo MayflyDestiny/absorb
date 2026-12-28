@@ -1,108 +1,185 @@
-# Absorb
+<h1 align="center">
+  Absorb
+</h1>
 
-一款基于 Audiobookshelf 的现代有声书客户端，提供卡片式播放体验。
+<p align="center"><b>一款基于 Audiobookshelf 的现代有声书客户端，提供卡片式播放体验</b></p>
 
-> 🤖 **本项目全部由 AI 开发，未经人工审核，稳定性无法保证；仅提供 Android 版本。**
+<p align="center">
+  <a href="#-截图">📸 截图</a>
+  &nbsp;•&nbsp;
+  <a href="#-功能特性">✨ 功能特性</a>
+  &nbsp;•&nbsp;
+  <a href="#-安装">⬇️ 安装</a>
+  &nbsp;•&nbsp;
+  <a href="#-服务端提速补丁可选">⚙️ 服务端提速补丁</a>
+  &nbsp;•&nbsp;
+  <a href="#-更新日志">📝 更新日志</a>
+</p>
+
+---
+
+> [!WARNING]
+> **本项目全部由 AI 开发，未经人工审核，稳定性无法保证；仅提供 Android 版本。**
+>
+> 改动范围广、缺少系统性回归测试，可能引入上游没有的 Bug、性能回退或机型兼容问题。请勿当作生产级软件使用，重要数据请自行备份。
 
 **本仓库**是 [pounat/absorb](https://github.com/pounat/absorb) 的 Fork，后续所有修改均由 AI（OpenCode / Claude Code）生成并提交，改动集中在 Android 平台的界面体验与功能增强。
 
-- ⚠️ **稳定性无法保证** — 改动范围广、缺少系统性回归测试，可能引入上游没有的 Bug、性能回退或机型兼容问题。请勿当作生产级软件使用，重要数据请自行备份。
 - 📱 **仅 Android 平台** — 只构建并发布 Android APK；不提供 iOS 构建，也未对 iOS 做过验证。如需 iOS 版本请使用上游仓库。
 - 🌐 **界面语言以简体中文为主** — 基础语言包继承自上游社区翻译，Fork 新增文案由 AI 翻译，其中部分中文经人工校对修饰。
 
 ---
 
-## 截图
+## 📱 支持平台
+
+| | 获取方式 |
+| --- | --- |
+| **Android 手机 / 平板** | [GitHub Releases](../../releases) 或 Obtainium；Android 7.0+，仅发布 APK |
+| **Android TV / Google TV** | 使用同一 APK（支持无触控与大屏布局），部分 32 位电视选 `armeabi-v7a` 包 |
+| **Android Auto** | 随手机端 APK 提供，需启用未知来源（见「安装」） |
+
+---
+
+## 📸 截图
 
 <p align="center">
-  <img src="screenshots/absorbing.png" width="200">
+  <img src="screenshots/absorbing.png" width="200" alt="收听卡片">
   &nbsp;
-  <img src="screenshots/library.png" width="200">
+  <img src="screenshots/home.png" width="200" alt="首页">
   &nbsp;
-  <img src="screenshots/details.png" width="200">
+  <img src="screenshots/library.png" width="200" alt="书库">
 </p>
 <p align="center">
-  <img src="screenshots/fullScreen.png" width="200">
+  <img src="screenshots/details.png" width="200" alt="书籍详情">
   &nbsp;
-  <img src="screenshots/stats.png" width="200">
+  <img src="screenshots/stats.png" width="200" alt="收听统计">
+  &nbsp;
+  <img src="screenshots/reader.png" width="200" alt="电子书阅读器">
+</p>
+<p align="center">
+  <img src="screenshots/readalong.png" width="200" alt="伴读">
+  &nbsp;
+  <img src="screenshots/settings.png" width="200" alt="设置">
+  &nbsp;
+  <img src="screenshots/appearance.png" width="200" alt="外观">
 </p>
 
-## 功能特性
+---
+
+## ✨ 功能特性
+
+**收听**
 
 - **卡片式播放器** — 全屏"正在收听"卡片替代传统播放界面
-- **Audiobookshelf 集成** — 连接自托管 Audiobookshelf 服务器
 - **离线播放** — 下载书籍，无需网络即可收听
 - **播客支持** — 带章节的播客，富 HTML 描述
-- **备份与恢复** — 导出所有设置到 `.absorb` 文件，支持账户凭证迁移
-- **多账户** — 登录多个服务器并切换
 - **睡眠定时器** — 可视化进度条、自动定时、摇一摇重置
 - **播放速度** — 精细滑块控制，按书记忆速度
 - **自动回退** — 可配置暂停后自动回退时长
 - **均衡器** — 内置音频 EQ，支持频段和预设
 - **书签** — 任意时刻保存和跳转
 - **章节导航** — 双进度条（全书 + 章节）
-- **搜索与筛选** — 全文搜索、按进度/类型/系列筛选、多种排序
-- **Audible 评分** — 在书籍上查看 Audible 星级评分
 - **自动播放下一集** — 自动继续系列中的下一本书或下一个播客
-- **Android Auto & Apple CarPlay** — 车载浏览和收听
-- **Chromecast** — 投屏播放（仅 Android）
-- **自定义请求头** — 适配反向代理
-- **OIDC/SSO 登录** — OpenID Connect 支持
-- **服务器管理** — 管理用户、备份、播客
 - **收听统计** — 追踪收听历史
-- **Audnexus 元数据** — 丰富封面、描述、系列信息
-- **发现即将上架** — 通过 Audible 目录发现系列新书
 - **笔记** — 按书籍或章节记录
 - **播放列表与收藏** — 创建自定义分组并播放
 - **最近播放** — 快速访问收听历史
+
+**书库**
+
+- **Audiobookshelf 集成** — 连接自托管 Audiobookshelf 服务器
+- **搜索与筛选** — 全文搜索、按进度/类型/系列筛选、多种排序
+- **Audible 评分** — 在书籍上查看 Audible 星级评分
+- **Audnexus 元数据** — 丰富封面、描述、系列信息
+- **发现即将上架** — 通过 Audible 目录发现系列新书
+
+**服务器与同步**
+
+- **备份与恢复** — 导出所有设置到 `.absorb` 文件，支持账户凭证迁移
+- **多账户** — 登录多个服务器并切换
+- **自定义请求头** — 适配反向代理
+- **OIDC/SSO 登录** — OpenID Connect 支持
+- **服务器管理** — 管理用户、备份、播客
 - **实时同步** — 通过 socket.io 同步进度、书库变更
+
+**其他设备**
+
+- **Android Auto & Apple CarPlay** — 车载浏览和收听
+- **Chromecast** — 投屏播放（仅 Android）
 - **桌面小组件** — Android 桌面正在播放小组件
 - **车载模式** — 大按钮驾驶 UI（无需 Android Auto）
+
+**外观与语言**
+
 - **国际化** — 支持多语言，界面以简体中文为主
-
-## 新增功能 / Fork Additions
-
-> 以下功能由 AI 在 Fork 后新增，原始项目不包含。仅打包 Android 版本。
-
-- **章节跳过** — 支持为单本书单独配置片头/片尾跳过时长（±1 秒步进），上一章按钮可选直接跳上一章或重启当前章
-- **章节级下载管理** — 支持单章/多章增量下载，保留已下载章节，可删除任意已下载章节
-- **章节跳转确认** — 章节跳转时的确认弹窗策略可配置
-- **下载确认弹窗** — 所有下载入口新增确认步骤，防止误触下载
-- **下载位置引导** — 首次下载时引导选择公共存储目录，适配 Scoped Storage
-- **下载暂停与取消** — 按钮展示暂停状态，运行中点击弹出暂停或取消对话框，实时进度条，关掉对话框即继续下载
-- **导出电子书** — 替代原「保存到设备」，可选择导出后删除本地副本；有声书归入 `audiobooks/`、导出电子书存入 `ebooks/`，重装应用后自动识别已导出文件
-- **网格/列表布局切换** — 图书馆支持网格和列表视图，每个媒体库独立记忆布局偏好
-- **封面状态标签** — 书籍卡片展示已下载章节占比
-- **睡眠定时器增强** — 新增时分滚轮选择器、摇一摇模式、淡入淡出策略
-- **完成徽章模式** — 封面右上角"已完成"徽章支持文字/仅图标/关闭三种显示
-- **缓存分项手动清理** — 设置页按封面/JSON/流式/会话/歌词/电子书分类清理，含残留临时文件清扫
-- **服务器日志本地化** — 支持多语言展示日志等级与过滤选项
-- **更新代理加速** — GitHub 下载、更新说明与更新日志可配置代理地址，APK 分块并行下载，支持改用浏览器下载
-- **设置布局自定义** — 拖拽调整设置区块顺序、隐藏不需要的区块
-- **电子书多版本** — 一本书存在多个电子书版本时可选择打开，长按版本将其设为默认（优先设为服务器默认并多设备同步；服务器不可修改时退化为仅本机的本地默认）
-- **电子书流式阅读** — EPUB/PDF 支持边下边读，分块写入磁盘缓存，无需先整本下载
-- **电子书删除管理** — 可单独删除已下载电子书而保留音频，文件管理支持左滑删除
-- **卡片滑动与移除动画** — 经典/轮播/堆叠三种滑动样式；移除动画可选甩出/抽走/下沉，独立于滑动样式
-- **全屏播放器** — 播放卡片原地长成全屏（真实布局无拉伸），下滑、箭头或返回键收起，起播自动全屏同源
-- **经典播放用语** — 界面用词可在「收听 / 正在收听」与「播放 / 正在播放」两套之间切换，全量中文化
-- **Expressive 样式** — Material 3 Expressive 风格开关：卡片圆角、按钮形状与按压回弹、加载动画、章节进度条
-- **章节音轨对齐** — 服务器更新音轨后章节未同步时（如删集后旧章节残留），自动按「每条音轨一章」重建服务器章节并即时生效（高级开关，默认关）；同时保存的进度按标题匹配重映射到新时间线，删集后不丢听
-- **正在收听修复与清理重复音轨** — 检查并迁移服务器已删除的「正在收听」卡片（进度、书签、电子书阅读进度与标注、下载记录），ABS 管理员可强制重新扫描正在收听/选书扫描，或原位清理重复音轨（不删除条目与文件）
-
-> 各项功能的问题修复与性能优化记录在[更新日志](#更新日志)中。
 
 ---
 
-## 多语言
+## ➕ 新增功能 / Fork Additions
+
+> 以下功能由 AI 在 Fork 后新增，原始项目不包含。仅打包 Android 版本。
+
+**播放与起播**
+
+- **章节跳过** — 单书片头/片尾跳过（±1 秒步进），上一章按钮可选跳上一章或重启本章
+- **章节跳转确认** — 章节跳转弹窗策略可配置
+- **全屏播放器** — 播放卡片原地展开全屏，下滑/箭头/返回键收起
+- **经典播放用语** — 「收听 / 正在收听」与「播放 / 正在播放」两套措辞可切换
+- **章节音轨对齐** — 音轨更新后自动重建章节并按标题重映射进度（默认关）
+- **正在收听修复** — 迁移失效卡片，管理员可强制扫描或原位清理重复音轨
+
+**下载与文件**
+
+- **章节级下载** — 单章/多章增量下载，可保留或删除已下载章节
+- **下载确认弹窗** — 所有下载入口增加确认，防止误触
+- **下载位置引导** — 首次下载引导选择公共存储目录，适配 Scoped Storage
+- **下载暂停与取消** — 运行中弹窗暂停/取消，带实时进度条
+- **导出电子书** — 音频与电子书分目录导出，重装后自动识别
+- **电子书多版本** — 多版本可选打开，长按设为默认（优先同步服务器）
+- **电子书流式阅读** — EPUB/PDF 边下边读，分块缓存无需整本下载
+- **电子书删除管理** — 单独删除已下载电子书并保留音频，支持左滑删除
+
+**界面与外观**
+
+- **网格/列表切换** — 书库支持两种布局，按媒体库独立记忆
+- **封面状态标签** — 书籍卡片显示已下载章节占比
+- **睡眠定时器增强** — 时分滚轮选择、摇一摇模式、淡入淡出策略
+- **完成徽章模式** — 封面「已完成」徽章可选文字/图标/关闭
+- **卡片滑动与移除动画** — 经典/轮播/堆叠滑动，甩出/抽走/下沉移除
+- **Expressive 样式** — Material 3 Expressive 圆角、按钮形变与按压回弹开关
+- **设置布局自定义** — 拖拽调整设置区块顺序、隐藏不需要的区块
+
+**维护与网络**
+
+- **缓存分项清理** — 按封面/JSON/流式/会话/歌词/电子书分类清理
+- **服务器日志本地化** — 多语言日志等级与过滤选项
+- **更新代理加速** — 可配置 GitHub 代理、APK 分块并行下载与浏览器下载
+
+> 各项功能的问题修复与性能优化记录在「更新日志」中。
+
+---
+
+## 🌐 多语言
+
+[![Crowdin](https://badges.crowdin.net/absorb/localized.svg)](https://crowdin.com/project/absorb)
 
 应用支持多种界面语言，可在设置中切换。基础语言包来自上游项目的 [Crowdin](https://crowdin.com/project/absorb) 社区翻译；本 Fork 新增功能的文案由 AI 翻译生成，其中中文经人工校对修饰，其余语言可能存在缺漏或不够准确。
 
-## 安装
+---
+
+## ⬇️ 安装
 
 [![GitHub Releases](https://img.shields.io/badge/GitHub_Releases-blue?style=for-the-badge&logo=github)](../../releases)
-[![Obtainium](https://img.shields.io/badge/Get_it_on-Obtainium-teal?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDJMMiAyMmgyMEwxMiAyeiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/pounat/absorb)
+[![Obtainium](https://img.shields.io/badge/Get_it_on-Obtainium-teal?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZD0iTTEyIDJMMiAyMmgyMEwxMiAyeiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=)](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/MayflyDestiny/absorb)
 
-> **注意：** 本 Fork 版本仅发布 Android APK，不提供 iOS 构建。如需 iOS 版本请使用原始仓库 [pounat/absorb](https://github.com/pounat/absorb)。
+> [!IMPORTANT]
+> 本 Fork 仅构建并发布 Android APK，不提供 iOS、Windows 或 Wear OS 手表端独立构建；如需这些平台请使用上游 [pounat/absorb](https://github.com/pounat/absorb)。
+
+### 手机 / 平板
+
+1. 从 [GitHub Releases](../../releases) 下载最新 APK，或使用 Obtainium 添加本仓库自动更新。
+2. 允许安装未知来源应用后完成安装（Android 7.0+）。
+3. 不确定 ABI 时下载 `universal` 通用包；也可按设备选 `arm64-v8a` / `armeabi-v7a` / `x86_64` 拆分包。
 
 ### Android Auto
 
@@ -113,12 +190,53 @@ Absorb 支持 Android Auto 车载浏览和收听。使用 GitHub 版本需要启
 > 3. 点击右上角三点菜单 → **开发者设置**
 > 4. 启用 **未知来源**
 
-## 环境要求
+### Android TV / Google TV
+
+应用支持遥控器操作与无触控大屏布局。多数电视需要 32 位包：
+
+1. 从 [GitHub Releases](../../releases) 下载 `armeabi-v7a` APK；通用 `universal` 包也能安装，但体积更大。
+2. 通过 U 盘、局域网传输或电视自带浏览器把 APK 放到电视上。
+3. 在电视设置中允许未知来源安装，再用文件管理器打开并完成安装。
+
+---
+
+## 📋 环境要求
 
 - [Audiobookshelf](https://www.audiobookshelf.org/) 服务器（自托管）
 - Android 7.0+
 
-## 许可证
+---
+
+## ⚙️ 服务端提速补丁（可选）
+
+[`deploy/`](deploy/) 存放 Absorb 配套的 **Audiobookshelf 服务端可选提速资源**。它不重建 ABS 镜像、不改 ABS 源码，通过 `NODE_OPTIONS` 在运行期为 `/api/*` 的 JSON 响应启用 gzip，并配合 Absorb 的 `/play?absorbPlayLite=1` 剔除客户端未使用的 `libraryItem` 字段，从而缩短冷启动起播时间。
+
+实测参考（随书库与网络变化）：
+
+| 场景 | 未启用 | 启用后 |
+| --- | --- | --- |
+| `GET /api/items/<id>?expanded=0` | 2.79 MB（identity 约 5.01 s） | 278 KB（gzip，约 0.57 s） |
+| `POST /api/items/<id>/play` | 7.25 MB（identity 约 15.99 s） | 239 KB 传输 / 2.31 MB 解码 |
+| 点击 → 播放 | 约 3.24 s | 约 1.96 s |
+| 音频 Range 请求 | `206`，无压缩 | `206`，无压缩 |
+
+> [!IMPORTANT]
+> `NODE_OPTIONS=--require` 只加载容器内的本地文件，远端地址仅用于下载；新增环境变量后需重建容器，`docker restart` 不会生效。
+>
+> 官方 ABS 客户端、旧版 Absorb 与未部署补丁的服务端均兼容；反向代理若已对 `/api` 的 JSON 开启 gzip，则无需部署。
+
+不同文件的用途、安装步骤与验证方法请进入对应说明查看。
+
+**入口：**
+
+- 作用说明、交互式安装、验收与故障排查：[`deploy/README.md`](deploy/README.md)
+- 交互式一键安装脚本：[`deploy/install-abs-gzip-patch.sh`](deploy/install-abs-gzip-patch.sh)
+- 核心补丁源码：[`deploy/abs-gzip-patch.js`](deploy/abs-gzip-patch.js)
+- Absorb Web 的 Nginx 配置模板：[`deploy/nginx/`](deploy/nginx/)
+
+---
+
+## 📜 许可证
 
 版权所有 (C) 2026 Nathan Poulson
 
@@ -130,20 +248,29 @@ Absorb 支持 Android Auto 车载浏览和收听。使用 GitHub 版本需要启
 
 ---
 
-## 更新日志
+## 📝 更新日志
 
 > 以下为 Fork 后由 AI 生成的主要变更记录，仅涉及 Android 平台修改。
 > 详细变更请查看 [CHANGELOG_FULL.md](CHANGELOG_FULL.md)
 
 <details>
-<summary><b>展开查看更新日志（精简版，v1.11.2+280 → v1.25.10+468）</b></summary>
+<summary><b>展开查看更新日志（精简版，v1.11.2+280 → v1.26.0）</b></summary>
+
+### v1.26.0 — 服务端提速补丁、文档重整与无 GMS 包命名统一
+
+- 服务端提速补丁新增交互式一键安装脚本：自动扫描并按可能性排序 ABS 容器，支持手动输入与扫描全部容器，安装前展示容器、路径与原/目标 `NODE_OPTIONS` 并二次确认
+- Compose 场景仅作用于选中服务（`up -d --no-deps`），覆盖文件冲突提前中止；`docker run` 容器重建前备份并脱敏展示、停止并移除旧容器，重建参数补齐网络别名、tmpfs、cap/security-opt 等
+- `abs-gzip-patch.js` 加固：`gzipSync` 失败先回退异步完整 gzip、再回退明文；正确解析 `Accept-Encoding` 的 `q=0`；跳过 206；缓冲区超阈值自动转流式；`res.json` 透传回调
+- GitHub 发布的无 Google 框架（fdroid）包统一使用 `all-universal` / `arm64-v8a` / `armeabi-v7a` / `x86_64` 后缀，保留 `-fdroid-` 区分风味；应用内更新器同时兼容旧 ELF 命名
+- 文档重整：README 补齐分平台安装说明（Android TV / Google TV、ABI 包选择等），截图改为 3×3 排版；新增 `deploy/README.md` 部署资源说明
+- 版本号 1.26.0+469
 
 ### v1.25.10+468 — 播放稳定性、冷启动减包与详情/统计提速
 
 - 修复快速移除「正在收听」卡片的变形/崩溃/卡顿，以及移除时误同步、0 覆盖进度等问题；移除保存改为并行偏好写入并延后 item cache 落盘
 - 修复缓存起播进度丢失、会话 ID 失效和切书进度条乱跳；卡片激活的章节/结构补拉延后到播放稳定后，`buildTrackUrl` 走公共会话快速路径，`AudioDiag` 校验播放代次与条目
 - 原生流式缓存新增命中/忽略日志；`prefetchToCache` 支持起始字节偏移与 64KB 分片提交
-- 无缓存冷启动 `/play` 带轻量标记，可选 ABS gzip 脚本剔除未用的 `libraryItem`；未部署脚本的服务端兼容
+- 无缓存冷启动 `/play` 带轻量标记；可选服务端补丁见 [deploy/README.md](deploy/README.md)（未部署时兼容）
 - 书库 tile 预取 item 前先查缓存新鲜度，避免重复请求
 - 详情/阅读与统计大包优化：ReadAlong 探测延后/可取消、详情只加载本书统计（管理员全库扫描延后）、manifest 编码与统计大页解码 isolate 化；统计分页 500/300，`yearReviewSource` 短时缓存与并发合并、已删除条目不再请求封面，年回顾封面限制解码内存
 - 阅读探测提速：`ReaderFrame` 首屏就绪回调、`NarrationService` 多槽位缓存远程 EPUB、zip 条目单次 Range；`Wording.of` 增加安全回退

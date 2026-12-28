@@ -39,8 +39,10 @@ const zlib = require('zlib');
 
   function installPlayLite(req, res) {
     if (!isPlayLiteRequest(req)) return;
+    if (typeof res.json !== 'function') return;
     const origJson = res.json.bind(res);
     res.json = function (body) {
+      const extra = Array.prototype.slice.call(arguments, 1);
       if (
         res.statusCode === 200 &&
         body &&
@@ -52,9 +54,9 @@ const zlib = require('zlib');
         const copy = { ...body };
         delete copy.libraryItem;
         res.setHeader('x-absorb-play-lite', '1');
-        return origJson(copy);
+        return origJson.apply(res, [copy].concat(extra));
       }
-      return origJson(body);
+      return origJson.apply(res, arguments);
     };
   }
 
@@ -67,6 +69,15 @@ const zlib = require('zlib');
     }
   }
 
+  function acceptsGzip(header) {
+    const value = String(header || '');
+    const match = /(?:^|,)\s*gzip\s*(?:;\s*q\s*=\s*([0-9.]+))?(?=,|$)/i.exec(value);
+    if (!match) return false;
+    if (match[1] === undefined) return true;
+    const q = Number(match[1]);
+    return Number.isFinite(q) && q > 0;
+  }
+
   function install(app) {
     if (!app || patchedApps.has(app)) return;
     patchedApps.add(app);
@@ -74,9 +85,7 @@ const zlib = require('zlib');
     app.use(function absJsonGzip(req, res, next) {
       installPlayLite(req, res);
       if (req.method === 'HEAD') return next();
-      if (!/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
-        return next();
-      }
+      if (!acceptsGzip(req.headers['accept-encoding'])) return next();
       if (!req.path.includes('/api/')) return next();
 
       const origWrite = res.write.bind(res);
@@ -85,22 +94,26 @@ const zlib = require('zlib');
       let decided = false;
       let mode = 'none'; // 'none' | 'buffer' | 'stream'
       let buffered = [];
+      let bufferedBytes = 0;
       let gz = null;
       let finished = false;
       let endCb = null;
       let pending = [];
       let pumping = false;
       let ending = false;
+      let ended = false;
 
       function eligible() {
         if (res.headersSent) return false;
         if (res.getHeader('content-encoding')) return false;
         const cc = String(res.getHeader('cache-control') || '').toLowerCase();
         if (cc.includes('no-transform')) return false;
-        const ct = String(res.getHeader('content-type') || '');
+        const ct = String(res.getHeader('content-type') || '').toLowerCase();
         if (!ct.includes('application/json')) return false;
         const status = res.statusCode || 200;
-        if (status === 204 || status === 205 || status === 304) return false;
+        if (status === 204 || status === 205 || status === 206 || status === 304) {
+          return false;
+        }
         return true;
       }
 
@@ -139,6 +152,7 @@ const zlib = require('zlib');
         });
         res.on('close', () => {
           if (gz && !finished) {
+            finished = true;
             pending = [];
             try {
               gz.destroy();
@@ -215,22 +229,39 @@ const zlib = require('zlib');
         }
       }
 
+      function appendBuffer(chunk, encoding) {
+        if (chunk == null) return;
+        const buf =
+          typeof chunk === 'string'
+            ? Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8')
+            : chunk;
+        buffered.push(buf);
+        bufferedBytes += buf.length;
+        if (bufferedBytes > STREAM_THRESHOLD) {
+          // Advertised Content-Length was wrong or missing; switch to streaming
+          // so a large body cannot pile up in memory before compression.
+          const queued = buffered;
+          buffered = [];
+          bufferedBytes = 0;
+          mode = 'stream';
+          startStream();
+          for (const item of queued) enqueueStream(item);
+        }
+      }
+
       function writeChunk(chunk, encoding) {
         if (chunk == null) return;
         if (mode === 'stream') {
           enqueueStream(chunk, encoding);
         } else {
-          buffered.push(
-            typeof chunk === 'string'
-              ? Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8')
-              : chunk,
-          );
+          appendBuffer(chunk, encoding);
         }
       }
 
       res.write = function (chunk, encoding, cb) {
         if (!decided) decide();
         if (mode === 'none') return origWrite(chunk, encoding, cb);
+        if (ending || ended || finished) return false;
         if (mode === 'stream' && !gz) startStream();
         writeChunk(chunk, encoding);
         if (mode === 'stream') pump();
@@ -247,6 +278,8 @@ const zlib = require('zlib');
           encoding = undefined;
         }
         if (!decided) decide();
+        if (ended) return res;
+        ended = true;
 
         if (mode === 'stream') {
           if (cb) endCb = cb;
@@ -259,9 +292,37 @@ const zlib = require('zlib');
 
         if (mode === 'buffer') {
           writeChunk(chunk, encoding);
+          if (mode === 'stream') {
+            if (cb) endCb = cb;
+            ending = true;
+            pump();
+            return res;
+          }
           const raw = Buffer.concat(buffered);
           buffered = [];
-          const gzBuf = zlib.gzipSync(raw, { level: GZIP_LEVEL });
+          bufferedBytes = 0;
+          let gzBuf;
+          try {
+            gzBuf = zlib.gzipSync(raw, { level: GZIP_LEVEL });
+          } catch (e) {
+            console.error('[abs-gzip] sync compress failed, retrying async gzip:', e);
+            zlib.gzip(raw, { level: GZIP_LEVEL }, (err, buf) => {
+              if (err || !buf) {
+                console.error('[abs-gzip] async compress failed, sending identity:', err);
+                try {
+                  origEnd(raw, undefined, cb);
+                } catch (_) {}
+                return;
+              }
+              addVary(res);
+              res.setHeader('content-encoding', 'gzip');
+              res.setHeader('content-length', buf.length);
+              try {
+                origEnd(buf, undefined, cb);
+              } catch (_) {}
+            });
+            return res;
+          }
           addVary(res);
           res.setHeader('content-encoding', 'gzip');
           res.setHeader('content-length', gzBuf.length);

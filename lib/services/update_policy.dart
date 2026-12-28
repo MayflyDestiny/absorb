@@ -44,14 +44,16 @@ const supportedAndroidUpdateAbis = <String>{
   'x86_64',
 };
 
-/// The GMS-free release names its APKs after the ELF architecture rather than
-/// the Android ABI (`-fdroid-aarch64.apk`), so neither flavor can be handed
-/// the other's file - installing the wrong kind would put Google Play Services
-/// back on a device that asked not to have them.
-const fdroidAbiTokens = <String, String>{
-  'armeabi-v7a': 'armv7',
-  'arm64-v8a': 'aarch64',
-  'x86_64': 'amd64',
+/// The GMS-free release uses the same Android ABI tokens as the
+/// Google-services one and is separated solely by the `-fdroid-` filename
+/// marker. Older releases used ELF architecture names (`aarch64`, `armv7`,
+/// `amd64`), so both spellings stay accepted for fdroid lookups. Installing
+/// the wrong flavor would put Google Play Services back on a device that asked
+/// not to have them.
+const fdroidAbiTokens = <String, List<String>>{
+  'armeabi-v7a': ['armeabi-v7a', 'armv7'],
+  'arm64-v8a': ['arm64-v8a', 'aarch64'],
+  'x86_64': ['x86_64', 'amd64'],
 };
 
 UpdateReleaseAsset? selectAndroidUpdateAsset({
@@ -66,15 +68,21 @@ UpdateReleaseAsset? selectAndroidUpdateAsset({
 
   for (final abi in supportedAbis.map((value) => value.toLowerCase())) {
     if (!supportedAndroidUpdateAbis.contains(abi)) continue;
-    final token = fdroid ? fdroidAbiTokens[abi]! : abi;
+    final tokens = fdroid ? fdroidAbiTokens[abi]! : [abi];
     for (final asset in apks) {
-      if (_hasFilenameToken(asset.name, token)) return asset;
+      if (tokens.any((token) => _hasFilenameToken(asset.name, token))) {
+        return asset;
+      }
     }
   }
 
-  final universal = fdroid ? 'all' : 'universal';
+  final universalTokens = fdroid
+      ? const ['all-universal', 'universal', 'all']
+      : const ['all-universal', 'universal'];
   for (final asset in apks) {
-    if (_hasFilenameToken(asset.name, universal)) return asset;
+    if (universalTokens.any((token) => _hasFilenameToken(asset.name, token))) {
+      return asset;
+    }
   }
 
   if (apks.length == 1 && !_isAbiSpecific(apks.single.name, fdroid)) {
@@ -111,8 +119,7 @@ int compareUpdateVersions(String a, String b) {
 String androidUpdatePackageLabel(UpdateReleaseAsset asset) {
   var packageKind = 'Universal';
   for (final entry in fdroidAbiTokens.entries) {
-    if (_hasFilenameToken(asset.name, entry.key) ||
-        _hasFilenameToken(asset.name, entry.value)) {
+    if (entry.value.any((token) => _hasFilenameToken(asset.name, token))) {
       packageKind = entry.key;
       break;
     }
@@ -134,7 +141,12 @@ String androidUpdatePackageLabel(UpdateReleaseAsset asset) {
 bool _isFdroidAsset(String name) => _hasFilenameToken(name, 'fdroid');
 
 bool _isAbiSpecific(String name, bool fdroid) {
-  final tokens = fdroid ? fdroidAbiTokens.values : supportedAndroidUpdateAbis;
+  final tokens = fdroid
+      ? [
+          ...supportedAndroidUpdateAbis,
+          ...fdroidAbiTokens.values.expand((entry) => entry),
+        ]
+      : supportedAndroidUpdateAbis.toList();
   return tokens.any((token) => _hasFilenameToken(name, token));
 }
 

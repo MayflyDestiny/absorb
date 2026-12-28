@@ -3,10 +3,33 @@
 本文件记录 [pounat/absorb](https://github.com/pounat/absorb) Fork 之后由 AI 生成的全部变更，按发布版本倒序排列，仅涉及 Android 平台。
 
 - Fork 基线：`v1.11.2+280`（上游 `284e16c`）
-- 最新版本：`v1.25.10+468`
-- 摘要版见 [README.md](README.md#更新日志)
+- 最新版本：`v1.26.0+469`
+- 摘要版见 [README.md](README.md#-更新日志)
 
 > 版本号以 `pubspec.yaml` 为准。少数提交信息里写的版本号与实际 `pubspec.yaml` 不一致（例如 `a709776` 写 1.21.8+380、实际 1.21.8+381；`6b09bfe` 写 1.21.9+385、实际 1.21.10+386），本文件采用 `pubspec.yaml` 的值。
+
+---
+
+## v1.26.0 — 服务端提速补丁、文档重整与无 GMS 包命名统一
+
+2026-12-29
+
+本次更新服务端提速补丁的安装与运行稳定性、发布包命名统一，以及说明文档重整。
+
+**服务端提速补丁与安装脚本**
+
+- 新增交互式一键安装脚本 `deploy/install-abs-gzip-patch.sh`：自动扫描容器并按疑似 ABS 可能性排序，支持手动输入或扫描全部容器（含已停止）；安装前展示容器名、目标路径、原 `NODE_OPTIONS` 与合并结果并二次确认
+- 仅 Docker 环境适用：校验容器运行状态与名称；检测到 Compose 标签但缺少 `docker compose` 插件时直接中止；`--source` 仅允许 HTTPS
+- Compose 场景按容器标签定位服务，仅写 `docker-compose.override.yml` 并 `up -d --no-deps` 重建选中服务，同项目其它容器不受影响；已有覆盖文件冲突或结构不符时提前中止，不触碰容器
+- 普通 `docker run` 容器：备份 `inspect`（权限 600，当前目录不可写时回退 `$HOME`）→ 生成并校验重建命令 → 对敏感环境变量脱敏后预览并再次确认 → 停止移除旧容器后重建；补全网络别名、多网络连接、tmpfs、cap-drop、security-opt、sysctls、资源限制等参数，并固定原镜像 ID
+- `deploy/abs-gzip-patch.js` 加固：`gzipSync` 异常时先回退异步完整 gzip，仍失败再回退明文；正确解析 `Accept-Encoding` 的 `q=0`；Content-Type 不区分大小写；跳过 206；缓冲区超过 64 KB 自动转流式；`res.json` 透传额外参数；避免重复 `end` 与结束后写入
+
+**发布包命名与更新检查**
+
+- GitHub 发布的 GMS-free（fdroid）APK 改用与 `-gms-` 家族统一的 Android ABI 后缀：`all-universal`、`arm64-v8a`、`armeabi-v7a`、`x86_64`，保留 `-fdroid-` 作为风味隔离标识
+- `update_policy.dart` 同时兼容新 Android ABI 命名与旧 ELF 命名（`aarch64` / `armv7` / `amd64` / `all`），新旧版本应用与旧资产均可正确匹配
+- 说明文档重整：新增 `deploy/README.md` 部署资源说明；主 README 补齐 Android TV / Google TV、ABI 包选择等分平台安装说明，截图改为 3×3 排版
+- 版本号 1.26.0+469
 
 ---
 

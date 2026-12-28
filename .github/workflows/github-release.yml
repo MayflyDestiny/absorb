@@ -143,26 +143,26 @@ jobs:
           PRE: ${{ steps.version.outputs.pre }}
         run: |
           mkdir -p "$RUNNER_TEMP/fdroid"
-          # ELF architecture names instead of the Android ones on purpose: the
-          # in-app updater picks a release asset by `universal` / `arm64-v8a` /
-          # `armeabi-v7a` / `x86_64` filename tokens, and it must never offer
-          # this build to someone on the Google-services flavor.
+          # Both families now use the same Android ABI tokens
+          # (all-universal / arm64-v8a / armeabi-v7a / x86_64). Flavor safety
+          # is carried by the `-fdroid-` infix: the in-app updater filters
+          # assets by that token and only ever offers `-fdroid-*` to a
+          # GMS-free install and `-gms-*` / unmarked to a Google-services one.
           #
           # GitHub lists release assets alphabetically, so the names decide the
-          # order: `fdroid-` sorts above `-gms-` (the maintainer wants the
+          # order: `-fdroid-` sorts above `-gms-` (the maintainer wants the
           # GMS-free family on top), and `-pre` goes last on BOTH families so
-          # prereleases keep that same grouping instead of
-          # `462-gms-...-pre` sorting above `462-pre-fdroid-...`.
+          # prereleases keep that same grouping.
           D="${FNAME%-pre}"
           SUFFIX=""; [ "$PRE" = "true" ] && SUFFIX="-pre"
           mv build/app/outputs/flutter-apk/app-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${D}-fdroid-all${SUFFIX}.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-all-universal${SUFFIX}.apk"
           mv build/app/outputs/flutter-apk/app-arm64-v8a-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${D}-fdroid-aarch64${SUFFIX}.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-arm64-v8a${SUFFIX}.apk"
           mv build/app/outputs/flutter-apk/app-armeabi-v7a-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${D}-fdroid-armv7${SUFFIX}.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-armeabi-v7a${SUFFIX}.apk"
           mv build/app/outputs/flutter-apk/app-x86_64-fdroid-release.apk \
-            "$RUNNER_TEMP/fdroid/${D}-fdroid-amd64${SUFFIX}.apk"
+            "$RUNNER_TEMP/fdroid/${D}-fdroid-x86_64${SUFFIX}.apk"
           ls -l "$RUNNER_TEMP/fdroid"
 
       - name: Upload APK to GitHub draft release

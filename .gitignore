@@ -63,6 +63,7 @@ android/key.properties
 
 # Build scripts (local only)
 *.sh
+!deploy/install-abs-gzip-patch.sh
 
 # Tests (local only)
 /test/
