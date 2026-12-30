@@ -85,7 +85,7 @@ class OidcService {
         '&response_type=code'
         '&state=$_state';
 
-    debugPrint('[OIDC] Starting auth flow: $authUrl');
+    debugPrint('[OIDC] Starting auth flow');
 
     String? providerUrl;
     try {
@@ -113,7 +113,9 @@ class OidcService {
             for (final sc in rawSetCookie) {
               final nameValue = sc.split(';').first.trim();
               _rawCookies.add(nameValue);
-              debugPrint('[OIDC] Captured raw cookie: $nameValue');
+              debugPrint(
+                '[OIDC] Captured raw cookie: ${nameValue.split('=').first}',
+              );
             }
           }
         }
@@ -123,7 +125,10 @@ class OidcService {
           await response.drain<void>();
         } else {
           final body = await response.transform(utf8.decoder).join();
-          debugPrint('[OIDC] Unexpected status ${response.statusCode}: $body');
+          debugPrint(
+            '[OIDC] Unexpected status ${response.statusCode} '
+            '(body ${body.length} chars)',
+          );
           if (body.contains('Invalid redirect_uri')) {
             _lastError = 'This server does not allow $_redirectUri yet. '
                 'Ask its admin to add it under Settings > Authentication > '
@@ -158,7 +163,9 @@ class OidcService {
       return null;
     }
 
-    debugPrint('[OIDC] Opening Custom Tab for: $providerUrl');
+    debugPrint(
+      '[OIDC] Opening Custom Tab for ${Uri.tryParse(providerUrl)?.path ?? ''}',
+    );
     return _openBrowser(providerUrl, 'absorb');
   }
 
@@ -285,7 +292,8 @@ class OidcService {
         url: url,
         callbackUrlScheme: scheme,
       );
-      debugPrint('[OIDC] Custom Tab returned: $resultUrl');
+      // Never log the full redirect URL: query carries `code` and `state`.
+      debugPrint('[OIDC] Custom Tab returned a redirect URI');
       return Uri.parse(resultUrl);
     } on PlatformException catch (e) {
       // Cancellation arrives as PlatformException. Both plugins use code
@@ -328,7 +336,7 @@ class OidcService {
     final code = uri.queryParameters['code'];
     final state = uri.queryParameters['state'];
 
-    debugPrint('[OIDC] Callback received: code=${code != null ? '***' : 'null'}, state=$state');
+    debugPrint('[OIDC] Callback received: hasCode=${code != null}');
 
     if (code == null || code.isEmpty) {
       debugPrint('[OIDC] No code in callback');
@@ -340,7 +348,7 @@ class OidcService {
 
     // Verify state matches
     if (state != _state) {
-      debugPrint('[OIDC] State mismatch: expected=$_state, got=$state');
+      debugPrint('[OIDC] State mismatch');
       _lastError = 'OIDC state mismatch — possible session expiry or '
           'cross-tab interference. Try again.';
       return null;
@@ -358,8 +366,10 @@ class OidcService {
         '&code=${Uri.encodeComponent(code)}'
         '&code_verifier=${Uri.encodeComponent(_codeVerifier!)}';
 
-    debugPrint('[OIDC] Calling callback: $callbackUrl');
-    debugPrint('[OIDC] Sending ${_rawCookies.length} cookies');
+    // Do not log callbackUrl: it embeds state, code and code_verifier.
+    debugPrint(
+      '[OIDC] Calling callback with ${_rawCookies.length} cookies',
+    );
 
     try {
       final client = HttpClient();
@@ -379,14 +389,16 @@ class OidcService {
         final body = await response.transform(utf8.decoder).join();
 
         debugPrint('[OIDC] Callback response: ${response.statusCode}');
-        debugPrint('[OIDC] Callback body length: ${body.length}');
 
         if (response.statusCode == 200) {
           final data = jsonDecode(body) as Map<String, dynamic>;
           _cleanup();
           return data;
         } else {
-          debugPrint('[OIDC] Callback error: $body');
+          debugPrint(
+            '[OIDC] Callback error: ${response.statusCode} '
+            'bodyLen=${body.length}',
+          );
           final preview = body.length > 200 ? '${body.substring(0, 200)}…' : body;
           _lastError = 'ABS callback returned HTTP ${response.statusCode}'
               '${preview.isNotEmpty ? ': $preview' : ''}';

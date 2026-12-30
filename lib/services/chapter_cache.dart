@@ -57,13 +57,33 @@ class ChapterCache {
     int? updatedAt,
     List<dynamic> chapters, {
     Map<String, dynamic>? ebookFile,
+    bool ebookKnown = true,
   }) async {
     if (chapters.isEmpty) return;
-    await JsonFileCache.write(keyFor(itemId), {
+    final data = <String, dynamic>{
       'updatedAt': updatedAt ?? 0,
       'chapters': chapters,
-      'ebookFile': ebookFile,
-    });
+    };
+    // Omit the key when the caller cannot tell whether the item has an ebook:
+    // readMeta reports ebookKnown=false and the card still fetches the full
+    // item to find out.
+    if (ebookKnown) data['ebookFile'] = ebookFile;
+    await JsonFileCache.write(keyFor(itemId), data);
+  }
+
+  /// Playback seeds the chapter cache before any full item fetch lands, so a
+  /// cold-start card can paint chapter titles/progress straight away. Only
+  /// fills a missing entry: an existing one came from the full item and may
+  /// already carry the item's `updatedAt` and ebook knowledge.
+  static Future<void> seedFromPlayback(
+    String itemId,
+    List<dynamic> chapters,
+  ) async {
+    if (chapters.isEmpty) return;
+    try {
+      if (await readMeta(itemId) != null) return;
+      await write(itemId, 0, chapters, ebookKnown: false);
+    } catch (_) {}
   }
 
   static Future<void> invalidate(String itemId) =>

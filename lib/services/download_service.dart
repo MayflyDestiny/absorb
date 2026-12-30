@@ -3680,7 +3680,7 @@ class DownloadService extends ChangeNotifier {
       if (usesSessionLinks) {
         _linkSessions[itemId] = (api: api, sessionId: sessionId!);
         debugPrint('[Download] No permanent file links, downloading '
-            'through play session $sessionId (kept open until the download ends)');
+            'through a temporary play session (kept open until download ends)');
       }
 
       // The companion ebook is recorded in the saved session (so offline Read
@@ -5185,7 +5185,7 @@ class DownloadService extends ChangeNotifier {
   void _closeLinkSession(String itemId) {
     final link = _linkSessions.remove(itemId);
     if (link == null) return;
-    debugPrint('[Download] Closing play session ${link.sessionId} used for "$itemId"');
+    debugPrint('[Download] Closing temporary download play session');
     unawaited(link.api.closePlaybackSession(link.sessionId));
   }
 

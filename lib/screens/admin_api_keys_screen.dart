@@ -208,6 +208,7 @@ class _ApiKeyEditorSheet extends StatefulWidget {
 
 class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
   final _nameCtrl = TextEditingController();
+  final _nameFocus = FocusNode();
   String? _userId;
   int _expiryIndex = 0; // index into _expiryOptions
   bool _isActive = true;
@@ -225,10 +226,29 @@ class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
     if (!ids.contains(_userId)) {
       _userId = widget.users.isNotEmpty ? widget.users.first['id'] as String? : null;
     }
+    _nameFocus.addListener(() {
+      if (!_nameFocus.hasFocus) return;
+      // After the keyboard finishes raising, make sure the focused field is
+      // scrolled inside the sheet's shrunken viewport.
+      Future<void>.delayed(const Duration(milliseconds: 320), () {
+        final ctx = _nameFocus.context;
+        if (!mounted || !_nameFocus.hasFocus || ctx == null || !ctx.mounted) return;
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.2,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      });
+    });
   }
 
   @override
-  void dispose() { _nameCtrl.dispose(); super.dispose(); }
+  void dispose() {
+    _nameFocus.dispose();
+    _nameCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -236,8 +256,15 @@ class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
     final tt = Theme.of(context).textTheme;
     final l = AppLocalizations.of(context)!;
     final expiryLabels = [l.adminApiKeysExpNever, l.adminApiKeysExp7d, l.adminApiKeysExp30d, l.adminApiKeysExp90d, l.adminApiKeysExp1y];
+    // Current Flutter bottom sheets no longer inset themselves for the
+    // keyboard; without this the sheet stays behind the IME and hides both the
+    // name field and the Create button.
+    final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
 
-    return Container(
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardBottom),
+      child: Container(
       decoration: BoxDecoration(color: Theme.of(context).bottomSheetTheme.backgroundColor, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Center(child: Container(margin: const EdgeInsets.only(top: 12), width: 36, height: 4,
@@ -245,10 +272,11 @@ class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
         Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
           child: Row(children: [Expanded(child: Text(l.adminApiKeysNewTitle, style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: cs.onSurface)))])),
         Flexible(child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             _lbl(cs, tt, l.adminApiKeysName), const SizedBox(height: 6),
-            TextField(controller: _nameCtrl, style: TextStyle(color: cs.onSurface), decoration: _deco(cs, l.adminApiKeysNameHint)),
+            TextField(controller: _nameCtrl, focusNode: _nameFocus, style: TextStyle(color: cs.onSurface), decoration: _deco(cs, l.adminApiKeysNameHint)),
             const SizedBox(height: 20),
             _lbl(cs, tt, l.adminApiKeysOwner), const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: widget.users.map((u) {
@@ -291,7 +319,7 @@ class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
               subtitle: Text(l.adminApiKeysActiveSub, style: TextStyle(color: cs.onSurface.withValues(alpha: 0.3), fontSize: 11)),
               value: _isActive, onChanged: (v) => setState(() => _isActive = v)),
           ]))),
-        Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, MediaQuery.paddingOf(context).bottom + 12),
+        Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, (keyboardBottom > 0 ? 0 : safeBottom) + 12),
           child: SizedBox(width: double.infinity, height: 48, child: FilledButton(
             onPressed: _saving ? null : _create,
             style: FilledButton.styleFrom(backgroundColor: cs.primary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
@@ -299,7 +327,9 @@ class _ApiKeyEditorSheetState extends State<_ApiKeyEditorSheet> {
               ? SizedBox(width: 20, height: 20, child: AdaptiveSpinner(strokeWidth: 2, color: cs.onPrimary))
               : Text(l.adminApiKeysCreate, style: TextStyle(fontWeight: FontWeight.w700, color: cs.onPrimary)),
           ))),
-      ]));
+      ]),
+      ),
+    );
   }
 
   Widget _lbl(ColorScheme cs, TextTheme tt, String t) => Text(t, style: tt.labelMedium?.copyWith(color: cs.onSurface.withValues(alpha: 0.54), fontWeight: FontWeight.w600));

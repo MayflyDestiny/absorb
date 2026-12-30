@@ -547,7 +547,10 @@ class ProgressSyncService {
     final currentTime = (data['currentTime'] as num?)?.toDouble() ?? 0;
     final duration = (data['duration'] as num?)?.toDouble() ?? 0;
     final isFinished = data['isFinished'] as bool? ?? false;
-    debugPrint('[Sync] Syncing $itemId: currentTime=$currentTime, duration=$duration, isFinished=$isFinished, sessionId=$sessionId');
+    debugPrint(
+      '[Sync] Syncing progress: currentTime=${currentTime.toStringAsFixed(1)}s, '
+      'duration=${duration.toStringAsFixed(1)}s, finished=$isFinished',
+    );
 
     try {
       final ahead = await serverAheadOfUnknownStart(api, itemId, currentTime);

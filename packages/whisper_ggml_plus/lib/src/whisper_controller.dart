@@ -89,12 +89,10 @@ class WhisperController {
       final DateTime end = DateTime.now();
       final Duration totalDuration = end.difference(start);
 
-      debugPrint('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-      debugPrint('✅ [TRANSCRIPTION COMPLETE]');
       debugPrint(
-          '⏱️  Total time (inc. conversion): ${totalDuration.inMilliseconds}ms');
-      debugPrint('📊 Segments: ${result.response.segments?.length ?? 0}');
-      debugPrint('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        '[Whisper] Transcription complete in ${totalDuration.inMilliseconds}ms, '
+        'segments: ${result.response.segments?.length ?? 0}',
+      );
 
       return TranscribeResult(
         time: totalDuration,

@@ -167,15 +167,15 @@ class AudioPlayer {
     await ja.AudioPlayer.clearStreamingCache();
   }
 
-  static Future<void> prefetchToCache({
+  static Future<Map<String, dynamic>> prefetchToCache({
     required String url,
     Map<String, String>? headers,
     required String cacheKey,
     int bytes = 2 * 1024 * 1024,
     int startPosition = 0,
   }) async {
-    if (AppPlatform.isIOS) return;
-    await ja.AudioPlayer.prefetchToCache(
+    if (AppPlatform.isIOS) return const {'skipped': true};
+    return ja.AudioPlayer.prefetchToCache(
       url: url,
       headers: headers,
       cacheKey: cacheKey,

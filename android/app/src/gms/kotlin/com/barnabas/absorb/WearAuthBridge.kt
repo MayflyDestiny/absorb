@@ -79,7 +79,7 @@ object WearAuthBridge {
                 }.asPutDataRequest().setUrgent()
 
                 Wearable.getDataClient(context.applicationContext).putDataItem(request).await()
-                Log.i(TAG, "Published auth DataItem for user=$username")
+                Log.i(TAG, "Published auth DataItem")
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to publish auth DataItem", e)
             }

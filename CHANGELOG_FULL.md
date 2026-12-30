@@ -3,10 +3,72 @@
 本文件记录 [pounat/absorb](https://github.com/pounat/absorb) Fork 之后由 AI 生成的全部变更，按发布版本倒序排列，仅涉及 Android 平台。
 
 - Fork 基线：`v1.11.2+280`（上游 `284e16c`）
-- 最新版本：`v1.26.0+469`
+- 最新版本：`v1.26.1+470`
 - 摘要版见 [README.md](README.md#-更新日志)
 
 > 版本号以 `pubspec.yaml` 为准。少数提交信息里写的版本号与实际 `pubspec.yaml` 不一致（例如 `a709776` 写 1.21.8+380、实际 1.21.8+381；`6b09bfe` 写 1.21.9+385、实际 1.21.10+386），本文件采用 `pubspec.yaml` 的值。
+
+---
+
+## v1.26.1 — 起播提速、连接复用与稳定性加固
+
+2026-12-30
+
+本次聚焦起播链路提速（服务端精简/短响应、HTTP/2 网络栈与并行预取）、服务端补丁压缩链路重构、管理页分片秒开与连接复用，并完成了安全/边界/异常路径审查、本机真实 ABS 3.0.1 联调验证与全项目日志脱敏/降噪/性能治理。
+
+**服务端提速补丁（`deploy/abs-gzip-patch.js`）**
+
+- 新增 `absorbPlaySlim=1`：`audioTracks` 仅保留 `index`、`contentUrl`、`duration` 及可选 `title`/`mimeType`/`codec`/`ino`/`bitRate`/`startOffset`，剔除内嵌元数据等冗余字段并设 `x-absorb-play-slim: 1`；`absorbPlayLite=1`（删 `libraryItem`）与 Slim 独立组合，不再互相隐式触发
+- 新增 `absorbSessionHead=1`：会话 `id` 符合 `^[A-Za-z0-9._-]{8,128}$` 时仅返回 `{id, currentTime}`，附 `x-abs-play-session-id`、`x-abs-head-only: 1`、`cache-control: no-store`；头部设置中途抛错时主动清理已部分写入的 Head 响应头再回退普通精简/完整响应，避免回退响应混入 Head 专用头
+- 命中 Play 参数标记的响应带 `x-abs-patch: slim-head-1`；重复预加载通过 `Symbol.for` 标记去重（HTTP 契约与参数、响应头标识保持不变）
+- 压缩流与背压改用原生语义：移除自研 64KB 切片队列、`pending` 缓冲、`pump()` 状态机与合成 `'drain'` 跨源转发，流式写入直接交给 `zlib.createGzip` 原生 `Writable` 背压、`write(chunk, cb)` 回调与 `'drain'` 事件；缓冲超限转流式时先把已缓存块交给 zlib 并接回后续写入，上游只接收来自 zlib 可写侧的真实 `drain`，客户端慢读时按 socket `drain` 恢复输出
+- `< 64 KB` 缓冲响应由同步 `gzipSync` 改为异步 `zlib.gzip`（在线程池压缩，不阻塞事件循环；容器内 32 并发 40KB 实测事件循环最大心跳漂移由 382–538ms 降至 157–410ms、p99 延迟由 728–1264ms 降至 293–647ms），仍保留压缩后 `Content-Length`；压缩失败回退明文，`Vary` 保留且 write/end 回调最多触发一次；去掉同步+异步双套兜底、`...extra` 数组展开分配与 `res.json` 的 `.bind()` 包装（恢复时还原原型方法引用）
+- 异常与生命周期加固：流式压缩中途报错或写异常不再以 `origEnd()` 正常关闭连接（避免残缺 gzip 以 `200` 正常结束发出），改为销毁底层 socket（`res.destroy(err)`）让客户端按传输中断重试，后续 `res.end(cb)` / `res.write` 回调收到该错误；客户端断开及时 `gz.destroy()` 释放原生 zlib 资源并统一幂等清理；排除 `1xx` 及 204/205/206/304 无正文响应
+
+**Android 网络栈、预取与起播并行化**
+
+- `just_audio` Android 引入 `media3-datasource-okhttp`，播放源与预取共用单例 `OkHttpClient`（连接/读取超时 30s，HTTP/2 取消只重置流而非断开整条连接）
+- `prefetchToCache` 改为后台下载完成（或取消/跳过）后再回调 Dart，返回 `{read, ms, startPosition, cancelled, error}`（或 `{skipped}`）；预取写入从 `Content-Range` 解析的真实文件总长，便于 CBR MP3 部分缓存命中后定位；空 `cacheKey` 与负 `startPosition` 直接安全跳过，避免空 key 跨文件污染缓存元数据
+- 缓存起播：presence 请求期间并行恢复缺失的服务器进度并预热落点音轨（按码率估算偏移、64KB 对齐、2s 前置余量、约 30s 音频且限制在 256–512KB）；原生 `prefetchToCache` 自身递增预取代次，去掉 Dart 侧多余的前置 `cancelCachePrefetch` 往返；手动切章预取改为围绕目标字节窗口（256KB）
+- presence 起播上限 1.5s → 2.5s，超时后不再叠加抢跑的完整 `/play`；`_presenceHttpClient` 复用 keep-alive 连接，失败或返回非法会话 ID 即关闭重建，`dispose` 统一释放
+- `/play` 请求新增 `absorbPlaySlim=1`；`_sendWithNetPhases` 改用 `BytesBuilder(copy: false)` 替代逐字节 `List<int>.addAll`；`getLibraryItem` 自建非共享客户端在完成后统一关闭，播放开始时取消其他条目的在途共享读取（限定当前服务器与目标 item，使用记录式键值避免解析 key 字符串）
+
+**管理页与 UI**
+
+- 管理页概览：按服务器缓存内存快照 + `LibraryProvider` 书库缓存即时首屏；用户/在线用户/书库/备份/会话/RMAB 配置分片并发独立填充，每片独立异常兜底（单个接口失败不再阻塞或抛出中断后续刷新）；书库统计与问题数汇总后单次 `setState` 提交并剔除已删除书库残留键；桌面脏标记改为全部切片落定后按代次一次性清理；快照在切片落定与统计更新时保存，且不再缓存 RMAB token
+- 管理/库统计/问题数/备份/会话等短 JSON GET 接入 keep-alive 连接池；`BookOrbitApiService._authGet` 透传 `sendRefreshTokenHeader`、`usePool`、`client`
+- API Key 新建弹窗：底部按软键盘高度 inset，聚焦名称框后延迟滚动到可见区并支持拖动收起键盘；删除未使用的 `ScrollController`
+
+**播放、进度与章节缓存修复**
+
+- 切书保存进度时，若处于暂停且未手动 seek，使用不低于暂停锚点 `_pausedAtS` 的位置，避免引擎滞后位置覆盖服务端进度
+- 片头与片尾跳过解耦：片尾开关与秒数可通过 `_refreshLiveOutroSkipSettings` 在章内实时生效（带序号与条目 key 防串扰），片头仍按章节进入快照执行；片尾跳过且下一章开启片头跳过时一次落到片头目标（直接落点避免二次跳动，1s 内落地直接标记已处理），并在偏好读取后校验 `_mediaItemKey`、播放代次与当前位置仍在片尾窗口内
+- 片头起播预跳改用与实时跳过一致的文件时间轴章节边界 `_chapterSkipBounds`；`sleep_timer_tick_policy` 相关投屏测试期望同步为 `countDown`（定时器不随播放状态暂停计时）
+- 播放保存 `SessionCache` 时同步 `ChapterCache.seedFromPlayback`（仅补缺、`ebookKnown: false` 不写入 `ebookFile` 键，播客集除外），卡片冷启动可直接读取章节缓存；卡片端去掉重复读取并同步解析整个会话 JSON 的兜底分支
+
+**审查加固与日志脱敏精简**
+
+- 修复实例级 `_idlePooledClients` 在 `AuthProvider.apiService` 每次返回新实例时永不命中并遗留未关闭 keep-alive 套接字的问题：改为静态池（上限 8、空闲超 30s 丢弃重建），复用连接遇到非超时异常时换全新客户端自动重试一次；超时/失败客户端不入池
+- 删除明文 `Session ID` 和首轨 `contentUrl`（含 `?token=` 或会话路径凭证）日志；客户端统一校验响应头/JSON 中的会话 ID（`^[A-Za-z0-9._-]{8,128}$`）并去除短前缀硬编码 `substring(0, 8)` 越界风险
+- Java 预取失败日志与返回错误仅含 HTTP 状态码或异常类名（原始异常 message 可能带含 `?token=` 的完整 URL）；Dart 预取异常日志仅输出类型并去掉 `err` 原始文本拼接风险，精简预取埋点字段与状态汇总辅助代码
+- 精简 `[NetPhase]`（合并为单条汇总，去掉 `cfRay`/`server`/`vary` 等冗余头与逐秒 body 日志）、管理页计时/首片日志与 `[PlayOpt]` 重复输出，同时保留原 `onProgress` 进度回调语义
+
+**全项目日志治理（脱敏、降噪与写入性能）**
+
+- 新增零平台依赖的纯脱敏模块 `lib/services/log_sanitizer.dart`：修复旧正则遇到 `Authorization: Bearer <token>` 只把 `Bearer` 打码而泄露真实 token 的问题；补齐 `absorb://` 等自定义 scheme URL（OAuth `code`/`state`/`code_verifier`）、`/public/session/<id>` 凭证路径、`session`/`state`/`code` 等裸键值与 JSON 凭证脱敏；仅对含 `.` 的真实域名做裸主机名替换（避免 `api` 等短串误伤正文）；修复 `replaceAll` 不解析 `$1` 反向引用的隐患
+- `LogService` 接入统一脱敏器，且发送给 `_originalDebugPrint` 控制台之前先做脱敏；用户未开启日志时 release 包的 `debugPrint` 不再向 logcat/控制台输出（debug 包保持原开发体验）
+- 文件写入由逐行 `writeAsStringSync` 改为内存缓冲（500ms 定时或满 32KB 触发）+ 串行异步写链，不再在 UI/音频 isolate 同步阻塞磁盘；崩溃回调 `log()` 全程防抛并立即触发异步落盘；`shareLogs`/`clearLogs` 先排空缓冲
+- 修复日志轮转按 UTF-16 字符数减字节阈值导致中文日志 `indexOf` 负下标抛 `RangeError`（被静默吞掉后日志无限增长）：改为纯字节偏移并在换行符处对齐截断
+- 源头清理敏感/高频日志：OIDC 原始 Cookie 值、带 `code`/`code_verifier`/`state` 的回调与跳转完整 URL；token 前 20 字符明文改为 SHA-256 指纹 `tokenFp`；投屏单轨 URL 与多轨循环逐轨 URL 打印（236 轨书一次打出 236 条带 token 链接）改为条数汇总；移除同步/恢复/续播/下载日志中的完整会话凭证 ID 与登录/OIDC 失败响应原文（仅留 HTTP 状态码），去掉 `/play` 启动重复日志
+- Android 原生：ProGuard/R8 增加 `-assumenosideeffects` 规则在 release 包剥离 `Log.v/d/i`（保留 `w/e`）；Wear 桥接日志不再打印用户名与原始指令参数；whisper 转写完成 5 行装饰横幅日志合并为单行摘要；新增 `test/services/log_sanitizer_test.dart`
+
+**本机真实 ABS 3.0.1 联调验证**
+
+- 在独立临时容器（`advplyr/audiobookshelf:latest` 3.0.1，真实 236 轨多文件有声书，预加载新版补丁）实测通过：无标记与仅 `Lite`、仅 `Slim`、组合、`Head` 独立生效互不隐式触发；非精确参数（`=0`/`=true`/`=1x`）与非 POST 路径完全忽略且不污染服务端对象
+- 客户端组合（`Lite+Slim`）传输 80.1 KB（plain gzip）→ 16.2 KB，解码 959.7 KB → 100.6 KB，顶层 `chapters`（236 个）与 `duration` 完整保留；`Session Head` 响应体仅 61 B（不压缩）且 keep-alive 连接池连续复用正常；音轨 Range 请求保持 `206` 且不压缩
+- 16 路 keep-alive 连接池下 100 并发混合标志请求全部通过、回调无遗漏；最终补丁版本复测 plain gzip 81.2 KB → Lite+Slim 16.1 KB（解码 100.6 KB），临时容器与凭据均已清理
+- Node 故障注入与压力测试 17 组全过（脚本保留于 `.workbuddy/abs-test/patch_stress_test.js`）：流式中途注入 zlib 错误时客户端收到连接中断而非残缺 `200` 且后续 `end` 回调收到错误；异步 gzip 注入失败回退明文字节精确；声明 10KB 实际 90KB 的 `Content-Length` 溢出转流式正确移除 `Content-Length` 且回调齐全；6MB 慢读背压字节无损；客户端中途断连无泄漏/未捕获异常；Head 部分头失败回滚干净；300 混合请求（限并发 80 + 20 个中途中止）零失败；重复预加载幂等只装一次
+- `deploy/README.md` 验收脚本兼容 ABS 3.0.1 登录返回字段变更（`user.accessToken` 与旧版 `user.token` 兼容提取）；更新 `pubspec.yaml`、`README.md`、`CHANGELOG_FULL.md`；版本号 1.26.1+470
 
 ---
 

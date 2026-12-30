@@ -90,8 +90,8 @@ public class MainMethodCallHandler implements MethodCallHandler {
                 headers,
                 cacheKey,
                 startPosition == null ? 0L : startPosition.longValue(),
-                bytes == null ? 0L : bytes.longValue());
-            result.success(null);
+                bytes == null ? 0L : bytes.longValue(),
+                result);
             break;
         }
         case "cancelPrefetch": {

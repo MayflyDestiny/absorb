@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -10,6 +11,7 @@ import '../utils/text_file_download.dart';
 import '../build_info.dart';
 import 'api_service.dart';
 import '../utils/app_platform.dart';
+import 'log_sanitizer.dart';
 
 class LogService {
   static final LogService _instance = LogService._();
@@ -21,7 +23,9 @@ class LogService {
   // Keep 1MB max, trim to 512KB.
   static const _maxSize = 1 * 1024 * 1024; // 1 MB
   static const _keepSize = 512 * 1024; // 512 KB
-  static const _rotateCheckInterval = 500; // check every N writes
+  static const _flushInterval = Duration(milliseconds: 500);
+  static const _maxPendingChars = 32 * 1024;
+  static const _rotateCheckInterval = 40; // rotate check every N buffer flushes
   static const _createdAtKey = 'log_created_at';
 
   File? _logFile;
@@ -29,14 +33,22 @@ class LogService {
   int _webLogSizeBytes = 0;
   bool _enabled = false;
   DebugPrintCallback? _originalDebugPrint;
-  int _writeCount = 0;
+  StringBuffer _pending = StringBuffer();
+  Timer? _flushTimer;
+  Future<void> _writeChain = Future<void>.value();
+  int _flushesSinceRotate = 0;
 
   bool get enabled => _enabled;
 
-  /// Call once at startup. If [loggingEnabled] is true, sets up the log file
-  /// and overrides [debugPrint] to capture all output.
+  /// Call once at startup. Installs a sanitized [debugPrint] interceptor.
+  /// If [loggingEnabled] is true, also captures output into the log file; if
+  /// false, release builds silence [debugPrint] console output entirely so
+  /// credentials and titles never reach system logs (logcat) and pay console
+  /// serialization costs.
   Future<void> init(bool loggingEnabled) async {
     _enabled = loggingEnabled;
+    _originalDebugPrint ??= debugPrint;
+    debugPrint = _interceptedDebugPrint;
     if (!_enabled) return;
 
     if (kIsWeb) {
@@ -45,8 +57,6 @@ class LogService {
       _appendWebLog(
         '\n=== Session started $now (App Version: ${ApiService.appVersionFull}) ===\n',
       );
-      _originalDebugPrint = debugPrint;
-      debugPrint = _interceptedDebugPrint;
       return;
     }
 
@@ -104,36 +114,82 @@ class LogService {
       mode: FileMode.append,
     );
 
-    // Override debugPrint globally
-    _originalDebugPrint = debugPrint;
-    debugPrint = _interceptedDebugPrint;
+    await _writeChain;
   }
 
   void _interceptedDebugPrint(String? message, {int? wrapWidth}) {
-    _originalDebugPrint?.call(message, wrapWidth: wrapWidth);
     if (message == null) return;
+    final sanitized = LogSanitizer.sanitize(message);
+    // Forward sanitized text to console in debug builds, or in release when
+    // the user opted into logging. Otherwise keep release console silent.
+    if (_enabled || kDebugMode) {
+      _originalDebugPrint?.call(sanitized, wrapWidth: wrapWidth);
+    }
+    if (!_enabled) return;
     final ts = DateTime.now().toIso8601String();
-    final sanitized = _sanitize(message);
     final entry = '[$ts] $sanitized\n';
     if (kIsWeb) {
       _appendWebLog(entry);
     } else if (_logFile != null) {
-      _logFile!.writeAsStringSync(entry, mode: FileMode.append);
-      _maybeRotate();
+      _enqueue(entry);
     }
   }
 
-  /// Write a log entry directly (for error handlers that bypass debugPrint).
+  /// Write a log entry directly (for crash/error handlers that bypass
+  /// debugPrint). Never throws and flushes asynchronously without blocking
+  /// the isolate so it is safe to call from uncaught-error callbacks.
   void log(String message) {
-    final ts = DateTime.now().toIso8601String();
-    final sanitized = _sanitize(message);
-    final entry = '[$ts] $sanitized\n';
-    if (kIsWeb) {
-      if (_enabled) _appendWebLog(entry);
-    } else if (_logFile != null) {
-      _logFile!.writeAsStringSync(entry, mode: FileMode.append);
-      _maybeRotate();
+    try {
+      final ts = DateTime.now().toIso8601String();
+      final entry = '[$ts] ${LogSanitizer.sanitize(message)}\n';
+      if (kIsWeb) {
+        if (_enabled) _appendWebLog(entry);
+      } else if (_enabled && _logFile != null) {
+        _enqueue(entry, immediate: true);
+      }
+    } catch (_) {
+      // Never let logging throw inside an error handler.
     }
+  }
+
+  /// Buffer a line in memory and flush asynchronously so per-line disk I/O
+  /// never blocks UI/audio isolates (previously `writeAsStringSync` per line).
+  void _enqueue(String entry, {bool immediate = false}) {
+    _pending.write(entry);
+    if (immediate || _pending.length >= _maxPendingChars) {
+      _flushPendingToChain();
+    } else {
+      _flushTimer ??= Timer(_flushInterval, _flushPendingToChain);
+    }
+  }
+
+  void _flushPendingToChain() {
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    if (_pending.isEmpty) return;
+    final chunk = _pending.toString();
+    _pending = StringBuffer();
+    _writeChain = _writeChain.then((_) => _writeChunk(chunk)).catchError((_) {});
+  }
+
+  Future<void> _writeChunk(String chunk) async {
+    final file = _logFile;
+    if (file == null) return;
+    try {
+      await file.writeAsString(chunk, mode: FileMode.append, flush: false);
+      _flushesSinceRotate++;
+      if (_flushesSinceRotate >= _rotateCheckInterval) {
+        _flushesSinceRotate = 0;
+        await _rotateIfNeeded();
+      }
+    } catch (_) {
+      // Logging must never break the app (disk full, permission change, etc.).
+    }
+  }
+
+  Future<void> _drainWrites() async {
+    _flushPendingToChain();
+    await _writeChain;
   }
 
   void _appendWebLog(String entry) {
@@ -180,34 +236,24 @@ class LogService {
     _appendWebLog(_logHeader());
   }
 
-  /// Periodic runtime rotation - check file size every [_rotateCheckInterval]
-  /// writes so the log never grows much past [_maxSize] even during long
-  /// sessions. This keeps the most recent entries and trims the oldest.
-  void _maybeRotate() {
-    _writeCount++;
-    if (_writeCount < _rotateCheckInterval) return;
-    _writeCount = 0;
-    // Run async rotation in the background - don't block the write path.
-    // Writes between the check and the trim are fine; they just append
-    // and the next rotation pass will catch them.
-    _rotateIfNeeded();
-  }
-
   /// If the log file exceeds [_maxSize], keep only the last [_keepSize] bytes.
-  /// Trims at a newline boundary so partial lines aren't left at the top.
+  /// Operates on raw bytes so multi-byte (e.g. Chinese) logs cannot produce a
+  /// negative character offset and silently disable rotation; cuts on a
+  /// newline byte boundary. Called on [_writeChain] so writes never race.
   Future<void> _rotateIfNeeded() async {
     try {
-      if (_logFile == null || !await _logFile!.exists()) return;
-      final size = await _logFile!.length();
-      if (size <= _maxSize) return;
+      final file = _logFile;
+      if (file == null || !await file.exists()) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length <= _maxSize) return;
 
-      final contents = await _logFile!.readAsString();
-      final trimStart = contents.length - _keepSize;
-      // Find the next newline after the trim point so we don't start
-      // mid-line, which makes logs confusing to read.
-      var cutAt = contents.indexOf('\n', trimStart);
-      if (cutAt < 0) cutAt = trimStart;
-      await _logFile!.writeAsString(contents.substring(cutAt + 1));
+      final trimStart = max(0, bytes.length - _keepSize);
+      var cutAt = trimStart;
+      while (cutAt < bytes.length && bytes[cutAt] != 0x0A) {
+        cutAt++;
+      }
+      final start = cutAt < bytes.length ? cutAt + 1 : trimStart;
+      await file.writeAsBytes(bytes.sublist(start), flush: true);
     } catch (_) {
       // Don't let rotation errors break logging
     }
@@ -218,6 +264,10 @@ class LogService {
       _resetWebLogs();
       return;
     }
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    _pending = StringBuffer();
+    await _writeChain;
     if (_logFile != null && await _logFile!.exists()) {
       // Write a fresh header immediately so logs shared in the same session
       // still have device info (don't wait for next init/restart).
@@ -254,101 +304,6 @@ class LogService {
     return buf.toString();
   }
 
-  /// Params whose values should be masked in logged URLs.
-  static final _sensitiveParamPattern = RegExp(
-    r'token|code|secret|password|key|verifier|challenge|state|cookie|auth|bearer',
-    caseSensitive: false,
-  );
-
-  /// Sanitize a single log message: mask URLs, sensitive query params, bare
-  /// key=value pairs that look like credentials. Library content (book,
-  /// chapter and author names) is left as-is by explicit decision: masking it
-  /// by character set erased localised diagnostics and Chinese device names
-  /// while missing Hangul/kana, and masking it by field name still required
-  /// every log site to use the right key. The trade-off is that an exported log
-  /// does carry what the user was listening to.
-  static String _sanitize(String message) {
-    var result = _sanitizeUrls(message);
-    // Mask standalone sensitive key=value pairs not inside URLs
-    // (e.g. "token=abc123" in non-URL context)
-    result = result.replaceAllMapped(
-      RegExp(
-        r'(token|secret|password|authorization|bearer|\w*key)\s*[=:]\s*(?!null\b|\*\*\*|true\b|false\b)\S+',
-        caseSensitive: false,
-      ),
-      (m) => '${m.group(1)}=***',
-    );
-    return result;
-  }
-
-  /// Sanitize URLs in log content, replacing server hosts with a connection
-  /// type label (e.g. [local-ip], [tailscale], [reverse-proxy]) while keeping
-  /// API paths intact for debugging.
-  static String _sanitizeUrls(String content) {
-    // Collect unique hostnames found in URLs so we can scrub bare references too
-    final foundHosts = <String>{};
-
-    final urlPattern = RegExp(r'https?://[^\s\]"]+');
-    var result = content.replaceAllMapped(urlPattern, (match) {
-      final url = match.group(0)!;
-      try {
-        final uri = Uri.parse(url);
-        final host = uri.host.toLowerCase();
-        foundHosts.add(host);
-        String label;
-        if (host == 'localhost' || host == '127.0.0.1') {
-          label = '[localhost]';
-        } else if (host.endsWith('.ts.net')) {
-          label = '[tailscale]';
-        } else if (_isPrivateIp(host)) {
-          label = '[local-ip]';
-        } else if (uri.scheme == 'https') {
-          label = '[reverse-proxy]';
-        } else {
-          label = '[remote-http]';
-        }
-        final path = uri.path.isNotEmpty ? uri.path : '';
-        final query = _maskQuery(uri);
-        return '$label$path$query';
-      } catch (_) {
-        return '[url-redacted]';
-      }
-    });
-
-    // Scrub bare hostnames that leak in error messages (e.g. SocketException
-    // includes "address = hostname.com, port = 1234")
-    for (final host in foundHosts) {
-      if (host == 'localhost' || host == '127.0.0.1') continue;
-      result = result.replaceAll(host, '[host-redacted]');
-    }
-    return result;
-  }
-
-  /// Keep query param names but mask values of sensitive ones.
-  static String _maskQuery(Uri uri) {
-    if (uri.queryParameters.isEmpty) return '';
-    final masked = uri.queryParameters.entries
-        .map((e) {
-          if (_sensitiveParamPattern.hasMatch(e.key)) {
-            return '${e.key}=***';
-          }
-          return '${e.key}=${e.value}';
-        })
-        .join('&');
-    return '?$masked';
-  }
-
-  static bool _isPrivateIp(String host) {
-    final parts = host.split('.');
-    if (parts.length != 4) return false;
-    final a = int.tryParse(parts[0]);
-    final b = int.tryParse(parts[1]);
-    if (a == null || b == null) return false;
-    return a == 10 ||
-        (a == 172 && b >= 16 && b <= 31) ||
-        (a == 192 && b == 168);
-  }
-
   /// Share log file as attachment via share sheet with device info.
   ///
   /// [sharePositionOrigin] is required on iPad for the share popover anchor.
@@ -357,11 +312,12 @@ class LogService {
     Rect? sharePositionOrigin,
   }) async {
     final info = _deviceInfo(serverVersion: serverVersion);
+    if (!kIsWeb) await _drainWrites();
 
     if (kIsWeb) {
       final logs = _webLogEntries.join();
       final content = logs.isNotEmpty
-          ? '${_sanitizeUrls(logs)}\n=== Report Info ===\n$info'
+          ? '${LogSanitizer.sanitizeUrls(logs)}\n=== Report Info ===\n$info'
           : '=== Absorb Log Report ===\n$info\n(No log data found — is logging enabled?)\n';
       await downloadTextFile(fileName: 'absorb_logs.txt', content: content);
       return;
@@ -374,7 +330,7 @@ class LogService {
           ? await logFile.readAsString()
           : '';
       final content = logs.isNotEmpty
-          ? '${_sanitizeUrls(logs)}\n=== Report Info ===\n$info'
+          ? '${LogSanitizer.sanitizeUrls(logs)}\n=== Report Info ===\n$info'
           : '=== Absorb Log Report ===\n$info\n(No log data found - is logging enabled?)\n';
       await downloadTextFile(fileName: 'absorb_logs.txt', content: content);
       return;
@@ -388,7 +344,7 @@ class LogService {
     if (hasFile) {
       // Write sanitized copy to share instead of raw logs
       final raw = await _logFile!.readAsString();
-      final sanitized = _sanitizeUrls(raw);
+      final sanitized = LogSanitizer.sanitizeUrls(raw);
       final sanitizedFile = await _shareFile(_logFile!.parent);
       await sanitizedFile.writeAsString(sanitized);
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -967,16 +968,21 @@ class ApiService {
   Future<http.Response> _sendAbortable(
     Future<http.Response> Function(http.Client client) send,
     Duration timeout,
-    String label,
-  ) {
-    final shared = _httpClient;
+    String label, {
+    bool usePool = false,
+    http.Client? requestClient,
+  }) {
+    final shared = requestClient ?? _httpClient;
     if (shared != null) {
-      // Injected shared client: force-closing it would abort unrelated
-      // in-flight calls, so we can only bound the wait.
+      // Injected/per-request client: force-closing it here would abort
+      // unrelated calls (or the owner's next request), so only bound the wait.
       return send(shared).timeout(timeout).then((r) {
         _noteServerAnswer(r.statusCode);
         return r;
       });
+    }
+    if (usePool) {
+      return _sendPooled(send, timeout, label);
     }
     final client = http.Client();
     final future = send(client);
@@ -996,6 +1002,82 @@ class ApiService {
           _noteServerAnswer(r.statusCode);
           return r;
         });
+  }
+
+  // Small pool of idle keep-alive clients for short admin/JSON GETs. A fresh
+  // `http.Client()` per request throws away the keep-alive socket, so over a
+  // remote tunnel every admin call paid its own TCP + TLS handshake.
+  // STATIC on purpose: `AuthProvider.apiService` / `forSession` creates a new
+  // `ApiService` instance per access, so an instance-level pool would never
+  // hit and would strand open keep-alive sockets on discarded instances.
+  // `http.Client` itself keeps auth in per-request headers (not on the client)
+  // and pools sockets per origin internally. Clients are leased one at a time,
+  // so closing a stuck client on timeout cannot abort concurrent requests.
+  static const int _maxIdlePooledClients = 8;
+  static const int _pooledClientMaxIdleMs = 30000;
+  static final List<({http.Client client, int idleSinceMs})>
+  _idlePooledClients = [];
+
+  Future<http.Response> _sendPooled(
+    Future<http.Response> Function(http.Client client) send,
+    Duration timeout,
+    String label,
+  ) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    http.Client? leased;
+    while (_idlePooledClients.isNotEmpty) {
+      final entry = _idlePooledClients.removeLast();
+      if (now - entry.idleSinceMs <= _pooledClientMaxIdleMs) {
+        leased = entry.client;
+        break;
+      }
+      // Proxies/servers close idle keep-alive sockets after 30-75s; close
+      // expired pool entries instead of risking a dead-socket write.
+      try {
+        entry.client.close();
+      } catch (_) {}
+    }
+    final reused = leased != null;
+    var active = leased ?? http.Client();
+    var keep = false;
+    try {
+      Future<http.Response> sendOnce(http.Client c) async {
+        final r = await send(c).timeout(
+          timeout,
+          onTimeout: () => throw TimeoutException('$label exceeded $timeout'),
+        );
+        _noteServerAnswer(r.statusCode);
+        return r;
+      }
+
+      http.Response response;
+      try {
+        response = await sendOnce(active);
+      } catch (e) {
+        if (!reused || e is TimeoutException) rethrow;
+        // A reused socket closed by the peer between requests throws before
+        // any response arrives; retry once on a fresh socket.
+        try {
+          active.close();
+        } catch (_) {}
+        active = http.Client();
+        response = await sendOnce(active);
+      }
+      if (_idlePooledClients.length < _maxIdlePooledClients) {
+        _idlePooledClients.add((
+          client: active,
+          idleSinceMs: DateTime.now().millisecondsSinceEpoch,
+        ));
+        keep = true;
+      }
+      return response;
+    } finally {
+      if (!keep) {
+        try {
+          active.close();
+        } catch (_) {}
+      }
+    }
   }
 
   /// Record that the server answered a real request, for weak-link offline
@@ -1400,6 +1482,8 @@ class ApiService {
     Map<String, String>? headers,
     bool sendRefreshTokenHeader = false,
     Duration timeout = const Duration(seconds: 15),
+    bool usePool = false,
+    http.Client? client,
   }) async {
     await _ensureFreshAccessToken();
     var h = headers ?? _headers;
@@ -1410,6 +1494,8 @@ class ApiService {
       (c) => c.get(url, headers: h),
       timeout,
       'GET ${url.path}',
+      usePool: usePool,
+      requestClient: client,
     );
     if (response.statusCode == 401) {
       debugPrint(
@@ -1429,6 +1515,8 @@ class ApiService {
           (c) => c.get(url, headers: refreshedHeaders),
           timeout,
           'GET ${url.path}',
+          usePool: usePool,
+          requestClient: client,
         );
       }
       if (outcome == _RefreshOutcome.rejected) onAuthExpired?.call();
@@ -1485,6 +1573,8 @@ class ApiService {
     Duration timeout = const Duration(seconds: 15),
     int attempts = 3,
     Duration totalDeadline = const Duration(seconds: 45),
+    bool usePool = false,
+    http.Client? client,
   }) async {
     final deadline = DateTime.now().add(totalDeadline);
     Object? lastError;
@@ -1497,6 +1587,8 @@ class ApiService {
           url,
           headers: headers,
           timeout: attemptTimeout,
+          usePool: usePool,
+          client: client,
         );
         if (response.statusCode >= 500 && attempt < attempts) {
           if (!await _waitBeforeApiRetry(attempt, deadline)) break;
@@ -2172,6 +2264,7 @@ class ApiService {
         timeout: const Duration(seconds: 20),
         attempts: 2,
         totalDeadline: const Duration(seconds: 45),
+        usePool: true,
       );
 
       if (response.statusCode == 200) {
@@ -2379,6 +2472,7 @@ class ApiService {
     String? search,
     bool expanded = false,
     bool collapseSeries = false,
+    bool usePool = false,
   }) async {
     try {
       var url =
@@ -2402,6 +2496,7 @@ class ApiService {
         timeout: const Duration(seconds: 20),
         attempts: 2,
         totalDeadline: const Duration(seconds: 35),
+        usePool: usePool,
       );
 
       if (response.statusCode == 200) {
@@ -2445,7 +2540,12 @@ class ApiService {
   /// Count of issue items in a library (missing + invalid), fetched cheaply by
   /// reading `total` from a single-item issues query. Returns 0 on any failure.
   Future<int> getIssueItemCount(String libraryId) async {
-    final data = await getLibraryItems(libraryId, filter: 'issues', limit: 1);
+    final data = await getLibraryItems(
+      libraryId,
+      filter: 'issues',
+      limit: 1,
+      usePool: true,
+    );
     return data?['total'] as int? ?? 0;
   }
 
@@ -3198,7 +3298,7 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/authors/$authorId'),
         body: jsonEncode(body),
       );
-      debugPrint('[API] updateAuthor $authorId -> ${r.statusCode}: ${r.body}');
+      debugPrint('[API] updateAuthor -> ${r.statusCode}');
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body) as Map<String, dynamic>;
         if (data['merged'] != null) {
@@ -3422,12 +3522,14 @@ class ApiService {
   static const readingMediaPlayer = 'ebook-reader';
 
   /// Absorb asks supporting servers to omit the unused expanded
-  /// `libraryItem` copy from `/play` responses (the optional gzip patch drops
-  /// it before JSON serialization). Older servers ignore the query parameter
-  /// and return the full response, which the client already handles.
+  /// `libraryItem` copy and slim session `audioTracks` down to the fields the
+  /// player reads (via the optional server patch). Older servers ignore the
+  /// extra query parameter and return their full/lite response, which the
+  /// client already handles.
   String _playSessionUrl(String itemId, {String? episodeId}) {
     final epPath = episodeId != null ? '/$episodeId' : '';
-    return '$_cleanBaseUrl/api/items/$itemId/play$epPath?absorbPlayLite=1';
+    return '$_cleanBaseUrl/api/items/$itemId/play$epPath'
+        '?absorbPlayLite=1&absorbPlaySlim=1';
   }
 
   /// The shared `/play` request body, so the cancellable background variant
@@ -3515,12 +3617,17 @@ class ApiService {
     return null;
   }
 
-  /// Open a playback session for statistics/presence ONLY: POST /play, read
-  /// just enough of the body to learn the session id, then drop the rest of
-  /// the response (the multi-MB track list is never pulled). The server
-  /// registers the session as active before writing the body, so this gives a
-  /// real, syncable session at a few KB of traffic. Null when the id can't be
-  /// read - the caller falls back to the client-owned local session.
+  // Session ids go into a URL path segment and logs: require a sane character
+  // set and >= 8 chars so downstream short-prefix logs and URL paths are safe.
+  static final RegExp _sessionIdPattern = RegExp(r'^[A-Za-z0-9._-]{8,128}$');
+
+  /// Open a playback session for statistics/presence ONLY: POST /play with
+  /// `absorbSessionHead=1`. Servers running the updated patch reply with a tiny
+  /// uncompressed JSON body (`~60B`) and an `x-abs-play-session-id` header; we
+  /// drain that small body to EOF so the underlying connection returns to
+  /// [client]'s keep-alive pool cleanly. Servers with only the older patch
+  /// (or no patch) fall back to reading just the head of the gzip body until
+  /// `"id"` is found and cancelling the rest of that one stream.
   Future<String?> startPlaybackSessionPresence(
     String itemId,
     http.Client client, {
@@ -3528,45 +3635,86 @@ class ApiService {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     final sw = Stopwatch()..start();
-    final url = _playSessionUrl(itemId, episodeId: episodeId);
+    final url = '${_playSessionUrl(itemId, episodeId: episodeId)}'
+        '&absorbSessionHead=1';
+    Duration remainingBudget() {
+      final left = timeout - sw.elapsed;
+      return left.isNegative || left == Duration.zero
+          ? const Duration(milliseconds: 1)
+          : left;
+    }
     try {
       await _ensureFreshAccessToken();
       final request = http.Request('POST', Uri.parse(url))
         ..headers.addAll(_headers)
         ..body = jsonEncode(_playSessionBody());
-      final response = await client.send(request).timeout(timeout);
+      final response = await client.send(request).timeout(remainingBudget());
+      final hdrMs = sw.elapsedMilliseconds;
       if (response.statusCode != 200) {
         debugPrint(
-          '[NetTrace] /play(presence) $itemId HTTP ${response.statusCode} '
-          '${sw.elapsedMilliseconds}ms',
+          '[NetTrace] presence HTTP ${response.statusCode} ${hdrMs}ms',
         );
         return null;
       }
-      // `id` is the first field the server writes; stop reading as soon as it
-      // is found (or the cap is hit) and let the caller abort the rest.
-      final head = StringBuffer();
+      final rawHeaderId = response.headers['x-abs-play-session-id']?.trim();
+      final headerId = rawHeaderId != null &&
+              _sessionIdPattern.hasMatch(rawHeaderId)
+          ? rawHeaderId
+          : null;
+      final headOnly = response.headers['x-abs-head-only'] == '1';
       var readBytes = 0;
       String? id;
-      await for (final chunk in response.stream.timeout(timeout)) {
-        readBytes += chunk.length;
-        head.write(utf8.decode(chunk, allowMalformed: true));
-        final m = RegExp(r'"id"\s*:\s*"([^"]+)"').firstMatch(head.toString());
-        if (m != null) {
-          id = m.group(1);
-          break;
+      String mode;
+
+      if (headOnly || headerId != null) {
+        // Tiny body: read it to EOF so the keep-alive socket stays clean.
+        // A large body means a misbehaving server/proxy: stop after 64 KB and
+        // use the header id rather than draining (or timing out on) the rest.
+        mode = headOnly ? 'head-only' : 'head-hdr';
+        final buf = BytesBuilder(copy: false);
+        await for (final chunk
+            in response.stream.timeout(remainingBudget())) {
+          readBytes += chunk.length;
+          if (readBytes <= 64 * 1024) buf.add(chunk);
+          if (readBytes > 64 * 1024) break;
         }
-        if (head.length >= 64 * 1024) break;
+        id = headerId;
+        if (id == null) {
+          try {
+            final map = jsonDecode(utf8.decode(buf.takeBytes()));
+            final raw = map is Map ? map['id'] : null;
+            if (raw is String && _sessionIdPattern.hasMatch(raw)) id = raw;
+          } catch (_) {}
+        }
+      } else {
+        // Unpatched / older-patch server: `id` is the first field written.
+        // Cancelling early closes this socket, so the caller's client itself
+        // stays valid (it will open a fresh socket next time).
+        mode = 'partial';
+        final head = StringBuffer();
+        final idRe = RegExp(r'"id"\s*:\s*"([^"]+)"');
+        await for (final chunk
+            in response.stream.timeout(remainingBudget())) {
+          readBytes += chunk.length;
+          head.write(utf8.decode(chunk, allowMalformed: true));
+          final m = idRe.firstMatch(head.toString());
+          final candidate = m?.group(1);
+          if (candidate != null && _sessionIdPattern.hasMatch(candidate)) {
+            id = candidate;
+            break;
+          }
+          if (head.length >= 64 * 1024) break;
+        }
       }
       debugPrint(
-        '[NetTrace] /play(presence) $itemId id=${id ?? 'null'} '
-        'read=${readBytes}B/${response.contentLength ?? '?'}B '
-        '${sw.elapsedMilliseconds}ms',
+        '[NetTrace] presence mode=$mode hdr=${hdrMs}ms '
+        'total=${sw.elapsedMilliseconds}ms bytes=$readBytes ok=${id != null}',
       );
       return id;
     } catch (e) {
       debugPrint(
-        '[NetTrace] /play(presence) $itemId fail '
-        '${sw.elapsedMilliseconds}ms $e',
+        '[NetTrace] presence failed ${sw.elapsedMilliseconds}ms: '
+        '${e.runtimeType}',
       );
       return null;
     }
@@ -3585,9 +3733,6 @@ class ApiService {
     final sw = Stopwatch()..start();
     try {
       final url = _playSessionUrl(itemId, episodeId: episodeId);
-      debugPrint(
-        '[ABS] Starting playback session: POST $url (forceDirectPlay: $forceDirectPlay, forceTranscode: $forceTranscode)',
-      );
       final body = _playSessionBody(
         forceTranscode: forceTranscode,
         startOffset: startOffset,
@@ -3602,44 +3747,25 @@ class ApiService {
         totalDeadline: const Duration(seconds: 40),
       );
 
-      debugPrint('[ABS] Play session response: ${response.statusCode}');
-      debugPrint(
-        '[NetPhase] /play(shared) $itemId '
-        'response=${sw.elapsedMilliseconds}ms status=${response.statusCode} '
-        'bytes=${response.body.length}',
-      );
       if (response.statusCode == 200) {
         final decodeSw = Stopwatch()..start();
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        debugPrint(
-          '[NetPhase] /play(shared) decode $itemId '
-          '${decodeSw.elapsedMilliseconds}ms',
-        );
         final tracks = data['audioTracks'] as List<dynamic>?;
-        debugPrint('[ABS] Session ID: ${data['id']}');
-        debugPrint('[ABS] Audio tracks: ${tracks?.length ?? 0}');
-        if (tracks != null && tracks.isNotEmpty) {
-          final firstTrack = tracks.first as Map<String, dynamic>;
-          // contentUrl paths can carry the session-id credential; keep it
-          // verbose-only (compiled out of release logs).
-          debugPrint(
-            '[ABS] First track contentUrl: ${firstTrack['contentUrl']}',
-          );
-        }
-        return data;
-      } else {
-        // Body can carry server/pod details; keep it verbose-only (compiled out
-        // of release) and truncated so user/device data never reaches shipped logs.
-        final failedBody = response.body;
+        // Never log session `id` (it is the public-session credential) or
+        // `contentUrl` (carries `?token=` or session path credentials).
         debugPrint(
-          '[ABS] Play session failed: ${failedBody.length > 500 ? failedBody.substring(0, 500) : failedBody}',
+          '[NetPhase] /play status=200 total=${sw.elapsedMilliseconds}ms '
+          'bytes=${response.bodyBytes.length} '
+          'decode=${decodeSw.elapsedMilliseconds}ms tracks=${tracks?.length ?? 0}',
         );
+        return data;
       }
+      debugPrint(
+        '[ABS] Play session failed: HTTP ${response.statusCode} '
+        '${sw.elapsedMilliseconds}ms',
+      );
     } catch (e) {
-      debugPrint('[ABS] Play session error: $e');
-    } finally {
-      sw.stop();
-      debugPrint('[NetTrace] /play $itemId ${sw.elapsedMilliseconds}ms');
+      debugPrint('[ABS] Play session error: ${e.runtimeType}');
     }
     return null;
   }
@@ -4593,10 +4719,12 @@ class ApiService {
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
       } else {
-        debugPrint('[ABS] Episode session failed: ${response.body}');
+        debugPrint(
+          '[ABS] Episode session failed: HTTP ${response.statusCode}',
+        );
       }
     } catch (e) {
-      debugPrint('[ABS] Episode session error: $e');
+      debugPrint('[ABS] Episode session error: ${e.runtimeType}');
     } finally {
       sw.stop();
       debugPrint('[NetTrace] /play $itemId ${sw.elapsedMilliseconds}ms');
@@ -4763,6 +4891,10 @@ class ApiService {
   /// multi-MB item concurrently.
   static final Map<String, Future<Map<String, dynamic>?>> _libraryItemInFlight =
       {};
+  // Per-request clients for shared full-item reads so a playback start can
+  // abort multi-MB reads for other items instead of sharing the pipe with them.
+  static final Map<String, ({http.Client client, String itemId})>
+  _libraryItemInFlightClients = {};
 
   /// Full-item reads owned by a playback start's cancellable client. Other
   /// callers wait on one instead of opening a second multi-MB GET.
@@ -4816,12 +4948,16 @@ class ApiService {
       final retry = _libraryItemInFlight[key];
       if (retry != null) return retry;
     }
-    final future = _fetchLibraryItem(itemId, expanded: expanded);
+    final client = _httpClient == null ? http.Client() : null;
+    final future = _fetchLibraryItem(itemId, expanded: expanded, client: client);
     _libraryItemInFlight[key] = future;
+    if (client != null) {
+      _libraryItemInFlightClients[key] = (client: client, itemId: itemId);
+    }
     unawaited(
       future.then(
-        (_) => _clearLibraryItemInFlight(key, future),
-        onError: (Object _) => _clearLibraryItemInFlight(key, future),
+        (_) => _clearLibraryItemInFlight(key, future, client),
+        onError: (Object _) => _clearLibraryItemInFlight(key, future, client),
       ),
     );
     return future;
@@ -4899,10 +5035,18 @@ class ApiService {
 
   void _clearLibraryItemInFlight(
     String key,
-    Future<Map<String, dynamic>?> future,
-  ) {
+    Future<Map<String, dynamic>?> future, [
+    http.Client? client,
+  ]) {
     if (identical(_libraryItemInFlight[key], future)) {
       _libraryItemInFlight.remove(key);
+    }
+    if (client != null &&
+        identical(_libraryItemInFlightClients[key]?.client, client)) {
+      _libraryItemInFlightClients.remove(key);
+      try {
+        client.close();
+      } catch (_) {}
     }
   }
 
@@ -4920,7 +5064,6 @@ class ApiService {
   static bool Function()? backgroundItemFetchPaused;
 
   void cancelBackgroundItemTransfers({String? keepItemId}) {
-    if (_backgroundItemTransfers.isEmpty) return;
     final cancelled = <String>[];
     for (final entry in _backgroundItemTransfers.entries.toList()) {
       if (entry.key == keepItemId) continue;
@@ -4928,11 +5071,26 @@ class ApiService {
       entry.value.client.close();
       cancelled.add(entry.key);
     }
-    if (cancelled.isEmpty) return;
-    debugPrint(
-      '[API] Cancelling ${cancelled.length} background item transfer(s): '
-      '${cancelled.join(',')}',
-    );
+    // Shared full-item reads (getLibraryItem) are not in the background table
+    // but still pull multi-MB bodies. On a playback start abort those of
+    // other items on THIS server so they cannot queue the first audio bytes.
+    final prefix = '$_cleanBaseUrl|';
+    var cancelledShared = 0;
+    for (final entry in _libraryItemInFlightClients.entries.toList()) {
+      final v = entry.value;
+      if (keepItemId != null && v.itemId == keepItemId) continue;
+      if (!entry.key.startsWith(prefix)) continue;
+      _libraryItemInFlightClients.remove(entry.key);
+      _libraryItemInFlight.remove(entry.key);
+      try {
+        v.client.close();
+      } catch (_) {}
+      cancelledShared++;
+    }
+    final totalCancelled = cancelled.length + cancelledShared;
+    if (totalCancelled > 0) {
+      debugPrint('[API] Cancelled $totalCancelled background item transfer(s)');
+    }
   }
 
   /// Cancel one background transfer (e.g. when the item is no longer visible).
@@ -5106,6 +5264,7 @@ class ApiService {
   Future<Map<String, dynamic>?> _fetchLibraryItem(
     String itemId, {
     bool expanded = true,
+    http.Client? client,
   }) async {
     final cacheKey = 'library_item|$itemId';
     final sw = Stopwatch()..start();
@@ -5116,6 +5275,7 @@ class ApiService {
         timeout: const Duration(seconds: 30),
         attempts: 3,
         totalDeadline: const Duration(seconds: 60),
+        client: client,
       );
 
       if (response.statusCode == 200) {
@@ -5428,45 +5588,29 @@ class ApiService {
     final sw = Stopwatch()..start();
     final streamed = await client.send(request).timeout(timeout);
     final headersMs = sw.elapsedMilliseconds;
-    final playLite = streamed.headers['x-absorb-play-lite'];
-    debugPrint(
-      '[NetPhase] $label headers=${headersMs}ms '
-      'status=${streamed.statusCode} '
-      'contentLength=${streamed.headers['content-length'] ?? '?'} '
-      'encoding=${streamed.headers['content-encoding'] ?? 'none'} '
-      'contentType=${streamed.headers['content-type'] ?? '?'} '
-      'cacheControl=${streamed.headers['cache-control'] ?? '?'} '
-      'vary=${streamed.headers['vary'] ?? '?'} '
-      'cfCache=${streamed.headers['cf-cache-status'] ?? '?'} '
-      'server=${streamed.headers['server'] ?? '?'} '
-      'cfRay=${streamed.headers['cf-ray'] ?? '?'}'
-      '${playLite != null ? ' playLite=$playLite' : ''}',
-    );
     final remaining = timeout - Duration(milliseconds: headersMs);
     if (remaining <= Duration.zero) {
       throw TimeoutException('$label exceeded $timeout before the body');
     }
     final bodySw = Stopwatch()..start();
-    final body = <int>[];
-    var firstChunk = false;
+    // BytesBuilder collects chunks as bytes; a `List<int>` with `addAll` boxed
+    // and unboxed every byte (~60-140ms on a 3MB play body in AOT).
+    final body = BytesBuilder(copy: false);
+    var bodyBytes = 0;
+    var firstBodyMs = -1;
     var nextProgressMs = 1000;
     Future<void> readBody() async {
       if (bodyGate != null) await bodyGate.wait;
       await for (final chunk in streamed.stream) {
-        body.addAll(chunk);
+        body.add(chunk);
+        bodyBytes += chunk.length;
         final elapsed = bodySw.elapsedMilliseconds;
-        if (!firstChunk) {
-          firstChunk = true;
-          onProgress?.call(body.length);
-          debugPrint(
-            '[NetPhase] $label firstBody=${elapsed}ms chunk=${chunk.length}B',
-          );
+        if (firstBodyMs < 0) {
+          firstBodyMs = elapsed;
+          onProgress?.call(bodyBytes);
         }
         if (elapsed >= nextProgressMs) {
-          onProgress?.call(body.length);
-          debugPrint(
-            '[NetPhase] $label body=${elapsed}ms bytes=${body.length}',
-          );
+          onProgress?.call(bodyBytes);
           while (nextProgressMs <= elapsed) {
             nextProgressMs += 1000;
           }
@@ -5476,17 +5620,19 @@ class ApiService {
     }
 
     await readBody().timeout(remaining);
+    final bytes = body.takeBytes();
     final bodyMs = bodySw.elapsedMilliseconds;
-    final kbPerSec = bodyMs > 0
-        ? (body.length / 1024 / (bodyMs / 1000)).round()
-        : 0;
+    final playLite = streamed.headers['x-absorb-play-lite'];
+    final playSlim = streamed.headers['x-absorb-play-slim'];
     debugPrint(
-      '[NetPhase] $label bodyDone=${bodyMs}ms decoded=${body.length}B '
-      'speed=${kbPerSec}KB/s '
-      'wire=${streamed.headers['content-length'] ?? '?'}',
+      '[NetPhase] $label status=${streamed.statusCode} hdr=${headersMs}ms '
+      'first=${firstBodyMs}ms body=${bodyMs}ms bytes=$bodyBytes '
+      'enc=${streamed.headers['content-encoding'] ?? 'none'}'
+      '${playLite != null ? ' lite=$playLite' : ''}'
+      '${playSlim != null ? ' slim=$playSlim' : ''}',
     );
     return http.Response.bytes(
-      body,
+      bytes,
       streamed.statusCode,
       headers: streamed.headers,
       request: streamed.request,
@@ -6415,7 +6561,10 @@ class ApiService {
   /// Get all users (admin only)
   Future<List<dynamic>> getUsers() async {
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/users'));
+      final r = await _authGet(
+        Uri.parse('$_cleanBaseUrl/api/users'),
+        usePool: true,
+      );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         if (data is List) return data;
@@ -6437,7 +6586,10 @@ class ApiService {
   /// Get online users (admin only)
   Future<List<dynamic>> getOnlineUsers() async {
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/users/online'));
+      final r = await _authGet(
+        Uri.parse('$_cleanBaseUrl/api/users/online'),
+        usePool: true,
+      );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         if (data is Map && data['usersOnline'] is List)
@@ -6457,6 +6609,7 @@ class ApiService {
     try {
       final r = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/sessions?itemsPerPage=$limit'),
+        usePool: true,
       );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
@@ -6502,7 +6655,10 @@ class ApiService {
   /// Get all backups (admin only)
   Future<List<dynamic>> getBackups() async {
     try {
-      final r = await _authGet(Uri.parse('$_cleanBaseUrl/api/backups'));
+      final r = await _authGet(
+        Uri.parse('$_cleanBaseUrl/api/backups'),
+        usePool: true,
+      );
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         return (data['backups'] as List<dynamic>?) ?? [];
@@ -6752,6 +6908,7 @@ class ApiService {
     try {
       final r = await _authGet(
         Uri.parse('$_cleanBaseUrl/api/libraries/$libraryId/stats'),
+        usePool: true,
       );
       if (r.statusCode == 200)
         return jsonDecode(r.body) as Map<String, dynamic>;
@@ -7493,7 +7650,7 @@ class ApiService {
         Uri.parse('$_cleanBaseUrl/api/items/$itemId/media'),
         body: jsonEncode(body),
       );
-      debugPrint('[API] updateItemMedia $itemId -> ${r.statusCode}: ${r.body}');
+      debugPrint('[API] updateItemMedia -> ${r.statusCode}');
       return r.statusCode == 200;
     } catch (e) {
       debugPrint('updateItemMedia error: $e');

@@ -31,3 +31,12 @@
 
 # home_widget
 -keep class es.antonborri.home_widget.** { *; }
+
+# Strip verbose/debug/info Logcat output in release builds (keep warnings/errors).
+# Prevents native debug logs from leaking device/user details or running string
+# building in shipped APKs.
+-assumenosideeffects class android.util.Log {
+    public static *** v(...);
+    public static *** d(...);
+    public static *** i(...);
+}

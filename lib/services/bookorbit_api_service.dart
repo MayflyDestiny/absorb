@@ -518,7 +518,7 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
           )
           .timeout(const Duration(seconds: 20));
       if (r.statusCode != 200 && r.statusCode != 201) {
-        debugPrint('[BookOrbit] login failed: ${r.statusCode} ${r.body}');
+        debugPrint('[BookOrbit] login failed: HTTP ${r.statusCode}');
         if (r.statusCode == 403 && r.body.contains('password_auth_disabled')) {
           return (<String, dynamic>{'bookOrbitPasswordOff': true}, 403);
         }
@@ -650,7 +650,7 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
           )
           .timeout(const Duration(seconds: 30));
       if (r.statusCode != 200 && r.statusCode != 201) {
-        debugPrint('[BookOrbit] OIDC callback failed: ${r.statusCode} ${r.body}');
+        debugPrint('[BookOrbit] OIDC callback failed: HTTP ${r.statusCode}');
         return (null, r.statusCode, _errorText(r));
       }
       final data = jsonDecode(r.body) as Map<String, dynamic>;
@@ -932,7 +932,7 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
           )
           .timeout(const Duration(seconds: 20));
       if (r.statusCode != 200 && r.statusCode != 201) {
-        debugPrint('[BookOrbit] magic link login failed: ${r.statusCode} ${r.body}');
+        debugPrint('[BookOrbit] magic link login failed: HTTP ${r.statusCode}');
         return (null, r.statusCode);
       }
       final data = jsonDecode(r.body) as Map<String, dynamic>;
@@ -1101,8 +1101,19 @@ class BookOrbitApiService extends ApiService implements BookOrbitTokenSource {
   Future<http.Response> _authGet(Uri url,
       {Map<String, String>? headers,
       bool sendRefreshTokenHeader = false,
-      Duration timeout = const Duration(seconds: 15)}) {
-    if (_isNative(url)) return super._authGet(url, headers: headers, timeout: timeout);
+      Duration timeout = const Duration(seconds: 15),
+      bool usePool = false,
+      http.Client? client}) {
+    if (_isNative(url)) {
+      return super._authGet(
+        url,
+        headers: headers,
+        sendRefreshTokenHeader: sendRefreshTokenHeader,
+        timeout: timeout,
+        usePool: usePool,
+        client: client,
+      );
+    }
     return _route('GET', url, null);
   }
 

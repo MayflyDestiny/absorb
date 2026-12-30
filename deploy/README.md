@@ -19,7 +19,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| [`abs-gzip-patch.js`](./abs-gzip-patch.js) | ABS 服务端运行期补丁：API JSON gzip 与 `/play` Play Lite |
+| [`abs-gzip-patch.js`](./abs-gzip-patch.js) | ABS 服务端运行期补丁：API JSON gzip 与 `/play` Play Lite / Slim / Head 减包 |
 | [`install-abs-gzip-patch.sh`](./install-abs-gzip-patch.sh) | 交互式安装脚本：自动发现 ABS 容器、写入补丁、配置环境变量并重建生效 |
 | [`nginx/`](./nginx/) | Absorb Web Docker 镜像的 Nginx 配置模板（`18-absorb-server.envsh`、`default.conf.template`） |
 
@@ -96,10 +96,15 @@
 
 | 能力 | 行为 |
 | --- | --- |
-| API JSON gzip | 仅 `/api/*` 中 `application/json` 且 ≥ 1 KB；< 64 KB 用 `gzipSync` 保留 `Content-Length`（同步压缩失败时先回退异步完整 gzip，再失败回退明文），≥ 64 KB 用 `createGzip` 流式切片 + 背压；若实际响应超出声明的长度会自动转流式。音频 Range、封面、EPUB/PDF、HTML 不受影响 |
-| Play Lite | `POST /api/items/:id/play[/:episodeId]?absorbPlayLite=1` 且 200、含 `libraryItem` 与 `audioTracks` 时，序列化前删除 `libraryItem` 并设 `x-absorb-play-lite: 1` |
+| API JSON gzip | 仅 `/api/*` 中 `application/json`（2xx 且非 204/205/206/304）且 ≥ 1 KB；< 64 KB 用异步 `zlib.gzip` 压缩并保留 `Content-Length`（不阻塞事件循环，失败回退明文），≥ 64 KB 用 `createGzip` 原生流式背压；实际响应超出声明的 `Content-Length` 时自动转流式并移除旧长度。音频 Range、封面、EPUB/PDF、HTML 不受影响 |
+| Play Lite | `POST /api/items/:id/play[/:episodeId]?absorbPlayLite=1` 且响应 200、含字符串 `id` 与 `audioTracks` 数组时，删除 `libraryItem` 并设 `x-absorb-play-lite: 1`（与 Slim/Head 标志独立组合，仅精确匹配 `name=1`） |
+| Play Slim | 带 `absorbPlaySlim=1` 时，`audioTracks` 仅保留 `index`、`contentUrl`、`duration` 及可选 `title`/`mimeType`/`codec`/`ino`/`bitRate`/`startOffset`，剔除嵌入元数据/章节等冗余字段，设 `x-absorb-play-slim: 1` |
+| Session Head | 带 `absorbSessionHead=1` 且会话 `id` 合法（`^[A-Za-z0-9._-]{8,128}$`）时，仅回 `{id, currentTime}` 极小 JSON，附 `x-abs-play-session-id`、`x-abs-head-only: 1` 与 `cache-control: no-store`；头部设置失败时清理部分已写入的 Head 响应头并回退普通精简/完整响应 |
+| 补丁标识与可靠性 | 命中 Play 参数标记的响应带 `x-abs-patch: slim-head-1`；重复 `NODE_OPTIONS` 预加载自动去重；流式背压直接走 zlib 原生 `Writable` 语义，缓冲超限转流式保留 write/end 回调；流中途异常销毁底层连接让客户端按传输失败重试（不会把残缺 gzip 当正常结束发出），客户端断开时释放原生 zlib 资源 |
 
 实测参考：`GET item` 2.79 MB → 278 KB；`POST /play` 7.25 MB → 239 KB 传输 / 2.31 MB 解码；点击 → 播放约 3.24 s → 1.96 s；音频 Range 仍为 `206` 且无压缩。
+
+本机 ABS 3.0.1（236 轨多文件书）实测：客户端组合 `?absorbPlayLite=1&absorbPlaySlim=1` gzip 传输由 plain `/play` 的 80.1 KB 降至 **16.2 KB**（解码 959.7 KB → 100.6 KB，章节列表与总时长保留）；Session Head 响应体仅 **61 B**（未压缩）且 keep-alive 连接池连续复用正常；音频 Range 仍为 `206` 且无 `Content-Encoding`。
 
 ### 🛠️ install-abs-gzip-patch.sh
 
@@ -131,29 +136,38 @@
    TOKEN=$(curl -sS -X POST -H 'Content-Type: application/json' \
      -d '{"username":"<用户名>","password":"<密码>"}' \
      "http://<ABS地址>/api/auth/login" \
-     | python -c "import sys,json; print(json.load(sys.stdin)['user']['token'])")
+     | python -c "import sys,json; u=json.load(sys.stdin)['user']; print(u.get('token') or u.get('accessToken'))")
    curl -sS -D - -o /dev/null -H "Authorization: Bearer $TOKEN" \
      -H 'Accept-Encoding: gzip' "http://<ABS地址>/api/items/<ITEM_ID>?expanded=0"
    # 期望 Content-Encoding: gzip、Vary: Accept-Encoding
    ```
 
-3. Play Lite 生效（期望 `x-absorb-play-lite: 1`，输出 `False`）：
+3. Play Lite / Slim 生效（期望 `x-abs-patch: slim-head-1`、`x-absorb-play-lite: 1`、`x-absorb-play-slim: 1`，Python 输出 `False`）：
 
    ```bash
    curl --compressed -sS -D - -X POST -H "Authorization: Bearer $TOKEN" \
      -H 'Accept-Encoding: gzip' \
-     "http://<ABS地址>/api/items/<ITEM_ID>/play?absorbPlayLite=1" -o /tmp/play.json
+     "http://<ABS地址>/api/items/<ITEM_ID>/play?absorbPlayLite=1&absorbPlaySlim=1" -o /tmp/play.json
    python -c "import json; print('libraryItem' in json.load(open('/tmp/play.json')))"
    ```
 
-4. 音频 Range 仍为 `206` 且不含 `Content-Encoding`；Absorb 的 `[NetPhase]` 日志出现 `encoding=gzip` 与 `playLite=1`。
+4. Session Head 生效（期望 `x-abs-head-only: 1` 与 `x-abs-play-session-id` 响应头，响应体仅几十字节）：
+
+   ```bash
+   curl -sS -D - -X POST -H "Authorization: Bearer $TOKEN" \
+     "http://<ABS地址>/api/items/<ITEM_ID>/play?absorbPlayLite=1&absorbPlaySlim=1&absorbSessionHead=1" \
+     -o /tmp/play_head.json
+   python -c "import json; print(list(json.load(open('/tmp/play_head.json')).keys()))"
+   ```
+
+5. 音频 Range 仍为 `206` 且不含 `Content-Encoding`；Absorb 的 `[NetPhase]` 日志出现 `enc=gzip`、`lite=1` 或 `slim=1`。
 
 ## 🔗 组合建议
 
 | 场景 | 说明 |
 | --- | --- |
 | 反代已对 `/api` JSON 开启 gzip | 无需部署；脚本检测已有 `Content-Encoding`，不会二次压缩 |
-| 官方客户端 / 未装脚本的服务端 | 不带 `absorbPlayLite=1` 的请求保持原样；服务端忽略该参数并返回完整响应 |
+| 官方客户端 / 未装脚本的服务端 | 不带 `absorbPlayLite=1` / `absorbPlaySlim=1` / `absorbSessionHead=1` 的请求保持原样；未装补丁的服务端忽略这些查询参数并返回完整响应，客户端自动兼容 |
 | 停用补丁 | 移除 `NODE_OPTIONS` 中的 `--require /config/abs-gzip-patch.js` 并重建容器；Compose 用户删除 override 文件中对应项后 `docker compose up -d --no-deps <service>` |
 
 ## 🛠️ 故障排查

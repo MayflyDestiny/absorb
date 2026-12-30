@@ -24,7 +24,7 @@ void main() {
       );
     });
 
-    test('stale buffering position holds the timer and shows play', () {
+    test('stale buffering position shows play while the sleep timer keeps counting', () {
       final now = DateTime.utc(2026, 1, 1, 12);
       final receiverActive = isCastReceiverActive(
         CastPlaybackState.buffering,
@@ -40,13 +40,16 @@ void main() {
         ),
         isFalse,
       );
+      // The sleep timer counts down regardless of playback state - a timer
+      // that was set expires on schedule even while nothing is playing
+      // (see sleep_timer_tick_policy.dart).
       expect(
         sleepTimerTickAction(
           timeRemaining: const Duration(minutes: 30),
           isPlaybackActive: receiverActive,
           isPauseRequested: false,
         ),
-        SleepTimerTickAction.wait,
+        SleepTimerTickAction.countDown,
       );
     });
 
@@ -73,7 +76,10 @@ void main() {
           isPlaybackActive: receiverActive,
           isPauseRequested: false,
         ),
-        SleepTimerTickAction.wait,
+        // Pause intent is held for the receiver, but the sleep timer itself
+        // keeps counting regardless of playback state
+        // (see sleep_timer_tick_policy.dart).
+        SleepTimerTickAction.countDown,
       );
     });
 

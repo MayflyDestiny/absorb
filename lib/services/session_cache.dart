@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'chapter_cache.dart';
 import 'track_url.dart';
 import 'user_account_service.dart';
 
@@ -150,6 +152,12 @@ class SessionCache {
         if (withSession) 'sessionTracks': _trackListSignature(cleanedTracks),
       };
       await prefs.setString(_key(itemId, episodeId), jsonEncode(data));
+      // Cards read ChapterCache on cold start; playback is usually the first
+      // place a book's chapters arrive (a full item fetch may lag behind or be
+      // cancelled). Pod episodes keep their chapters in SessionCache only.
+      if (episodeId == null) {
+        unawaited(ChapterCache.seedFromPlayback(itemId, chapters));
+      }
     } catch (e) {
       debugPrint('[SessionCache] Failed to save: $e');
     }

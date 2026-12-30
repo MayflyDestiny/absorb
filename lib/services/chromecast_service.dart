@@ -1174,7 +1174,8 @@ class ChromecastService extends ChangeNotifier {
       String author, String? coverUrl, double totalDuration, double startTime) async {
     final m = track as Map<String, dynamic>;
     final fullUrl = _trackUrl(api, m);
-    debugPrint('[Cast] Loading single track URL: $fullUrl');
+    // Do not log fullUrl: it can carry `?token=` or relay credentials.
+    debugPrint('[Cast] Loading single track at ${startTime.toStringAsFixed(1)}s');
     final lines = _castLines(title, author, startTime);
     try {
       await GoogleCastRemoteMediaClient.instance.loadMedia(
@@ -1221,14 +1222,16 @@ class ChromecastService extends ChangeNotifier {
       }
     }
 
-    debugPrint('[Cast] Multi-track: startTime=$startTime, track=$startIdx, localStart=$localStart');
+    debugPrint(
+      '[Cast] Multi-track: ${tracks.length} tracks, startTime=$startTime, '
+      'track=$startIdx, localStart=$localStart',
+    );
     try {
       final items = <GoogleCastQueueItem>[];
       final urls = <String>[];
       for (int i = 0; i < tracks.length; i++) {
         final m = tracks[i] as Map<String, dynamic>;
         final fullUrl = _trackUrl(api, m);
-        debugPrint('[Cast] Track $i URL: $fullUrl');
         urls.add(fullUrl);
         final lines = _castLines(title, author, i == startIdx ? startTime : offsets[i]);
         items.add(GoogleCastQueueItem(
@@ -1700,7 +1703,9 @@ class ChromecastService extends ChangeNotifier {
       final elapsed = _consumeTimeListened(now);
 
       if (_playbackSessionId != null) {
-        debugPrint('[CastSync] ct=${ct.toStringAsFixed(1)}s timeListened=${elapsed}s sid=${_playbackSessionId!.substring(0, 8)}...');
+        debugPrint(
+          '[CastSync] ct=${ct.toStringAsFixed(1)}s timeListened=${elapsed}s',
+        );
         // Sync via playback session so timeListened is tracked in stats
         await _api!.syncPlaybackSession(
           _playbackSessionId!,

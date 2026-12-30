@@ -2641,6 +2641,7 @@ class AudioPlayerService extends ChangeNotifier {
     });
     // Update cached skip amounts so notification icons stay in sync
     _syncNotifSkipCache();
+    unawaited(_refreshLiveOutroSkipSettings());
     PlayerSettings.getMediaControlsSpeedBookmark().then((v) {
       if (_handler != null && v != _handler!._cachedNotifSpeedBookmark) {
         _handler!._cachedNotifSpeedBookmark = v;
@@ -2987,15 +2988,17 @@ class AudioPlayerService extends ChangeNotifier {
   int? _disarmRewindChapterIdx;
   DateTime? _disarmRewindUntil;
 
-  /// Snapshot of the per-book skip settings captured when the CURRENT skip
-  /// entry was established. A mid-entry settings change (opening the sheet and
-  /// adjusting the sliders) therefore does NOT retroactively re-evaluate the
-  /// chapter already playing - otherwise someone 1:38 into a chapter who sets
-  /// intro/outro skip to 10s would get their progress yanked back/forward. The
-  /// new values apply from the NEXT chapter entry on.
+  /// Snapshot of the INTRO skip settings captured when the CURRENT skip entry
+  /// was established. A mid-entry intro change does NOT retroactively move a
+  /// listener's position to a different intro mark - new intro values apply
+  /// from the NEXT chapter entry on. Outro values are separate and live-update
+  /// via [_refreshLiveOutroSkipSettings], since outro only acts in the last few
+  /// seconds and cannot yank mid-chapter listening.
   double _entryIntroSkip = 0;
   double _entryOutroSkip = 0;
   bool _entrySkipEnabled = false;
+  bool _entryOutroEnabled = false;
+  int _chapterSkipOutroRefreshSeq = 0;
 
   /// Key (`itemId` or `itemId-episodeId`) the skip markers belong to, so they
   /// are cleared when a different item starts playing.
@@ -6552,7 +6555,20 @@ class AudioPlayerService extends ChangeNotifier {
               outgoingState == ProcessingState.idle ||
               outgoingState == ProcessingState.loading);
       if (!outgoingStillLoading) {
-        final outgoingPos = _positionForProgressSave;
+        var outgoingPos = _positionForProgressSave;
+        // After a pause the engine's live position can read slightly behind
+        // the pause anchor (the pause snapshot already reached the server);
+        // saving that lower value on switch then syncs it back over the
+        // server. Unless the user seeked while paused, keep the pause point.
+        final pauseAnchor = _pausedAtS;
+        if (pauseAnchor != null &&
+            !_seekedWhilePaused &&
+            !(_player?.playing ?? false)) {
+          final anchorMs = (pauseAnchor * 1000).round();
+          if (anchorMs > outgoingPos.inMilliseconds) {
+            outgoingPos = Duration(milliseconds: anchorMs);
+          }
+        }
         debugPrint(
           '[Player] Saving on switch: '
           '${(outgoingPos.inMilliseconds / 1000.0).toStringAsFixed(1)}s '
@@ -7059,6 +7075,11 @@ class AudioPlayerService extends ChangeNotifier {
       // pays for a presence head (headers and the first few KB, never the
       // body), then caches what it learned for every later start.
       var tokenlessCacheHandled = false;
+      // The presence head just missed its cap for this start. A further
+      // multi-MB /play raced behind it would only push the tokened cached
+      // start back another race window; let the background refresh open the
+      // session after audio is already running instead.
+      var presenceMissed = false;
       // The URL form depends on whether this server has the public-session
       // endpoint, and a cold start can reach this point while the last-known
       // version is still being read from prefs. Returns at once when it is
@@ -7141,13 +7162,52 @@ class AudioPlayerService extends ChangeNotifier {
             api.cancelBackgroundItemTransfer(itemId);
           }
           _fullSessionInFlight++;
+          final presenceSw = Stopwatch()..start();
+          final presenceFuture = _openPresenceSession(
+            api,
+            itemId,
+            episodeId,
+            timeout: _presenceStartCap,
+          );
           try {
-            tokenlessSessionId = await _openPresenceSession(
+            // Resolve a missing local resume point while presence is in
+            // flight, before warming the landing track. Skipping the fetch
+            // (or prefetching at 0:00) either misses the cache warm-up or
+            // warms the wrong track; the recovery helper is generation-guarded
+            // so _playFromSessionCache does not repeat the progress request.
+            if (startTime <= 0 && !forceStartTime) {
+              final knownDuration = totalDuration > 0
+                  ? totalDuration
+                  : ((cachedSession['totalDuration'] as num?)?.toDouble() ??
+                      0);
+              startTime = await _recoverMissingStartPosition(
+                api,
+                itemId,
+                episodeId,
+                startTime,
+                forceStartTime: forceStartTime,
+                totalDuration: knownDuration,
+              );
+            }
+            // Overlap the first-audio-byte download with the session id round
+            // trip instead of starting ExoPlayer's HTTP request from zero
+            // after presence finishes. Final playback still uses
+            // tokenlessSessionId.
+            _startCachedPrefetchOverlap(
               api,
               itemId,
-              episodeId,
-              timeout: _presenceStartCap,
+              cachedSession['audioTracks'] as List<dynamic>?,
+              startTime: startTime,
+              forceStartTime: forceStartTime,
             );
+            tokenlessSessionId = await presenceFuture;
+            if (tokenlessSessionId == null) {
+              presenceMissed = true;
+              debugPrint(
+                '[Player] Presence session missed in '
+                '${presenceSw.elapsedMilliseconds}ms',
+              );
+            }
           } finally {
             if (_fullSessionInFlight > 0) _fullSessionInFlight--;
           }
@@ -7158,10 +7218,7 @@ class AudioPlayerService extends ChangeNotifier {
           if (inFlightItemFetch != null) {
             api.cancelBackgroundItemTransfer(itemId);
           }
-          debugPrint(
-            '[Player] Credential-free start: session '
-            '${tokenlessSessionId.substring(0, 8)}',
-          );
+          debugPrint('[Player] Credential-free start (public session)');
           result = await _playFromSessionCache(
             api,
             itemId,
@@ -7181,8 +7238,14 @@ class AudioPlayerService extends ChangeNotifier {
             tokenlessSessionId,
           );
           if (result == null) {
+            // Success: `_playFromSessionCache` returns null once the source is
+            // playing. Keep the warm-up running so the bytes it fetched are
+            // still in the cache for the rest of the landing track.
             tokenlessCacheHandled = true;
           } else {
+            // The tokenless source did not take; stop any still-running warm-up
+            // so the fallback start gets the whole pipe.
+            unawaited(AudioPlayer.cancelCachePrefetch().catchError((_) {}));
             // The session did not yield a playable source; close it and let
             // the normal cached/full fallback take over. The id came from the
             // cache or from a fresh presence head, so drop it there too - a
@@ -7219,7 +7282,8 @@ class AudioPlayerService extends ChangeNotifier {
         // recorded by the compression probe, the cache wins outright and the
         // session is opened afterwards by _refreshServerSession, once audio is
         // already running.
-        final raceSession = api.serverCompressionSupported != false;
+        final raceSession =
+            api.serverCompressionSupported != false && !presenceMissed;
         // A session may already be opening (a launch restore's resume refresh,
         // a rebuild, another start): join it instead of paying for a second
         // multi-MB /play that only competes with the first audio bytes.
@@ -7593,13 +7657,20 @@ class AudioPlayerService extends ChangeNotifier {
   /// the chapter (a chapter shorter than the intro must not be skipped over).
   Future<double> _introSkipPreJump(double startSec, double totalDuration) async {
     if (_chapters.isEmpty || _currentItemId == null) return startSec;
-    final idx = ChapterLookup.indexAtWithGrace(
+    final metaIdx = ChapterLookup.indexAtWithGrace(
       _chapters,
       startSec,
       totalDuration > 0 ? totalDuration : _metaDuration,
     );
-    if (idx == null) return startSec;
-    final chapterStart = ChapterLookup.metaStart(_chapters, idx);
+    if (metaIdx == null) return startSec;
+    // Resolve chapter bounds on the same file/seek timeline as the live skip
+    // and [_crossChapterIntroSkipTarget]: [startSec] and the returned target
+    // are seek positions, so metadata chapter starts could shift the target
+    // by the metadata-to-file drift when the two timelines diverge.
+    final chapterIdx = _chapterSkipIndexAt(startSec, metaIdx);
+    final bounds = _chapterSkipBounds(chapterIdx);
+    final chapterStart = bounds.start;
+    final chapterEnd = bounds.end;
     if (startSec < chapterStart) return startSec;
     final settings = await ChapterSkipSettings.loadForItem(_mediaItemKey);
     if (!settings.enabled || settings.introSkipSeconds <= 0) return startSec;
@@ -7609,13 +7680,7 @@ class AudioPlayerService extends ChangeNotifier {
     if (startSec >= target || startSec - chapterStart >= introSkip) {
       return startSec;
     }
-    // The chapter's end in the same (metadata) timeline the saved position
-    // lives on: the next chapter's start when there is one, else the book's.
-    final chapterEnd = idx + 1 < _chapters.length
-        ? ChapterLookup.metaStart(_chapters, idx + 1)
-        : ((_chapters[idx] as Map)['end'] as num?)?.toDouble() ??
-              (totalDuration > 0 ? totalDuration : _metaDuration);
-    if (chapterEnd > chapterStart && chapterEnd - target < 1.0) {
+    if (chapterEnd - target < 1.0) {
       debugPrint(
         '[ChapterSkip] Start pre-jump suppressed: chapter '
         '${chapterStart.toStringAsFixed(1)}-${chapterEnd.toStringAsFixed(1)}s '
@@ -7625,7 +7690,7 @@ class AudioPlayerService extends ChangeNotifier {
     }
     debugPrint(
       '[ChapterSkip] Start pre-jump intro: ${startSec.toStringAsFixed(1)}s -> '
-      '${target.toStringAsFixed(1)}s (chapter $idx, intro '
+      '${target.toStringAsFixed(1)}s (chapter $chapterIdx, intro '
       '${settings.introSkipSeconds}s)',
     );
     return target;
@@ -9258,13 +9323,116 @@ class AudioPlayerService extends ChangeNotifier {
     return true;
   }
 
+  http.Client? _presenceHttpClient;
+  // Generation whose missing start position was already resolved by the
+  // overlap-prefetch pre-check. _playFromSessionCache then reuses the value
+  // instead of issuing a second progress request for the same start.
+  int _positionRecoveryGeneration = 0;
+
+  /// Best-effort warm-up of the landing track into ExoPlayer's SimpleCache
+  /// while a presence session is being opened. Uses a tokened URL ONLY for
+  /// pulling bytes into the shared cache (keyed by `$itemId|$ino`, which is
+  /// URL-independent); the player itself still starts directly on the
+  /// tokenless `/public/session/...` source - no mid-play source switch, no
+  /// rebuild, no stutter.
+  void _startCachedPrefetchOverlap(
+    ApiService api,
+    String itemId,
+    List<dynamic>? tracks, {
+    required double startTime,
+    bool forceStartTime = false,
+  }) {
+    if (!Platform.isAndroid || tracks == null || tracks.isEmpty) return;
+    // A zero position without forceStartTime means the local resume point is
+    // missing: `_playFromSessionCache` will ask the server for it before
+    // loading audio. Prefetching track 0 / byte 0 now would warm the wrong
+    // bytes and steal bandwidth from the progress lookup and the real source.
+    if (startTime <= 0 && !forceStartTime) return;
+    try {
+      var acc = 0.0;
+      var trackIdx = 0;
+      var trackStart = 0.0;
+      var trackDur = 0.0;
+      for (var i = 0; i < tracks.length; i++) {
+        final m = tracks[i];
+        if (m is! Map) continue;
+        final d = (m['duration'] as num?)?.toDouble() ?? 0.0;
+        if (startTime < acc + d || i == tracks.length - 1) {
+          trackIdx = i;
+          trackStart = acc;
+          trackDur = d;
+          break;
+        }
+        acc += d;
+      }
+      final raw = tracks[trackIdx];
+      if (raw is! Map) return;
+      final contentUrl = raw['contentUrl'] as String? ?? '';
+      if (contentUrl.isEmpty) return;
+      final ino = RegExp(r'/file/([^/?#]+)').firstMatch(contentUrl)?.group(1) ??
+          raw['ino']?.toString();
+      if (ino == null || ino.isEmpty) return;
+
+      final posInTrack =
+          (startTime - trackStart).clamp(0.0, math.max(0.0, trackDur));
+      final bitRate = (raw['bitRate'] as num?)?.toDouble() ?? 64000.0;
+      final estByte = (posInTrack * bitRate / 8).round();
+      // Start just before the estimated seek byte and align down to the 64 KB
+      // cache fragment ExoPlayer writes/reads in. A large head start (the old
+      // 25s / up to 1 MB margin) made the player wait for the warm-up to fill
+      // from that margin to the needed byte first, which on a slow link cost
+      // more than it saved. A 2s margin covers bitrate-estimate error while
+      // keeping the landing bytes at the front of the prefetch.
+      final margin =
+          (bitRate / 8 * 2).round().clamp(32 * 1024, 128 * 1024).toInt();
+      const fragment = 64 * 1024;
+      final startByte = math.max(0, estByte - margin);
+      final alignedStart = (startByte ~/ fragment) * fragment;
+      // Warm ~30 s of audio instead of a fixed 2 MB: enough to cover the
+      // landing position plus the first buffer at low bitrates, without
+      // pushing 2 MB of background traffic on every high-bitrate start.
+      // Field logs showed 2 MB/start while starts often paused or switched
+      // books within seconds.
+      final targetBytes =
+          ((bitRate / 8) * 30).round().clamp(256 * 1024, 512 * 1024).toInt();
+      final url = api.buildTrackUrl(contentUrl);
+      final cacheKey = '$itemId|$ino';
+      // Native `prefetchToCache` bumps the prefetch generation itself, which
+      // supersedes any prior prefetch - no separate cancel round-trip needed.
+      Future<void> runPrefetch() async {
+        try {
+          final stats = await AudioPlayer.prefetchToCache(
+            url: url,
+            headers: api.playbackSessionHeaders,
+            cacheKey: cacheKey,
+            bytes: targetBytes,
+            startPosition: alignedStart,
+          );
+          final readKb = ((stats['read'] as num?)?.toInt() ?? 0) ~/ 1024;
+          debugPrint(
+            '[Player] Prefetch overlap ${readKb}KB/${targetBytes ~/ 1024}KB '
+            'in ${stats['ms']}ms'
+            '${stats['cancelled'] == true ? ' cancelled' : ''}'
+            '${stats['error'] != null ? ' err=${stats['error']}' : ''}',
+          );
+        } catch (e) {
+          debugPrint('[Player] Prefetch overlap error: ${e.runtimeType}');
+        }
+      }
+
+      unawaited(runPrefetch());
+    } catch (e) {
+      debugPrint('[Player] Prefetch overlap skipped: ${e.runtimeType}');
+    }
+  }
+
   Future<String?> _openPresenceSession(
     ApiService api,
     String itemId,
     String? episodeId, {
     Duration timeout = const Duration(seconds: 10),
   }) async {
-    final client = http.Client();
+    final client = _presenceHttpClient ??= http.Client();
     try {
       final id = await api.startPlaybackSessionPresence(
         itemId,
@@ -9274,13 +9442,22 @@ class AudioPlayerService extends ChangeNotifier {
       );
       if (id != null && id.isNotEmpty) {
         unawaited(SessionCache.setActiveSessionId(id));
+      } else {
+        // Failed/timed-out head may leave a socket half-read; drop this client
+        // (only if still ours) so no dirty socket goes back into reuse.
+        if (identical(_presenceHttpClient, client)) {
+          _presenceHttpClient = null;
+          client.close();
+        }
       }
       return id;
     } catch (e) {
       debugPrint('[Player] Presence head failed: $e');
+      if (identical(_presenceHttpClient, client)) {
+        _presenceHttpClient = null;
+        client.close();
+      }
       return null;
-    } finally {
-      client.close();
     }
   }
 
@@ -9298,6 +9475,8 @@ class AudioPlayerService extends ChangeNotifier {
     required double totalDuration,
   }) async {
     if (forceStartTime || _knownOffline || startTime > 0) return startTime;
+    if (_positionRecoveryGeneration == _playbackGeneration) return startTime;
+    _positionRecoveryGeneration = _playbackGeneration;
     final pKey = episodeId != null ? '$itemId-$episodeId' : itemId;
     try {
       const checkCap = _serverPositionCheckCap;
@@ -9493,7 +9672,7 @@ class AudioPlayerService extends ChangeNotifier {
               ? _trackListSignature(sessionSigTracks)
               : null;
       _lastServerSync = DateTime.now();
-      debugPrint('[Player] Background session refreshed: $_playbackSessionId');
+      debugPrint('[Player] Background session refreshed');
       _captureNowPlayingCredits(sessionData);
       _logEvent(PlaybackEventType.sessionStart, detail: 'refresh');
 
@@ -9529,8 +9708,7 @@ class AudioPlayerService extends ChangeNotifier {
           // with - an in-place swap mid-play is the one thing that used to
           // cost audio.
           debugPrint(
-            '[Player] Session cache seeded with id=${_playbackSessionId} - '
-            'next start is credential-free',
+            '[Player] Session cache seeded - next start is credential-free',
           );
         } else {
           // Old/transcode session: keep upstream's swap behavior.
@@ -11875,7 +12053,11 @@ class AudioPlayerService extends ChangeNotifier {
   /// first few KB - a healthy server needs 100-300ms, the field server 1.3s -
   /// and a start that waits longer than this has stopped being instant, so the
   /// background refresh takes over and the next start is tokenless instead.
-  static const _presenceStartCap = Duration(milliseconds: 1500);
+  // Field logs showed successful presence heads up to 1056 ms on mobile and a
+  // 1.13 s connection spike on a fresh socket; 1.5 s left little headroom and
+  // turned ordinary jitter into a timeout/fallback. 2.5 s keeps the fallback
+  // bounded (a failed presence skips the old 700 ms race window as well).
+  static const _presenceStartCap = Duration(milliseconds: 2500);
 
   /// How long a tokened start waits before asking the server for a session id.
   /// The request's body is multi-MB on an uncompressed server, and the id it
@@ -12571,8 +12753,7 @@ class AudioPlayerService extends ChangeNotifier {
         ));
       }
       debugPrint(
-        '[Player] Playback session $_playbackSessionId is gone - the retry '
-        'will open a fresh one',
+        '[Player] Playback session is gone - the retry will open a fresh one',
       );
       _playbackSessionId = null;
     }
@@ -13980,6 +14161,7 @@ class AudioPlayerService extends ChangeNotifier {
         bytes: 1024 * 1024,
       ).catchError((Object e) {
         debugPrint('[TimelineMap] prefetch failed: $e');
+        return const <String, dynamic>{};
       }),
     );
   }
@@ -15597,7 +15779,8 @@ class AudioPlayerService extends ChangeNotifier {
     final vol = _player?.volume;
     final eqSid = _player?.androidAudioSessionId;
     debugPrint(
-      '[Player] Sync session ${sessionId.substring(0, 8)}... | currentTime=${ct.toStringAsFixed(1)}s, timeListened=${sending}s, volume=$vol, eqSession=$eqSid',
+      '[Player] Sync tick ct=${ct.toStringAsFixed(1)}s '
+      'listened=${sending}s vol=$vol eq=$eqSid',
     );
     final status = await api.syncPlaybackSessionStatus(
       sessionId,
@@ -15701,7 +15884,7 @@ class AudioPlayerService extends ChangeNotifier {
       if (_currentItemId == sessionItemId &&
           _currentEpisodeId == sessionEpisodeId &&
           _playbackSessionId != null) {
-        debugPrint('[Player] Recovered session: $_playbackSessionId');
+        debugPrint('[Player] Playback session recovered');
         _logEvent(PlaybackEventType.sessionStart, detail: 'recovery');
         final sessionId = _playbackSessionId!;
         if (lostTimeListened > 0) {
@@ -15736,7 +15919,7 @@ class AudioPlayerService extends ChangeNotifier {
         _playbackSessionId = sessionData['id'] as String?;
         _playbackSessionTrackSignature =
             _sessionTrackSignatureFromData(sessionData);
-        debugPrint('[Player] Recovered session: $_playbackSessionId');
+        debugPrint('[Player] Playback session recovered');
         _logEvent(PlaybackEventType.sessionStart, detail: 'recovery');
         _stashSessionUpgrade(sessionData);
         // Re-sync the lost time to the new session
@@ -17053,9 +17236,7 @@ class AudioPlayerService extends ChangeNotifier {
         _playbackSessionTrackSignature =
             _sessionTrackSignatureFromData(sessionData);
         if (_playbackSessionId != null) {
-          debugPrint(
-            '[Player] Recreated session in sync tick: $_playbackSessionId',
-          );
+          debugPrint('[Player] Recreated session in sync tick');
           // The playing source still points at the OLD session's URLs. Adopt
           // this one at the next pause/seek, unless that old session is
           // already gone: then the stream dies with the cache, so move it now.
@@ -17553,9 +17734,7 @@ class AudioPlayerService extends ChangeNotifier {
         _playbackSessionId = sessionData['id'] as String?;
         _playbackSessionTrackSignature =
             _sessionTrackSignatureFromData(sessionData);
-        debugPrint(
-          '[Player] Re-created session on resume: $_playbackSessionId',
-        );
+        debugPrint('[Player] Re-created session on resume');
         _stashSessionUpgrade(sessionData);
       }
     } catch (e) {
@@ -19139,7 +19318,10 @@ class AudioPlayerService extends ChangeNotifier {
     return target;
   }
 
-  static const int _chapterPrefetchBytes = 512 * 1024;
+  // 256 KB (4 aligned 64 KB fragments) around the landing byte: covers the
+  // landing offset plus the startup buffer while keeping the concurrent
+  // background prefetch short so it stops competing with the seek stream.
+  static const int _chapterPrefetchBytes = 256 * 1024;
 
   void _cancelCachePrefetch() {
     unawaited(
@@ -19147,10 +19329,11 @@ class AudioPlayerService extends ChangeNotifier {
     );
   }
 
-  /// Manual chapter switches land near the start of a file the player has not
-  /// read yet. Fill that file's cache prefix in the background now, keyed the
-  /// same way as the player source, so the seek can read cached spans instead
-  /// of waiting for the same bytes. Best-effort and never blocks the seek.
+  /// Manual chapter switches land near the chapter/intro-skip target of a
+  /// file the player has not read yet. Warm a small window around that
+  /// estimated landing byte (aligned down to the 64 KB cache fragment, with a
+  /// 2s pre-target margin), not a fixed byte-0 prefix that misses deeper
+  /// targets and competes with the seek stream. Never blocks the seek.
   void _prefetchChapterIntro(int chapterIdx, double targetSec) {
     if (!AppPlatform.isAndroid) return;
     // Latest chapter target wins. Also stops a warm-up for a target the
@@ -19193,10 +19376,28 @@ class AudioPlayerService extends ChangeNotifier {
     if (ino == null || ino.isEmpty || url.isEmpty) {
       return;
     }
+    final trackDur = (raw['duration'] as num?)?.toDouble() ?? 0.0;
+    final trackStartAbs = targetTrack < _trackStartOffsets.length
+        ? _trackStartOffsets[targetTrack]
+        : targetSec;
+    final maxOffset = trackDur > 0
+        ? trackDur
+        : math.max(0.0, targetSec - trackStartAbs);
+    final posInTrack =
+        (targetSec - trackStartAbs).clamp(0.0, maxOffset).toDouble();
+    final bitRate = (raw['bitRate'] as num?)?.toDouble() ?? 64000.0;
+    final estByte = (posInTrack * bitRate / 8).round();
+    final margin =
+        (bitRate / 8 * 2).round().clamp(32 * 1024, 128 * 1024).toInt();
+    const fragment = 64 * 1024;
+    final startByte = math.max(0, estByte - margin);
+    final alignedStart = (startByte ~/ fragment) * fragment;
     final key = '$itemId|$ino';
     debugPrint(
       '[SeekTrace] prefetch chapter=$chapterIdx track=$targetTrack '
-      'bytes=$_chapterPrefetchBytes key=$key',
+      'posInTrack=${posInTrack.toStringAsFixed(1)}s '
+      'startByte=${(alignedStart / 1024).round()}KB '
+      'bytes=${_chapterPrefetchBytes ~/ 1024}KB key=$key',
     );
     unawaited(
       AudioPlayer.prefetchToCache(
@@ -19204,8 +19405,10 @@ class AudioPlayerService extends ChangeNotifier {
         headers: _activeStreamHeaders,
         cacheKey: key,
         bytes: _chapterPrefetchBytes,
+        startPosition: alignedStart,
       ).catchError((Object e) {
         debugPrint('[SeekTrace] prefetch failed: $e');
+        return const <String, dynamic>{};
       }),
     );
   }
@@ -19441,17 +19644,15 @@ class AudioPlayerService extends ChangeNotifier {
     // A new "entry" begins whenever playback crosses into a different chapter
     // (prev/next nav, or switching back to an already-played chapter). Reset
     // the per-entry flags so the intro/outro skip re-applies once, and snapshot
-    // the per-book skip settings for THIS entry. A settings change made while
-    // an entry is already playing must NOT retroactively re-evaluate it -
-    // otherwise being 1:38 into a chapter and then setting intro/outro skip to
-    // 10s would yank the progress straight back to the 10s mark. The new values
-    // apply from the NEXT chapter entry on.
+    // the INTRO skip settings for THIS entry. Outro settings also refresh live
+    // from settingsChanged so mid-chapter outro slider changes apply now.
     if (_skipEntryChapterIdx != chapterIdx) {
       _skipEntryChapterIdx = chapterIdx;
       _introSkippedThisEntry = false;
       _outroSkippedThisEntry = false;
       final settings = await ChapterSkipSettings.loadForItem(_mediaItemKey);
       _entrySkipEnabled = settings.enabled;
+      _entryOutroEnabled = settings.enabled;
       _entryIntroSkip = settings.introSkipSeconds.toDouble();
       _entryOutroSkip = settings.outroSkipSeconds.toDouble();
     }
@@ -19464,7 +19665,9 @@ class AudioPlayerService extends ChangeNotifier {
       _introSkippedThisEntry = true;
       _outroSkippedThisEntry = false;
     }
-    if (!_entrySkipEnabled) return;
+    if (!_entrySkipEnabled && !(_entryOutroEnabled && _entryOutroSkip > 0)) {
+      return;
+    }
 
     final introSkip = _entryIntroSkip;
     final outroSkip = _entryOutroSkip;
@@ -19472,7 +19675,8 @@ class AudioPlayerService extends ChangeNotifier {
     // Skip intro (once per entry): within the intro window and not yet handled
     // for the current entry of this chapter. Fires once, then stays marked for
     // the whole entry so it doesn't drag the position on every tick.
-    if (introSkip > 0 &&
+    if (_entrySkipEnabled &&
+        introSkip > 0 &&
         !_introSkippedThisEntry &&
         // An exact landing on the chapter start (a fresh start, or the first
         // tick after an automatic advance) must skip too: with a strict `>` the
@@ -19480,56 +19684,64 @@ class AudioPlayerService extends ChangeNotifier {
         posSec >= chapterStart &&
         posSec - chapterStart < introSkip) {
       final target = chapterStart + introSkip;
-      // The server's chapter/track timeline can sit slightly ahead of the
-      // engine's real audio: per-file duration estimates run short, so the
-      // file timeline crosses into the next chapter while the engine is
-      // still playing the previous file's tail. Jumping now cuts real audio
-      // (half a sentence). Defer while the engine has not yet rolled into
-      // the track that holds the target - the 120ms watcher re-fires, and
-      // the skip lands the moment the engine arrives, with the tail heard
-      // first.
-      final engineTrack = _player?.currentIndex;
-      final mappedTarget = _sourceTrackIndexForDisplayOffset(target);
-      final targetTrack = _timelineMap != null
-          ? (mappedTarget ?? _trackStartOffsets.length - 1)
-          : _trackIndexForAbsolute(target);
-      if (engineTrack != null && engineTrack < targetTrack) {
-        if (_skipDeferLoggedChapterIdx != chapterIdx) {
-          _skipDeferLoggedChapterIdx = chapterIdx;
+      // A pre-jump (or a seek just issued by chapter navigation) may already
+      // have placed position at or within 1s of the intro target before the
+      // engine track index catches up. Mark handled and fall through to the
+      // watch/outro section without a false deferral or "too short" log.
+      if (target - posSec < 1.0) {
+        _introSkippedThisEntry = true;
+      } else {
+        // The server's chapter/track timeline can sit slightly ahead of the
+        // engine's real audio: per-file duration estimates run short, so the
+        // file timeline crosses into the next chapter while the engine is
+        // still playing the previous file's tail. Jumping now cuts real audio
+        // (half a sentence). Defer while the engine has not yet rolled into
+        // the track that holds the target - the 120ms watcher re-fires, and
+        // the skip lands the moment the engine arrives, with the tail heard
+        // first.
+        final engineTrack = _player?.currentIndex;
+        final mappedTarget = _sourceTrackIndexForDisplayOffset(target);
+        final targetTrack = _timelineMap != null
+            ? (mappedTarget ?? _trackStartOffsets.length - 1)
+            : _trackIndexForAbsolute(target);
+        if (engineTrack != null && engineTrack < targetTrack) {
+          if (_skipDeferLoggedChapterIdx != chapterIdx) {
+            _skipDeferLoggedChapterIdx = chapterIdx;
+            debugPrint(
+              '[ChapterSkip] metadata ahead of engine: pos=${posSec.toStringAsFixed(1)}s '
+              'chapter=$chapterIdx engineTrack=$engineTrack targetTrack=$targetTrack '
+              '- deferring intro skip until the current file ends',
+            );
+          }
+          return;
+        }
+        // Mark handled regardless of whether we can jump, so the window is only
+        // evaluated once per entry.
+        _introSkippedThisEntry = true;
+        // Only perform a real jump when the target is meaningfully INSIDE the
+        // chapter (>= 1s of content must remain after it) and actually advances
+        // the position. Without the in-chapter clamps, a book whose chapters are
+        // shorter than introSkip would overshoot straight into the next chapter,
+        // making "previous chapter" navigation appear to bounce right back.
+        if (chapterEnd - target >= 1.0) {
           debugPrint(
-            '[ChapterSkip] metadata ahead of engine: pos=${posSec.toStringAsFixed(1)}s '
-            'chapter=$chapterIdx engineTrack=$engineTrack targetTrack=$targetTrack '
-            '- deferring intro skip until the current file ends',
+            '[ChapterSkip] Skipping intro: pos=${posSec.toStringAsFixed(1)}s chapterStart=${chapterStart.toStringAsFixed(1)}s target=${target.toStringAsFixed(1)}s',
+          );
+          await _seekAbsoluteAlignedRepair(target, clampMaxSec: chapterEnd - 1.0);
+          _logEvent(PlaybackEventType.seek, detail: 'skip chapter intro');
+          // Persist the jump now instead of waiting for the periodic save (which
+          // only runs on a 5s mark). A process kill inside that window restored
+          // the pre-skip position - inside the intro - and the next start played
+          // the opening words again before skipping to the same mark.
+          await _saveProgressLocal(
+            Duration(milliseconds: (target * 1000).round()),
+          );
+          return;
+        } else {
+          debugPrint(
+            '[ChapterSkip] Intro window too short to skip: chapter=${chapterStart.toStringAsFixed(1)}-${chapterEnd.toStringAsFixed(1)}s target=${target.toStringAsFixed(1)}s — suppressed for this entry',
           );
         }
-        return;
-      }
-      // Mark handled regardless of whether we can jump, so the window is only
-      // evaluated once per entry.
-      _introSkippedThisEntry = true;
-      // Only perform a real jump when the target is meaningfully INSIDE the
-      // chapter (>= 1s of content must remain after it) and actually advances
-      // the position. Without the in-chapter clamps, a book whose chapters are
-      // shorter than introSkip would overshoot straight into the next chapter,
-      // making "previous chapter" navigation appear to bounce right back.
-      if (chapterEnd - target >= 1.0 && target - posSec >= 1.0) {
-        debugPrint(
-          '[ChapterSkip] Skipping intro: pos=${posSec.toStringAsFixed(1)}s chapterStart=${chapterStart.toStringAsFixed(1)}s target=${target.toStringAsFixed(1)}s',
-        );
-        await _seekAbsoluteAlignedRepair(target, clampMaxSec: chapterEnd - 1.0);
-        _logEvent(PlaybackEventType.seek, detail: 'skip chapter intro');
-        // Persist the jump now instead of waiting for the periodic save (which
-        // only runs on a 5s mark). A process kill inside that window restored
-        // the pre-skip position - inside the intro - and the next start played
-        // the opening words again before skipping to the same mark.
-        await _saveProgressLocal(
-          Duration(milliseconds: (target * 1000).round()),
-        );
-        return;
-      } else {
-        debugPrint(
-          '[ChapterSkip] Intro window too short to skip: chapter=${chapterStart.toStringAsFixed(1)}-${chapterEnd.toStringAsFixed(1)}s target=${target.toStringAsFixed(1)}s — suppressed for this entry',
-        );
       }
     }
 
@@ -19541,6 +19753,7 @@ class AudioPlayerService extends ChangeNotifier {
     // intro window; it re-runs this function until the skip fires or the
     // window is left, then it cancels itself.
     final inIntroWatch =
+        _entrySkipEnabled &&
         introSkip > 0 &&
         !_introSkippedThisEntry &&
         posSec >= chapterStart &&
@@ -19549,11 +19762,13 @@ class AudioPlayerService extends ChangeNotifier {
         ? _chapterSkipBounds(chapterIdx + 1).start
         : null;
     final approachingChapter =
+        _entrySkipEnabled &&
         introSkip > 0 &&
         nextChapterStart != null &&
         posSec < nextChapterStart &&
         nextChapterStart - posSec < 1.5;
     final inOutroWatch =
+        _entryOutroEnabled &&
         outroSkip > 0 &&
         !_outroSkippedThisEntry &&
         posSec < chapterEnd &&
@@ -19573,7 +19788,8 @@ class AudioPlayerService extends ChangeNotifier {
     final startedAt = _playStartAt;
     final recentPlayStart = startedAt != null &&
         now.difference(startedAt).inMilliseconds < 3000;
-    if (outroSkip > 0 &&
+    if (_entryOutroEnabled &&
+        outroSkip > 0 &&
         !_outroSkippedThisEntry &&
         !recentPlayStart &&
         posSec < chapterEnd &&
@@ -19604,12 +19820,42 @@ class AudioPlayerService extends ChangeNotifier {
           return;
         }
         if (nextStart - posSec >= 1.0) {
+          // When intro skip is active for the next chapter, land directly on
+          // its intro target in ONE seek instead of jumping to 0s and letting
+          // a second live intro seek correct it a few ms later.
+          final settingsKey = _mediaItemKey;
+          final genAtSkip = _playbackGeneration;
+          final settings = await ChapterSkipSettings.loadForItem(settingsKey);
+          if (_mediaItemKey != settingsKey ||
+              _playbackGeneration != genAtSkip) {
+            return;
+          }
+          // If a manual seek moved playback to another chapter while prefs
+          // were loading, do not yank it back to the old chapter's nextStart.
+          final curMs = _player?.position.inMilliseconds;
+          if (curMs != null) {
+            final curSec = curMs / 1000.0;
+            if (curSec >= chapterEnd || curSec < chapterEnd - outroSkip - 1.0) {
+              return;
+            }
+          }
+          var jumpTarget = nextStart;
+          var clampMax = nextStart + 8.0;
+          if (settings.enabled && settings.introSkipSeconds > 0) {
+            final nextBounds = _chapterSkipBounds(chapterIdx + 1);
+            final candidate =
+                nextBounds.start + settings.introSkipSeconds.toDouble();
+            if (nextBounds.end - candidate >= 1.0) {
+              jumpTarget = candidate;
+              clampMax = nextBounds.end - 1.0;
+            }
+          }
           debugPrint(
-            '[ChapterSkip] Skipping outro: pos=${posSec.toStringAsFixed(1)}s chapterEnd=${chapterEnd.toStringAsFixed(1)}s nextChapterStart=${nextStart.toStringAsFixed(1)}s',
+            '[ChapterSkip] Skipping outro: pos=${posSec.toStringAsFixed(1)}s chapterEnd=${chapterEnd.toStringAsFixed(1)}s nextChapterStart=${nextStart.toStringAsFixed(1)}s land=${jumpTarget.toStringAsFixed(1)}s',
           );
           await _seekAbsoluteAlignedRepair(
-            nextStart,
-            clampMaxSec: nextStart + 8.0,
+            jumpTarget,
+            clampMaxSec: clampMax,
           );
           _logEvent(PlaybackEventType.seek, detail: 'skip chapter outro');
           return;
@@ -19648,7 +19894,23 @@ class AudioPlayerService extends ChangeNotifier {
       _skipEntryChapterIdx = null;
       _introSkippedThisEntry = false;
       _outroSkippedThisEntry = false;
+      _entryOutroEnabled = false;
+      _chapterSkipOutroRefreshSeq++;
     }
+  }
+
+  /// Refreshes only the outro part of the skip settings so changing outro
+  /// seconds in the sheet applies to the chapter already playing (as soon as
+  /// the user is inside its outro window), without touching intro snapshots.
+  Future<void> _refreshLiveOutroSkipSettings() async {
+    if (_currentItemId == null) return;
+    final key = _mediaItemKey;
+    final seq = ++_chapterSkipOutroRefreshSeq;
+    final settings = await ChapterSkipSettings.loadForItem(key);
+    // Ignore completions superseded by a newer settings event or item switch.
+    if (seq != _chapterSkipOutroRefreshSeq || _mediaItemKey != key) return;
+    _entryOutroEnabled = settings.enabled;
+    _entryOutroSkip = settings.outroSkipSeconds.toDouble();
   }
 
   Future<void> setSpeed(double s) async {
@@ -19955,6 +20217,8 @@ class AudioPlayerService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _presenceHttpClient?.close();
+    _presenceHttpClient = null;
     _endAdvanceBuffering();
     _syncSub?.cancel();
     _bgSaveTimer?.cancel();

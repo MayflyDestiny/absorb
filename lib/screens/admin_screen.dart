@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/library_provider.dart';
 import '../services/api_service.dart';
 import '../services/scoped_prefs.dart';
 import '../services/server_task_tracker.dart';
@@ -73,7 +74,6 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
   static const _overviewSection = 'overview';
 
   bool _loading = true;
-  bool _loadedOnce = false;
   List<dynamic> _users = [];
   List<dynamic> _onlineUsers = [];
   List<dynamic> _libraries = [];
@@ -112,6 +112,13 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
   Future<void>? _desktopLibrariesRefresh;
   bool? _desktopPresentation;
 
+  int _loadGeneration = 0;
+
+  /// Last rendered admin overview per server URL. Re-entering the admin page
+  /// shows this immediately (no full-screen spinner) while fresh data loads
+  /// in the background and fills in piece by piece.
+  static final Map<String, Map<String, dynamic>> _overviewSnapshots = {};
+
   @override
   void initState() {
     super.initState();
@@ -121,7 +128,47 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
     _ownsTaskTracker = widget.taskTracker == null;
     _taskTracker = widget.taskTracker ?? ServerTaskTracker();
     if (_ownsTaskTracker) _startTaskRefreshTimer();
-    _loadAll();
+
+    final auth = context.read<AuthProvider>();
+    _serverVersion = auth.serverVersion;
+    final api = auth.apiService;
+    final cachedLibs = context.read<LibraryProvider>().libraries;
+    if (cachedLibs.isNotEmpty) {
+      _libraries = List<dynamic>.from(cachedLibs);
+    }
+    if (api != null) {
+      final snap = _overviewSnapshots[api.cleanBaseUrl];
+      if (snap != null) {
+        _users = List<dynamic>.from(snap['users'] as List? ?? const []);
+        _onlineUsers =
+            List<dynamic>.from(snap['onlineUsers'] as List? ?? const []);
+        _libraries = List<dynamic>.from(snap['libraries'] as List? ?? _libraries);
+        _backups = List<dynamic>.from(snap['backups'] as List? ?? const []);
+        _sessions = List<dynamic>.from(snap['sessions'] as List? ?? const []);
+        _rmabBaseUrl = snap['rmabBaseUrl'] as String? ?? _rmabBaseUrl;
+        final ls = snap['libraryStats'] as Map?;
+        if (ls != null) {
+          for (final e in ls.entries) {
+            if (e.value is Map) {
+              _libraryStats[e.key.toString()] =
+                  Map<String, dynamic>.from(e.value as Map);
+            }
+          }
+        }
+        final li = snap['libraryIssues'] as Map?;
+        if (li != null) {
+          for (final e in li.entries) {
+            if (e.value is num) {
+              _libraryIssues[e.key.toString()] = (e.value as num).toInt();
+            }
+          }
+        }
+      }
+    }
+    _loading = false;
+    unawaited(_loadAll().catchError((Object e) {
+      debugPrint('[Admin] overview load failed: ${e.runtimeType}');
+    }));
     SocketService().addItemsChangedListener(_onItemsChanged);
   }
 
@@ -203,61 +250,142 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
       .map((lib) => lib['id'] as String? ?? '')
       .where((id) => id.isNotEmpty);
 
-  // Only the library cards use these, so the page shows first and each card
-  // fills in when its numbers arrive.
-  Future<void> _loadLibraryCounts(ApiService api) => Future.wait([
-        for (final id in _libraryIds)
-          Future.wait([api.getLibraryStats(id), api.getIssueItemCount(id)])
-              .then((r) {
-            if (!mounted) return;
-            setState(() {
-              final stats = r[0] as Map<String, dynamic>?;
-              if (stats != null) _libraryStats[id] = stats;
-              _libraryIssues[id] = r[1] as int;
-            });
-          }),
-      ]);
+  // Only the library cards use these, so they fill in after the page is up.
+  // Collect into temporary maps and commit with ONE setState instead of
+  // rebuilding the whole screen once per library card.
+  Future<void> _loadLibraryCounts(ApiService api, int loadGen) async {
+    final ids = _libraryIds.toList();
+    final stats = <String, Map<String, dynamic>>{};
+    final issues = <String, int>{};
+    await Future.wait([
+      for (final id in ids)
+        Future.wait([api.getLibraryStats(id), api.getIssueItemCount(id)])
+            .then((r) {
+          final s = r[0] as Map<String, dynamic>?;
+          if (s != null) stats[id] = s;
+          issues[id] = (r[1] as num?)?.toInt() ?? 0;
+        }).catchError((Object _) {}),
+    ]);
+    if (!mounted || loadGen != _loadGeneration) return;
+    final currentIds = ids.toSet();
+    setState(() {
+      _libraryStats
+        ..removeWhere((k, _) => !currentIds.contains(k))
+        ..addAll(stats);
+      _libraryIssues
+        ..removeWhere((k, _) => !currentIds.contains(k))
+        ..addAll(issues);
+    });
+    _saveOverviewSnapshot(api.cleanBaseUrl);
+  }
+
+  void _saveOverviewSnapshot(String key) {
+    // Never cache RMAB API tokens in a static snapshot map.
+    _overviewSnapshots[key] = {
+      'users': List<dynamic>.from(_users),
+      'onlineUsers': List<dynamic>.from(_onlineUsers),
+      'libraries': List<dynamic>.from(_libraries),
+      'backups': List<dynamic>.from(_backups),
+      'sessions': List<dynamic>.from(_sessions),
+      'libraryStats': Map<String, dynamic>.from(_libraryStats),
+      'libraryIssues': Map<String, int>.from(_libraryIssues),
+      if (_rmabBaseUrl != null) 'rmabBaseUrl': _rmabBaseUrl,
+    };
+  }
 
   Future<void> _loadAll() async {
     final usersGeneration = _desktopUsersDirtyGeneration;
     final librariesGeneration = _desktopLibrariesDirtyGeneration;
     final overviewGeneration = _desktopOverviewDirtyGeneration;
     final api = context.read<AuthProvider>().apiService;
-    if (api == null) return;
-    if (!_loadedOnce) setState(() => _loading = true);
-
-    final taskRefresh = _refreshServerTasks();
-    final futures = await Future.wait([
-      api.getUsers(), api.getOnlineUsers(), api.getLibraries(), api.getBackups(), api.getAllSessions(limit: 10),
-    ]);
-    await taskRefresh;
-    if (!mounted) return;
-    _users = futures[0];
-    _onlineUsers = futures[1];
-    _libraries = futures[2];
-    _backups = futures[3];
-    _sessions = futures[4];
-    _serverVersion = context.read<AuthProvider>().serverVersion;
-
-    _rmabBaseUrl = await ScopedPrefs.getString(kRmabBaseUrlKey);
-    if (!mounted) return;
-    _rmabApiToken = await ScopedPrefs.getString(kRmabApiTokenKey);
-    if (!mounted) return;
-    if (_desktopUsersDirtyGeneration == usersGeneration) {
-      _desktopUsersDirty = false;
+    if (api == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
     }
-    if (_desktopLibrariesDirtyGeneration == librariesGeneration) {
-      _desktopLibrariesDirty = false;
-    }
-    if (_desktopOverviewDirtyGeneration == overviewGeneration) {
-      _desktopOverviewDirty = false;
-    }
+    final gen = ++_loadGeneration;
+    final serverVersion = context.read<AuthProvider>().serverVersion;
+    // Paint with whatever we already have (snapshot + LibraryProvider cache);
+    // each endpoint fills its own slice when it lands instead of one slow
+    // endpoint holding the whole page hostage on a full-screen spinner.
     setState(() {
-      _loadedOnce = true;
       _loading = false;
+      _serverVersion = serverVersion ?? _serverVersion;
     });
-    _leaveUnavailablePodcastSection();
-    await _loadLibraryCounts(api);
+
+    bool alive() => mounted && gen == _loadGeneration;
+    Future<void> guarded(Future<void> slice, String label) =>
+        slice.catchError((Object e) {
+          debugPrint('[Admin] $label load failed: ${e.runtimeType}');
+        });
+
+    final rmabFuture = Future.wait([
+      ScopedPrefs.getString(kRmabBaseUrlKey),
+      ScopedPrefs.getString(kRmabApiTokenKey),
+    ]).then((vals) {
+      if (!alive()) return;
+      setState(() {
+        _rmabBaseUrl = vals[0];
+        _rmabApiToken = vals[1];
+      });
+    });
+
+    // Updates ServerTaskTracker which notifies its own listeners; never
+    // block the page's first content on it.
+    unawaited(_refreshServerTasks().catchError((Object e) {
+      debugPrint('[Admin] task refresh failed: ${e.runtimeType}');
+    }));
+
+    final usersF = api.getUsers().then((list) {
+      if (!alive()) return;
+      setState(() => _users = list);
+    });
+    final onlineF = api.getOnlineUsers().then((list) {
+      if (!alive()) return;
+      setState(() => _onlineUsers = list);
+    });
+    final libsF = api.getLibraries().then((list) {
+      if (!alive()) return;
+      setState(() => _libraries = list);
+      _leaveUnavailablePodcastSection();
+      unawaited(_loadLibraryCounts(api, gen).catchError((Object e) {
+        debugPrint('[Admin] library counts failed: ${e.runtimeType}');
+      }));
+    });
+    final backupsF = api.getBackups().then((list) {
+      if (!alive()) return;
+      setState(() => _backups = list);
+    });
+    final sessionsF = api.getAllSessions(limit: 10).then((list) {
+      if (!alive()) return;
+      setState(() => _sessions = list);
+    });
+
+    // Every slice is error-guarded so one failing endpoint neither aborts
+    // `Future.wait` nor skips callers that `await _loadAll()`.
+    await Future.wait([
+      guarded(rmabFuture, 'rmab prefs'),
+      guarded(usersF, 'users'),
+      guarded(onlineF, 'online users'),
+      guarded(libsF, 'libraries'),
+      guarded(backupsF, 'backups'),
+      guarded(sessionsF, 'sessions'),
+    ]);
+    if (!alive()) return;
+    // Clear dirty flags only once ALL slices have settled and only if no newer
+    // dirty event arrived meanwhile (previously whichever slice landed first
+    // could clear the flag while a slower sibling was still in flight).
+    setState(() {
+      if (_desktopUsersDirtyGeneration == usersGeneration) {
+        _desktopUsersDirty = false;
+      }
+      if (_desktopLibrariesDirtyGeneration == librariesGeneration) {
+        _desktopLibrariesDirty = false;
+      }
+      if (_desktopOverviewDirtyGeneration == overviewGeneration) {
+        _desktopOverviewDirty = false;
+      }
+    });
+    _saveOverviewSnapshot(api.cleanBaseUrl);
   }
 
   bool get _hasRmab =>
@@ -289,7 +417,7 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
             ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
             : DesktopPageBody(
                 child: RefreshIndicator(
-                onRefresh: _loadAll,
+                onRefresh: () => _loadAll(),
                 notificationPredicate: (n) => !desktopPresentation && n.depth == 0,
                 child: ListView(
                   padding: EdgeInsets.only(
@@ -570,7 +698,7 @@ class _AdminScreenState extends State<AdminScreen> with WidgetsBindingObserver {
     return DesktopPageBody(
       maxWidth: 1040,
       child: RefreshIndicator(
-        onRefresh: _loadAll,
+        onRefresh: () => _loadAll(),
         notificationPredicate: (_) => false,
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),

@@ -254,7 +254,21 @@ Absorb 支持 Android Auto 车载浏览和收听。使用 GitHub 版本需要启
 > 详细变更请查看 [CHANGELOG_FULL.md](CHANGELOG_FULL.md)
 
 <details>
-<summary><b>展开查看更新日志（精简版，v1.11.2+280 → v1.26.0）</b></summary>
+<summary><b>展开查看更新日志（精简版，v1.11.2+280 → v1.26.1）</b></summary>
+
+### v1.26.1 — 起播提速、连接复用与稳定性加固
+
+- 服务端补丁新增 Play Slim（白名单精简 `audioTracks` 字段）与 Session Head（仅回 `{id, currentTime}` 及会话头）；`Lite`/`Slim`/`Head` 参数独立生效且 HTTP 契约不变，重复预加载自动去重
+- 补丁压缩链路重构：流式背压与回调改用 `zlib.createGzip` 原生 `Writable` 语义，删除手工切片队列与 `pump` 状态机；`< 64 KB` 缓冲响应改用异步 `zlib.gzip` 替代同步 `gzipSync` 避免阻塞事件循环（32 并发实测心跳漂移与 p99 延迟显著下降），失败回退合并为单次压缩失败回退明文
+- 补丁稳定性加固：流式中途报错改为销毁底层连接而非正常 `end`（避免残缺 gzip 被当成完整 `200`），断开及时释放原生 zlib 资源并幂等清理；排除 `1xx` 无正文响应；Head 响应头部分设置失败时清理残留头再回退普通响应
+- Android 播放与预取网络栈切换为共享 OkHttp（`media3-datasource-okhttp`，支持 HTTP/2）；预取写入真实文件总长供 CBR MP3 定位，改为下载完成后再返回精简统计并安全跳过空 cacheKey/负偏移
+- 缓存起播在 presence 会话期间并行补拉服务器进度并预热落点音轨窗口；presence 上限放宽至 2.5s、复用 keep-alive 客户端且失败即关闭重建；手动切章预取围绕目标字节而非固定 0 偏移；响应体读取改用 `BytesBuilder` 减少装箱开销
+- 管理页概览内存快照即时首屏 + 分片并发填充与独立异常兜底；书库统计单次 `setState` 提交并清理已删书库残留；Admin GET 改用静态 keep-alive 小连接池（30s 空闲上限、失效连接自动重试一次）
+- 修复切书保存被暂停后偏低引擎位置回写、片头/片尾跳过开关互相牵制及切尾跳改设置不生效；片尾跳直接落到下一章片头目标并在跳转前校验播放代次与位置；播放播种 `ChapterCache` 加速冷启动章节首屏；API Key 新建弹窗适配软键盘避让
+- 安全与日志加固：清除明文会话 ID、token 前缀、原始 Cookie/OAuth 回调 URL、投屏完整音轨 URL 与失败响应体日志；预取错误仅记录 HTTP 状态码/异常类型，严格校验会话 ID 字符集与长度，静态快照不再保存 RMAB token
+- 日志中枢重构：统一脱敏器覆盖 Bearer/自定义 scheme 深链/公共会话路径等泄露面并同时作用于控制台与日志文件；开启日志改为 500ms/32KB 异步缓冲写入（消除逐行同步 IO 阻塞）并修复中文日志轮转字符/字节错位问题；未开日志时 release 包不再向 logcat 输出 `debugPrint`，Android release 包 R8 剥离原生 `Log.v/d/i`
+- 本机真实 ABS 3.0.1（236 轨多轨书）联调通过：Lite+Slim 起播包 gzip 传输约 81 KB → 16.1 KB，Session Head 仅 61 B 且 keep-alive 复用正常，Range 保持 `206` 不压缩，100 并发混合请求全部通过；另通过 17 组故障注入与背压/并发压测，`deploy/README.md` 验收脚本已兼容 3.0.1 `accessToken`
+- 版本号 1.26.1+470
 
 ### v1.26.0 — 服务端提速补丁、文档重整与无 GMS 包命名统一
 

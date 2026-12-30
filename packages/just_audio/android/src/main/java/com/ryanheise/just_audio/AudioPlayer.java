@@ -52,10 +52,14 @@ import androidx.media3.exoplayer.trackselection.TrackSelectionArray;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import okhttp3.OkHttpClient;
+import java.util.concurrent.TimeUnit;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSink;
 import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.ContentMetadataMutations;
 
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
@@ -88,6 +92,29 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
 
     // Streaming cache — shared across all player instances
     private static SimpleCache sCache;
+    // Shared OkHttp stack: negotiates HTTP/2 with capable servers so cancelling
+    // a byte-0 probe stream only resets that stream (RST_STREAM) instead of
+    // killing an HTTP/1.1 socket and forcing a fresh TCP/TLS handshake for the
+    // follow-up seek Range request. Shared with prefetch for one connection pool.
+    private static volatile OkHttpClient sOkHttpClient;
+
+    static OkHttpClient getSharedOkHttpClient() {
+        OkHttpClient client = sOkHttpClient;
+        if (client == null) {
+            synchronized (AudioPlayer.class) {
+                client = sOkHttpClient;
+                if (client == null) {
+                    client = new OkHttpClient.Builder()
+                        .connectTimeout(30, TimeUnit.SECONDS)
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .retryOnConnectionFailure(true)
+                        .build();
+                    sOkHttpClient = client;
+                }
+            }
+        }
+        return client;
+    }
     // Absorb: a source whose load the disk cache turned down is loaded again
     // with this header, which asks for the plain network path and is never
     // sent to the server.
@@ -172,10 +199,17 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         Map<String, String> headers,
         String cacheKey,
         long startPosition,
-        long bytes
+        long bytes,
+        Result result
     ) {
         final SimpleCache cache = sCache;
-        if (!sCacheEnabled || cache == null || url == null || url.isEmpty() || bytes <= 0) {
+        if (!sCacheEnabled || cache == null || url == null || url.isEmpty()
+                || cacheKey == null || cacheKey.isEmpty() || bytes <= 0 || startPosition < 0) {
+            Map<String, Object> stats = new HashMap<>();
+            stats.put("skipped", true);
+            stats.put("read", 0L);
+            stats.put("ms", 0L);
+            result.success(stats);
             return;
         }
         final int generation = ++sPrefetchGeneration;
@@ -184,6 +218,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
             DataSource source = null;
             final String path = Uri.parse(url).getPath();
             final long startedAt = System.currentTimeMillis();
+            long total = 0;
+            String error = null;
             try {
                 Map<String, String> requestHeaders = headers == null
                     ? new HashMap<>()
@@ -192,11 +228,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 requestHeaders.remove(CACHE_KEY_HEADER.toLowerCase());
                 requestHeaders.remove(BYPASS_CACHE_HEADER);
                 requestHeaders.remove(BYPASS_CACHE_HEADER.toLowerCase());
-                DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                    .setUserAgent("Absorb")
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(30000)
-                    .setReadTimeoutMs(30000);
+                HttpDataSource.Factory http = new OkHttpDataSource.Factory(getSharedOkHttpClient())
+                    .setUserAgent("Absorb");
                 if (!requestHeaders.isEmpty()) {
                     http.setDefaultRequestProperties(requestHeaders);
                 }
@@ -211,39 +244,92 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                             // landed even if it starts before we finish.
                             .setFragmentSize(64 * 1024))
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
-                if (cacheKey != null && !cacheKey.isEmpty()) {
-                    final String key = cacheKey;
-                    cacheFactory.setCacheKeyFactory(dataSpec -> key);
-                }
+                final String key = cacheKey;
+                cacheFactory.setCacheKeyFactory(dataSpec -> key);
                 source = cacheFactory.createDataSource();
                 DataSpec spec = new DataSpec.Builder()
                     .setUri(Uri.parse(url))
                     .setPosition(startPosition)
                     .setLength(bytes)
-                    .setKey(cacheKey == null ? "" : cacheKey)
+                    .setKey(key)
                     .build();
                 source.open(spec);
+                // Record the true whole-file length in cache metadata so
+                // later partial-prefix cache hits still report a known length
+                // to CBR MP3 (ConstantBitrateSeeker) and other extractors.
+                // Bounded prefetch requests do not trigger CacheDataSource's
+                // own contentLength write, so do it explicitly here.
+                try {
+                    final long contentTotal = readContentRangeTotal(source.getResponseHeaders());
+                    if (contentTotal > 0) {
+                        cache.applyContentMetadataMutations(
+                            key,
+                            ContentMetadataMutations.setContentLength(
+                                new ContentMetadataMutations(), contentTotal));
+                    }
+                } catch (Exception metaErr) {
+                    android.util.Log.w(TAG, "Prefetch contentLength skipped: "
+                        + metaErr.getClass().getSimpleName());
+                }
                 byte[] buffer = new byte[64 * 1024];
-                long total = 0;
                 while (generation == sPrefetchGeneration) {
                     int read = source.read(buffer, 0, buffer.length);
                     if (read == -1) break;
                     total += read;
                     if (total >= bytes) break;
                 }
-                Log.d(TAG, "StreamCache prefetch done start=" + startPosition
-                    + " read=" + total + " ms="
-                    + (System.currentTimeMillis() - startedAt));
             } catch (Exception e) {
-                android.util.Log.w(TAG, "Prefetch failed after "
-                    + (System.currentTimeMillis() - startedAt) + "ms for "
-                    + path + ": " + e.getMessage());
+                // Never log or forward raw exception messages: ExoPlayer HTTP
+                // exceptions embed the full request URL (with ?token=...).
+                error = concisePrefetchError(e);
+                android.util.Log.w(TAG, "Prefetch failed for " + path + ": " + error);
             } finally {
                 if (source != null) {
                     try { source.close(); } catch (Exception ignored) {}
                 }
+                final Map<String, Object> stats = new HashMap<>();
+                stats.put("read", total);
+                stats.put("ms", System.currentTimeMillis() - startedAt);
+                stats.put("startPosition", startPosition);
+                stats.put("cancelled", generation != sPrefetchGeneration);
+                stats.put("error", error);
+                // MethodChannel.Result must be completed on the platform thread.
+                new Handler(Looper.getMainLooper()).post(() -> result.success(stats));
             }
         }, "AbsorbChapterPrefetch").start();
+    }
+
+    private static String concisePrefetchError(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof HttpDataSource.InvalidResponseCodeException) {
+                return "HTTP " + ((HttpDataSource.InvalidResponseCodeException) t).responseCode;
+            }
+        }
+        return e.getClass().getSimpleName();
+    }
+
+    private static long readContentRangeTotal(Map<String, List<String>> headers) {
+        if (headers == null || headers.isEmpty()) return -1L;
+        String value = null;
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() != null &&
+                    entry.getKey().equalsIgnoreCase("content-range") &&
+                    entry.getValue() != null && !entry.getValue().isEmpty()) {
+                value = entry.getValue().get(0);
+                break;
+            }
+        }
+        if (value == null) return -1L;
+        value = value.trim();
+        int slash = value.lastIndexOf('/');
+        if (slash < 0 || slash + 1 >= value.length()) return -1L;
+        String totalPart = value.substring(slash + 1).trim();
+        if ("*".equals(totalPart)) return -1L;
+        try {
+            return Long.parseLong(totalPart);
+        } catch (NumberFormatException e) {
+            return -1L;
+        }
     }
 
     /// Stop any in-flight chapter prefetch at its next chunk read. A new
@@ -967,11 +1053,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                 customCacheKey = stringHeaders.remove(CACHE_KEY_HEADER.toLowerCase());
             }
         }
-        DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
-            .setUserAgent(userAgent)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(30000)
-            .setReadTimeoutMs(30000);
+        HttpDataSource.Factory httpDataSourceFactory = new OkHttpDataSource.Factory(getSharedOkHttpClient())
+            .setUserAgent(userAgent);
         if (stringHeaders != null && stringHeaders.size() > 0) {
             httpDataSourceFactory.setDefaultRequestProperties(stringHeaders);
         }

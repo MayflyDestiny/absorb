@@ -66,7 +66,7 @@ class WearPlayerCommandListenerService : WearableListenerService() {
     // The Dart player takes it straight away while the app is up; otherwise
     // the app is started in the background and gets it once it is ready.
     private fun command(name: String, args: Map<String, Any?> = emptyMap()) {
-        Log.i(TAG, "Watch -> $name $args")
+        Log.i(TAG, "Watch command: $name")
         WearPlayerBridge.command(applicationContext, name, args)
     }
 

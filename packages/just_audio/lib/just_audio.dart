@@ -86,21 +86,30 @@ class AudioPlayer {
   /// ExoPlayer cache key the player uses, so the later seek can read the
   /// prefetched prefix instead of waiting for it over the network. No-op on
   /// platforms without the native cache.
-  static Future<void> prefetchToCache({
+  /// Resolves with prefetch stats (`read`, `ms`, `cancelled`, `error`) once
+  /// the background download finishes, or is cancelled by a newer prefetch
+  /// or [cancelPrefetch]. Previously it returned as soon as the native thread
+  /// was spawned, making it impossible to observe overlap from Dart.
+  static Future<Map<String, dynamic>> prefetchToCache({
     required String url,
     Map<String, String>? headers,
     required String cacheKey,
     int bytes = 2 * 1024 * 1024,
     int startPosition = 0,
   }) async {
-    if (!Platform.isAndroid) return;
-    await _mainChannel.invokeMethod('prefetchToCache', {
-      'url': url,
-      'headers': headers,
-      'cacheKey': cacheKey,
-      'bytes': bytes,
-      'startPosition': startPosition,
-    });
+    if (!Platform.isAndroid) return const {'skipped': true};
+    final res = await _mainChannel.invokeMethod<Map<Object?, Object?>>(
+      'prefetchToCache',
+      {
+        'url': url,
+        'headers': headers,
+        'cacheKey': cacheKey,
+        'bytes': bytes,
+        'startPosition': startPosition,
+      },
+    );
+    if (res == null) return const {};
+    return res.map((k, v) => MapEntry(k.toString(), v));
   }
 
   /// Stop a prefetch started by [prefetchToCache] at its next chunk.
